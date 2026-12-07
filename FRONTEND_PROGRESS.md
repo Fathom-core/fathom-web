@@ -23,7 +23,7 @@ Frontend implementation with automated checks passing. Landing page preserved; `
 
 - [ ] Complete live browser QA for desktop and small Android widths; fix findings and confirm direct route reload on the deployment host.
 - [ ] Add a proper artifact version history/diff; the current editor increments a version number but does not retain older versions.
-- [ ] Add code syntax highlighting and citation chips after real, verified sources are available.
+- [ ] Add citation chips after real, verified sources are available. Code blocks now have language-aware highlighting and copy controls.
 - [ ] Improve modal focus restoration and keyboard navigation review; verify WCAG 2.2 AA contrast with rendered screens.
 - [ ] Add a lint script; this repo currently uses strict TypeScript/build checks and interaction tests.
 - [ ] Audit rendering performance for very long histories and large local-storage payloads.
@@ -34,6 +34,7 @@ Frontend implementation with automated checks passing. Landing page preserved; `
 - `npm run build`: passed with Vite large-chunk advisory.
 - `npm run test`: five interaction and persistence tests passed (chat, branch/stop, project association, file validation, temporary state).
 - Browser QA: local Playwright could not launch because `/usr/lib/chromium/chromium` is absent. Browser download returned HTTP 403. The cloud browser could not connect to the local Vite server. No visual screenshot or browser-only result is claimed.
+- GitHub publication: local commits exist on `feat/fathom-chat-interface`; direct push to `main` was rejected by automatic approval review. Feature-branch push failed because HTTPS Git credentials are absent. The connected GitHub integration reports write permissions in repository metadata but returns HTTP 403 for branch creation. Branch publication and PR creation remain blocked.
 - Repository issue/PR audit: local `gh` CLI is not authenticated; no issue/PR assumptions made.
 
 ## Routes
