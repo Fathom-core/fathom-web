@@ -47,4 +47,25 @@ describe('local chat workspace', () => {
     expect(loadState().projects[0].files[0].status).toBe('missing')
     expect(loadState().conversations).toHaveLength(0)
   })
+
+  it('stops a reply and preserves an editable user branch', async () => {
+    render(<ChatApp />)
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message Fathom' }), { target: { value: 'First idea' } })
+    fireEvent.click(screen.getByTitle('Send'))
+    fireEvent.click(screen.getByTitle('Stop response'))
+    await waitFor(() => expect(screen.getByText('Stopped')).toBeTruthy())
+    fireEvent.click(screen.getByTitle('Edit and branch'))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message Fathom' }), { target: { value: 'Revised idea' } })
+    fireEvent.click(screen.getByTitle('Save edit and branch'))
+    expect(screen.getByText('Revised idea')).toBeTruthy()
+    expect(screen.getByText(/branch 2/)).toBeTruthy()
+  })
+
+  it('rejects a file over the attachment size limit', () => {
+    const { container } = render(<ChatApp />)
+    const file = new File(['x'], 'oversize.pdf', { type: 'application/pdf' })
+    Object.defineProperty(file, 'size', { value: 26 * 1024 * 1024 })
+    fireEvent.change(container.querySelector('input[type=file]')!, { target: { files: [file] } })
+    expect(screen.getByRole('status').textContent).toContain('25 MB limit')
+  })
 })
