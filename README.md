@@ -1,7 +1,7 @@
 # Fathom Web
 
-The first page of Fathom: a connected agentic AI ecosystem built around
-self-hosted, open-weight intelligence.
+Fathom's landing page and browser-local chat interface preview for a connected
+agentic AI ecosystem built around self-hosted, open-weight intelligence.
 
 ## Run locally
 
@@ -14,6 +14,21 @@ Open http://127.0.0.1:5173. `npm run build` checks TypeScript and creates the
 production bundle. `npm run preview` serves that bundle on port 4173;
 `npm run preview -- --port 5173` selects a different port.
 
+Open `/app` for the chat interface. Its conversations, projects, saved artifacts
+and preferences are stored in this browser. File bytes and previews are available
+only during the current session; reattach a file after reloading to preview it.
+Responses are explicitly simulated by `src/chat/mock.ts`; no message is sent to
+an AI service. The typed data and local persistence boundary are in
+`src/chat/domain.ts`; screens and interactions are in `src/chat/ChatApp.tsx` and
+`src/chat/Media.tsx`. No provider credentials are collected or stored.
+
+`/login` and `/signup` are frontend previews. They demonstrate the form layout
+and validation but do not submit credentials, authenticate or create accounts.
+The local chat preview remains available without signing in.
+
+See `FRONTEND_PROGRESS.md` for the implemented routes, status and remaining QA,
+and `BACKEND_INTEGRATION.md` for proposed future API contracts.
+
 ## Homepage
 
 - Violet-lit hero with the supplied crowned sculpture, textured typography,
@@ -24,7 +39,7 @@ production bundle. `npm run preview` serves that bundle on port 4173;
 - An agent-workflow illustration, selectable ecosystem map, and accessible FAQ.
 - Responsive mobile navigation and native account-information dialogs.
 
-This is a product landing page, not a working AI service. Product previews are
+This is an interface preview, not a working AI service. Product previews are
 explicitly illustrative. Inference, accounts, cloud execution, desktop downloads,
 and CLI releases remain in development. No prompt or account data is collected.
 

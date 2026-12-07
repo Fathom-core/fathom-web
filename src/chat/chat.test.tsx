@@ -1,0 +1,105 @@
+// @vitest-environment jsdom
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import ChatApp from './ChatApp'
+import AuthPage from './AuthPage'
+import { ArtifactPanel } from './Media'
+import { initialState, loadState, saveState } from './domain'
+
+beforeEach(() => {
+  localStorage.clear()
+  history.replaceState(null, '', '/app')
+  vi.stubGlobal('crypto', { randomUUID: () => Math.random().toString(36).slice(2) })
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }))
+  Element.prototype.scrollTo = vi.fn()
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', '') }
+  HTMLDialogElement.prototype.close = function () { this.removeAttribute('open') }
+})
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+describe('local chat workspace', () => {
+  it('creates a chat, streams the explicitly labeled demo reply and reloads the conversation', async () => {
+    render(<ChatApp />)
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message Fathom' }), { target: { value: 'Plan a garden' } })
+    fireEvent.click(screen.getByTitle('Send'))
+    expect(location.pathname).toMatch(/^\/app\/chat\//)
+    expect(screen.getAllByText('Plan a garden').length).toBeGreaterThan(0)
+    await waitFor(() => expect(screen.getByText(/No AI model has received it/i)).toBeTruthy(), { timeout: 5000 })
+    expect(loadState().conversations).toHaveLength(1)
+  })
+
+  it('creates a project and associates a new conversation with it', async () => {
+    render(<ChatApp />)
+    fireEvent.click(screen.getByRole('button', { name: 'Create project' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Garden' } })
+    fireEvent.click(screen.getByRole('dialog').querySelector('.fc-button')!)
+    await waitFor(() => expect(location.pathname).toMatch(/^\/app\/projects\//))
+    fireEvent.click(screen.getByRole('button', { name: 'New project chat' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message Fathom' }), { target: { value: 'First steps' } })
+    fireEvent.click(screen.getByTitle('Send'))
+    await waitFor(() => expect(loadState().conversations[0]?.projectId).toBe(loadState().projects[0]?.id))
+  })
+
+  it('removes ephemeral file URLs and excludes temporary chats from persistence', () => {
+    const state = initialState()
+    state.projects.push({ id: 'p', name: 'P', description: '', instructions: '', memory: false, files: [{ id: 'f', name: 'one.txt', type: 'text/plain', size: 1, url: 'blob:private' }] })
+    state.conversations.push({ id: 't', title: 'Private', messages: [], updated: 0, model: 'fathom-preview', reasoning: 'Fast', tools: [], temporary: true })
+    saveState(state)
+    expect(localStorage.getItem('fathom-chat-v1')).not.toContain('blob:private')
+    expect(loadState().projects[0].files[0].status).toBe('missing')
+    expect(loadState().conversations).toHaveLength(0)
+  })
+
+  it('stops a reply and preserves an editable user branch', async () => {
+    render(<ChatApp />)
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message Fathom' }), { target: { value: 'First idea' } })
+    fireEvent.click(screen.getByTitle('Send'))
+    fireEvent.click(screen.getByTitle('Stop response'))
+    await waitFor(() => expect(screen.getByText('Stopped')).toBeTruthy())
+    fireEvent.click(screen.getByTitle('Edit and branch'))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message Fathom' }), { target: { value: 'Revised idea' } })
+    fireEvent.click(screen.getByTitle('Save edit and branch'))
+    expect(screen.getByText('Revised idea')).toBeTruthy()
+    expect(screen.getByText(/branch 2/)).toBeTruthy()
+  })
+
+  it('rejects a file over the attachment size limit', () => {
+    const { container } = render(<ChatApp />)
+    const file = new File(['x'], 'oversize.pdf', { type: 'application/pdf' })
+    Object.defineProperty(file, 'size', { value: 26 * 1024 * 1024 })
+    fireEvent.change(container.querySelector('input[type=file]')!, { target: { files: [file] } })
+    expect(screen.getByRole('status').textContent).toContain('25 MB limit')
+  })
+})
+
+describe('account frontend', () => {
+  it('validates signup locally and does not save or submit credentials', () => {
+    render(<AuthPage mode="signup" />)
+    fireEvent.change(screen.getByRole('textbox', { name: 'Display name' }), { target: { value: 'Alex' } })
+    fireEvent.change(screen.getByRole('textbox', { name: 'Email address' }), { target: { value: 'alex@example.test' } })
+    fireEvent.change(screen.getByLabelText('Password', { exact: true }), { target: { value: 'examplepass' } })
+    fireEvent.change(screen.getByLabelText('Confirm password'), { target: { value: 'examplepass' } })
+    fireEvent.click(screen.getByRole('button', { name: /Preview account creation/ }))
+    expect(screen.getByRole('status').textContent).toContain('No account was created')
+    expect(localStorage.length).toBe(0)
+  })
+})
+
+describe('artifact revisions', () => {
+  it('keeps source history and restores an older version as a new edit', () => {
+    let artifact = initialState().artifacts[0]
+    const update = (patch: Partial<typeof artifact>) => { artifact = { ...artifact, ...patch }; rendered.rerender(<ArtifactPanel artifact={artifact} close={() => {}} update={update} />) }
+    const rendered = render(<ArtifactPanel artifact={artifact} close={() => {}} update={update} />)
+    fireEvent.click(screen.getByText('Edit source'))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Edit artifact source' }), { target: { value: 'Updated idea' } })
+    fireEvent.click(screen.getByText('Save version'))
+    expect(artifact.version).toBe(2)
+    expect(artifact.revisions?.[0].version).toBe(1)
+    fireEvent.change(screen.getByRole('combobox', { name: 'Artifact version' }), { target: { value: '1' } })
+    fireEvent.click(screen.getByText('Compare'))
+    expect(screen.getByLabelText('Version comparison')).toBeTruthy()
+    fireEvent.click(screen.getByText('Restore as new version'))
+    expect(artifact.version).toBe(3)
+    expect(artifact.content).toContain('An idea worth exploring')
+  })
+})

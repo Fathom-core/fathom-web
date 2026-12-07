@@ -1,0 +1,38 @@
+# Fathom Chat frontend progress
+
+## Current stage
+
+Frontend implementation complete for the browser-local demonstration. Landing page preserved; `/app` has no inference, account or backend connection. Desktop deployment and local mobile viewport checks passed.
+
+## Implemented
+
+- [x] Audit React/Vite landing page, reuse Fathom mark, Manrope/mono typography, dark violet palette, soft borders and motion restraint.
+- [x] Chat route and responsive shell with mobile drawer, collapsible desktop navigation, history, project and library links.
+- [x] Empty and active conversation states; auto-growing composer, keyboard sending, message edits with branch indicator, mock streaming, stop, retry and regenerate.
+- [x] Explicit mock adapter separate from UI; versioned browser-local state; temporary chats excluded from persistence.
+- [x] History search, pin, archive/restore, rename, clear, delete; share dialog with transcript copy and JSON export.
+- [x] Model metadata and selector, reasoning preference, tool descriptions and future-connection status.
+- [x] Attachment drop/paste/picker with 10-file and 25 MB validation; previews for browser-supported image, PDF, audio, video and text; reload state clearly indicates file bytes unavailable.
+- [x] Voice mode with browser microphone permission request, reactive visualization, mute, pause, cleanup, local speech synthesis sample and truthful transcript state; distinct browser dictation and voice-note recorder where available.
+- [x] Local example artifact workspace with preview/source, safe sandboxed HTML, Markdown, code, table, chart, diagram and data examples, copy/download/save/fullscreen and editable source with retained revision history, comparison and restore. Replies can be saved as local notes.
+- [x] Project create/rename/delete, instructions, file references, conversation association and future memory preference.
+- [x] Library search and filter, settings for appearance, keyboard, personalization, voice, notifications and privacy; local export and clear data.
+- [x] Command palette and direct navigation to nested routes; Vercel rewrite for app route reloads; no provider keys stored in browser persistence.
+- [x] Dedicated `/login` and `/signup` frontend pages with input validation, password visibility, clear backend-unavailable messaging and a guest route into the local chat. No credentials are sent or stored.
+
+## Verification and backend handoff
+
+- `npm ci`, `npm run build`, and `npm run test` passed; seven interaction and persistence tests cover chat, branching, project association, file validation, temporary state, account forms and artifact revisions.
+- The Vercel branch preview was reviewed at desktop size: chat sends a clearly labeled simulated reply, and a direct nested route reload retains the conversation. Login and signup were visually reviewed.
+- Local Chromium viewport checks at 320, 360, 390, 768, 1024 and 1440 px for `/app`, `/login` and `/signup` found no horizontal page overflow or browser errors. A welcome-screen spacing issue at 320 px was fixed. The mobile chat send, reload, and settings navigation were exercised.
+- Explicit source chips render for messages that include real HTTP(S) citations. The mock adapter supplies no invented citations. Search and connected tools await backend services.
+- Remaining integration: real authentication, inference, source verification, uploads and durable cloud sync. These are intentionally absent from this frontend-only milestone; see `BACKEND_INTEGRATION.md`.
+- Large Vite chunks from the landing's Three.js scene and rich chat libraries remain a future performance optimization. Browser localStorage quotas limit very large histories. Strict TypeScript build and the test suite are the current code gates; a dedicated lint rule set and a formal WCAG audit are future quality work.
+
+## Routes
+
+`/` landing page · `/login` sign-in preview · `/signup` account creation preview · `/app` new chat · `/app/temporary` temporary chat · `/app/chat/:id` conversation · `/app/history` history · `/app/projects` projects · `/app/projects/:id` project overview · `/app/library` library · `/app/settings` settings.
+
+## Architectural decisions
+
+The frontend uses typed domain records, a separate `mockStream` adapter, and a versioned localStorage document for nonsecret data. File object URLs are valid only while the browser tab remains open; metadata alone survives reload. Features requiring inference, account identity, tools, OAuth, cloud sync or scheduled execution are described as future capabilities and never simulated as completed external work.
