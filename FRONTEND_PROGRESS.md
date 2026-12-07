@@ -34,7 +34,7 @@ Frontend implementation with automated checks passing. Landing page preserved; `
 - `npm run build`: passed with Vite large-chunk advisory.
 - `npm run test`: five interaction and persistence tests passed (chat, branch/stop, project association, file validation, temporary state).
 - Browser QA: local Playwright could not launch because `/usr/lib/chromium/chromium` is absent. Browser download returned HTTP 403. The cloud browser could not connect to the local Vite server. No visual screenshot or browser-only result is claimed.
-- GitHub publication: local commits exist on `feat/fathom-chat-interface`; direct push to `main` was rejected by automatic approval review. Feature-branch push failed because HTTPS Git credentials are absent. The connected GitHub integration reports write permissions in repository metadata but returns HTTP 403 for branch creation. Branch publication and PR creation remain blocked.
+- GitHub publication: the `feat/fathom-chat-interface` branch is published after the Fathom-core GitHub App installation was enabled. Its tree matches the local source exactly. Direct push to `main` was rejected by automatic approval review; changes are proposed through the feature branch.
 - Repository issue/PR audit: local `gh` CLI is not authenticated; no issue/PR assumptions made.
 
 ## Routes
