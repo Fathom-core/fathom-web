@@ -298,6 +298,7 @@ export default function App() {
           </a>
         </nav>
         <div className="header-actions">
+          <a className="login-link" href="/app">Open chat preview</a>
           <button className="login-link" onClick={() => setDialog("login")}>
             Log in
           </button>
@@ -848,8 +849,9 @@ export default function App() {
           </h2>
           <p id="access-description">
             Fathom accounts and live AI access are still in development. Explore
-            the product concepts here, or follow progress on GitHub.
+            the local chat preview here, or follow progress on GitHub.
           </p>
+          <a className="outline-button" href="/app">Open chat preview <ArrowUpRight size={17} /></a>
           <a
             className="outline-button"
             href="https://github.com/fathom-core"
