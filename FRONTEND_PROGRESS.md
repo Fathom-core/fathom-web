@@ -2,7 +2,7 @@
 
 ## Current stage
 
-Frontend implementation with automated checks passing. Landing page preserved; `/app` is a browser-local demonstration with no inference, account or backend connection. A live visual browser pass remains blocked by this environment.
+Frontend implementation complete for the browser-local demonstration. Landing page preserved; `/app` has no inference, account or backend connection. Desktop deployment and local mobile viewport checks passed.
 
 ## Implemented
 
@@ -14,29 +14,20 @@ Frontend implementation with automated checks passing. Landing page preserved; `
 - [x] Model metadata and selector, reasoning preference, tool descriptions and future-connection status.
 - [x] Attachment drop/paste/picker with 10-file and 25 MB validation; previews for browser-supported image, PDF, audio, video and text; reload state clearly indicates file bytes unavailable.
 - [x] Voice mode with browser microphone permission request, reactive visualization, mute, pause, cleanup, local speech synthesis sample and truthful transcript state; distinct browser dictation and voice-note recorder where available.
-- [x] Local example artifact workspace with preview/source, safe sandboxed HTML, Markdown, code, table, chart, diagram and data examples, copy/download/save/fullscreen and editable local version number. Replies can be saved as local notes.
+- [x] Local example artifact workspace with preview/source, safe sandboxed HTML, Markdown, code, table, chart, diagram and data examples, copy/download/save/fullscreen and editable source with retained revision history, comparison and restore. Replies can be saved as local notes.
 - [x] Project create/rename/delete, instructions, file references, conversation association and future memory preference.
 - [x] Library search and filter, settings for appearance, keyboard, personalization, voice, notifications and privacy; local export and clear data.
 - [x] Command palette and direct navigation to nested routes; Vercel rewrite for app route reloads; no provider keys stored in browser persistence.
 - [x] Dedicated `/login` and `/signup` frontend pages with input validation, password visibility, clear backend-unavailable messaging and a guest route into the local chat. No credentials are sent or stored.
 
-## Remaining frontend polish / known limits
+## Verification and backend handoff
 
-- [ ] Complete live browser QA for the chat workspace and small Android widths. Desktop login/signup routes were visually reviewed on the Vercel branch preview; direct navigation and route reload worked there.
-- [ ] Add a proper artifact version history/diff; the current editor increments a version number but does not retain older versions.
-- [ ] Add citation chips after real, verified sources are available. Code blocks now have language-aware highlighting and copy controls.
-- [ ] Verify keyboard navigation and WCAG 2.2 AA contrast with rendered screens. Native settings dialogs and custom voice/file overlays trap and restore focus.
-- [ ] Add a lint script; this repo currently uses strict TypeScript/build checks and interaction tests.
-- [ ] Audit rendering performance for very long histories and large local-storage payloads.
-
-## Verification
-
-- `npm ci`: passed.
-- `npm run build`: passed with Vite large-chunk advisory.
-- `npm run test`: six interaction and persistence tests passed (chat, branch/stop, project association, file validation, temporary state, account form).
-- Browser QA: local Playwright could not launch because `/usr/lib/chromium/chromium` is absent. Browser download returned HTTP 403. The cloud browser could not connect to the local Vite server, but the Vercel branch preview loaded `/login` and `/signup` and desktop screenshots showed the account pages without visible layout issues. Mobile widths and the chat workspace still need live visual review.
-- GitHub publication: the `feat/fathom-chat-interface` branch is published after the Fathom-core GitHub App installation was enabled. Its tree matches the local source exactly. Direct push to `main` was rejected by automatic approval review; changes are proposed through the feature branch.
-- Repository issue/PR audit: local `gh` CLI is not authenticated; no issue/PR assumptions made.
+- `npm ci`, `npm run build`, and `npm run test` passed; seven interaction and persistence tests cover chat, branching, project association, file validation, temporary state, account forms and artifact revisions.
+- The Vercel branch preview was reviewed at desktop size: chat sends a clearly labeled simulated reply, and a direct nested route reload retains the conversation. Login and signup were visually reviewed.
+- Local Chromium viewport checks at 320, 360, 390, 768, 1024 and 1440 px for `/app`, `/login` and `/signup` found no horizontal page overflow or browser errors. A welcome-screen spacing issue at 320 px was fixed. The mobile chat send, reload, and settings navigation were exercised.
+- Explicit source chips render for messages that include real HTTP(S) citations. The mock adapter supplies no invented citations. Search and connected tools await backend services.
+- Remaining integration: real authentication, inference, source verification, uploads and durable cloud sync. These are intentionally absent from this frontend-only milestone; see `BACKEND_INTEGRATION.md`.
+- Large Vite chunks from the landing's Three.js scene and rich chat libraries remain a future performance optimization. Browser localStorage quotas limit very large histories. Strict TypeScript build and the test suite are the current code gates; a dedicated lint rule set and a formal WCAG audit are future quality work.
 
 ## Routes
 
