@@ -17,7 +17,7 @@ Frontend implementation with automated checks passing. Landing page preserved; `
 - [x] Local example artifact workspace with preview/source, safe sandboxed HTML, Markdown, code, table, chart, diagram and data examples, copy/download/save/fullscreen and editable local version number. Replies can be saved as local notes.
 - [x] Project create/rename/delete, instructions, file references, conversation association and future memory preference.
 - [x] Library search and filter, settings for appearance, keyboard, personalization, voice, notifications and privacy; local export and clear data.
-- [x] Command palette and direct navigation to nested routes; no provider keys stored in browser persistence.
+- [x] Command palette and direct navigation to nested routes; Vercel rewrite for app route reloads; no provider keys stored in browser persistence.
 
 ## Remaining frontend polish / known limits
 
