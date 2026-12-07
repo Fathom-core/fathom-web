@@ -18,6 +18,7 @@ Frontend implementation with automated checks passing. Landing page preserved; `
 - [x] Project create/rename/delete, instructions, file references, conversation association and future memory preference.
 - [x] Library search and filter, settings for appearance, keyboard, personalization, voice, notifications and privacy; local export and clear data.
 - [x] Command palette and direct navigation to nested routes; Vercel rewrite for app route reloads; no provider keys stored in browser persistence.
+- [x] Dedicated `/login` and `/signup` frontend pages with input validation, password visibility, clear backend-unavailable messaging and a guest route into the local chat. No credentials are sent or stored.
 
 ## Remaining frontend polish / known limits
 
@@ -32,14 +33,14 @@ Frontend implementation with automated checks passing. Landing page preserved; `
 
 - `npm ci`: passed.
 - `npm run build`: passed with Vite large-chunk advisory.
-- `npm run test`: five interaction and persistence tests passed (chat, branch/stop, project association, file validation, temporary state).
+- `npm run test`: six interaction and persistence tests passed (chat, branch/stop, project association, file validation, temporary state, account form).
 - Browser QA: local Playwright could not launch because `/usr/lib/chromium/chromium` is absent. Browser download returned HTTP 403. The cloud browser could not connect to the local Vite server. No visual screenshot or browser-only result is claimed.
 - GitHub publication: the `feat/fathom-chat-interface` branch is published after the Fathom-core GitHub App installation was enabled. Its tree matches the local source exactly. Direct push to `main` was rejected by automatic approval review; changes are proposed through the feature branch.
 - Repository issue/PR audit: local `gh` CLI is not authenticated; no issue/PR assumptions made.
 
 ## Routes
 
-`/` landing page · `/app` new chat · `/app/temporary` temporary chat · `/app/chat/:id` conversation · `/app/history` history · `/app/projects` projects · `/app/projects/:id` project overview · `/app/library` library · `/app/settings` settings.
+`/` landing page · `/login` sign-in preview · `/signup` account creation preview · `/app` new chat · `/app/temporary` temporary chat · `/app/chat/:id` conversation · `/app/history` history · `/app/projects` projects · `/app/projects/:id` project overview · `/app/library` library · `/app/settings` settings.
 
 ## Architectural decisions
 

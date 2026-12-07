@@ -2,6 +2,7 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import ChatApp from './ChatApp'
+import AuthPage from './AuthPage'
 import { initialState, loadState, saveState } from './domain'
 
 beforeEach(() => {
@@ -67,5 +68,18 @@ describe('local chat workspace', () => {
     Object.defineProperty(file, 'size', { value: 26 * 1024 * 1024 })
     fireEvent.change(container.querySelector('input[type=file]')!, { target: { files: [file] } })
     expect(screen.getByRole('status').textContent).toContain('25 MB limit')
+  })
+})
+
+describe('account frontend', () => {
+  it('validates signup locally and does not save or submit credentials', () => {
+    render(<AuthPage mode="signup" />)
+    fireEvent.change(screen.getByRole('textbox', { name: 'Display name' }), { target: { value: 'Alex' } })
+    fireEvent.change(screen.getByRole('textbox', { name: 'Email address' }), { target: { value: 'alex@example.test' } })
+    fireEvent.change(screen.getByLabelText('Password', { exact: true }), { target: { value: 'examplepass' } })
+    fireEvent.change(screen.getByLabelText('Confirm password'), { target: { value: 'examplepass' } })
+    fireEvent.click(screen.getByRole('button', { name: /Preview account creation/ }))
+    expect(screen.getByRole('status').textContent).toContain('No account was created')
+    expect(localStorage.length).toBe(0)
   })
 })

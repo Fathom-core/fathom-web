@@ -1,10 +1,13 @@
 import React, { Suspense, lazy } from 'react'
 import ReactDOM from 'react-dom/client'
 import '@fontsource/ibm-plex-mono/latin-400.css'
+import '@fontsource/instrument-serif/latin-400-italic.css'
 const App = lazy(() => import('./App'))
 const ChatApp = lazy(() => import('./chat/ChatApp'))
+const AuthPage = lazy(() => import('./chat/AuthPage'))
 import './styles.css'
 import './chat/chat.css'
+import './chat/auth.css'
 import 'katex/dist/katex.min.css'
 
 const revealHeroFont = () => {
@@ -24,5 +27,5 @@ const revealHeroFont = () => {
 void revealHeroFont()
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode><Suspense fallback={<div style={{ padding: 24 }}>Loading Fathom…</div>}>{location.pathname.startsWith('/app') ? <ChatApp /> : <App />}</Suspense></React.StrictMode>,
+  <React.StrictMode><Suspense fallback={<div style={{ padding: 24 }}>Loading Fathom…</div>}>{location.pathname === '/login' || location.pathname === '/signup' ? <AuthPage mode={location.pathname === '/signup' ? 'signup' : 'login'} /> : location.pathname.startsWith('/app') ? <ChatApp /> : <App />}</Suspense></React.StrictMode>,
 )

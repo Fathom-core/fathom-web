@@ -4,7 +4,6 @@ import {
   ArrowRight,
   ArrowUpRight,
   Check,
-  ChevronDown,
   Cloud,
   Code2,
   Github,
@@ -109,14 +108,12 @@ export default function App() {
   const [product, setProduct] = useState<Product>("chat");
   const [node, setNode] = useState<Product>("chat");
   const [menuOpen, setMenuOpen] = useState(false);
-  const [dialog, setDialog] = useState<"login" | "signup" | null>(null);
   const [faq, setFaq] = useState<number | null>(0);
   const [paused, setPaused] = useState(false);
   const [liveSculpture, setLiveSculpture] = useState(false);
   const [reduced, setReduced] = useState(
     () => matchMedia("(prefers-reduced-motion: reduce)").matches,
   );
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const motionOff = paused || reduced;
   const active = products.find((p) => p.id === product)!;
   const activeNode = products.find((p) => p.id === node)!;
@@ -228,18 +225,9 @@ export default function App() {
   }, [motionOff]);
 
   useEffect(() => {
-    if (dialog) {
-      dialogRef.current?.showModal();
-    } else {
-      dialogRef.current?.close();
-    }
-  }, [dialog]);
-
-  useEffect(() => {
     const keydown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setMenuOpen(false);
-        setDialog(null);
       }
     };
     window.addEventListener("keydown", keydown);
@@ -285,15 +273,15 @@ export default function App() {
           </a>
         </nav>
         <div className="header-actions">
-          <button className="login-link" onClick={() => setDialog("login")}>
+          <a className="login-link" href="/login">
             Log in
-          </button>
-          <button
+          </a>
+          <a
             className="outline-button header-signup"
-            onClick={() => setDialog("signup")}
+            href="/signup"
           >
             Sign up <ArrowUpRight size={14} />
-          </button>
+          </a>
           <button
             className="menu-button"
             aria-label={menuOpen ? "Close menu" : "Open menu"}
@@ -809,55 +797,6 @@ export default function App() {
           <a href="#">Back to top ↑</a>
         </div>
       </footer>
-      <dialog
-        ref={dialogRef}
-        className="access-dialog"
-        aria-labelledby="access-title"
-        aria-describedby="access-description"
-        onCancel={() => setDialog(null)}
-        onClick={(e) => {
-          if (e.target === e.currentTarget) setDialog(null);
-        }}
-      >
-        <div className="dialog-inner">
-          <button
-            className="dialog-close"
-            aria-label="Close dialog"
-            onClick={() => setDialog(null)}
-          >
-            <X size={20} />
-          </button>
-          <Mark />
-          <span className="eyebrow">FATHOM / EARLY CHAPTERS</span>
-          <h2 id="access-title">
-            {dialog === "login"
-              ? "Your next workspace\nis taking shape."
-              : "Something independent\nis coming."}
-          </h2>
-          <p id="access-description">
-            Fathom accounts and live AI access are still in development. Explore
-            the local chat preview here, or follow progress on GitHub.
-          </p>
-          <a className="outline-button" href="/app">Open chat preview <ArrowUpRight size={17} /></a>
-          <a
-            className="outline-button"
-            href="https://github.com/fathom-core"
-            target="_blank"
-            rel="noreferrer"
-          >
-            Follow the build <ArrowUpRight size={17} />
-          </a>
-          <button
-            className="text-link"
-            onClick={() => {
-              setDialog(null);
-              explore();
-            }}
-          >
-            Explore the environments <ChevronDown size={15} />
-          </button>
-        </div>
-      </dialog>
     </div>
   );
 }

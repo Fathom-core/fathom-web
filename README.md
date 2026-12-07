@@ -22,6 +22,10 @@ an AI service. The typed data and local persistence boundary are in
 `src/chat/domain.ts`; screens and interactions are in `src/chat/ChatApp.tsx` and
 `src/chat/Media.tsx`. No provider credentials are collected or stored.
 
+`/login` and `/signup` are frontend previews. They demonstrate the form layout
+and validation but do not submit credentials, authenticate or create accounts.
+The local chat preview remains available without signing in.
+
 See `FRONTEND_PROGRESS.md` for the implemented routes, status and remaining QA,
 and `BACKEND_INTEGRATION.md` for proposed future API contracts.
 
