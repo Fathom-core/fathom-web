@@ -24,7 +24,7 @@ Frontend implementation with automated checks passing. Landing page preserved; `
 - [ ] Complete live browser QA for desktop and small Android widths; fix findings and confirm direct route reload on the deployment host.
 - [ ] Add a proper artifact version history/diff; the current editor increments a version number but does not retain older versions.
 - [ ] Add citation chips after real, verified sources are available. Code blocks now have language-aware highlighting and copy controls.
-- [ ] Improve modal focus restoration and keyboard navigation review; verify WCAG 2.2 AA contrast with rendered screens.
+- [ ] Verify keyboard navigation and WCAG 2.2 AA contrast with rendered screens. Native settings dialogs and custom voice/file overlays trap and restore focus.
 - [ ] Add a lint script; this repo currently uses strict TypeScript/build checks and interaction tests.
 - [ ] Audit rendering performance for very long histories and large local-storage payloads.
 
