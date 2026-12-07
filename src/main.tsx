@@ -1,8 +1,8 @@
-import React from 'react'
+import React, { Suspense, lazy } from 'react'
 import ReactDOM from 'react-dom/client'
 import '@fontsource/ibm-plex-mono/latin-400.css'
-import App from './App'
-import ChatApp from './chat/ChatApp'
+const App = lazy(() => import('./App'))
+const ChatApp = lazy(() => import('./chat/ChatApp'))
 import './styles.css'
 import './chat/chat.css'
 import 'katex/dist/katex.min.css'
@@ -24,5 +24,5 @@ const revealHeroFont = () => {
 void revealHeroFont()
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>{location.pathname.startsWith('/app') ? <ChatApp /> : <App />}</React.StrictMode>,
+  <React.StrictMode><Suspense fallback={<div style={{ padding: 24 }}>Loading Fathom…</div>}>{location.pathname.startsWith('/app') ? <ChatApp /> : <App />}</Suspense></React.StrictMode>,
 )

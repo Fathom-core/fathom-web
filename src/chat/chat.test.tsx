@@ -1,0 +1,50 @@
+// @vitest-environment jsdom
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import ChatApp from './ChatApp'
+import { initialState, loadState, saveState } from './domain'
+
+beforeEach(() => {
+  localStorage.clear()
+  history.replaceState(null, '', '/app')
+  vi.stubGlobal('crypto', { randomUUID: () => Math.random().toString(36).slice(2) })
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }))
+  Element.prototype.scrollTo = vi.fn()
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', '') }
+  HTMLDialogElement.prototype.close = function () { this.removeAttribute('open') }
+})
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+describe('local chat workspace', () => {
+  it('creates a chat, streams the explicitly labeled demo reply and reloads the conversation', async () => {
+    render(<ChatApp />)
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message Fathom' }), { target: { value: 'Plan a garden' } })
+    fireEvent.click(screen.getByTitle('Send'))
+    expect(location.pathname).toMatch(/^\/app\/chat\//)
+    expect(screen.getAllByText('Plan a garden').length).toBeGreaterThan(0)
+    await waitFor(() => expect(screen.getByText(/No AI model has received it/i)).toBeTruthy(), { timeout: 5000 })
+    expect(loadState().conversations).toHaveLength(1)
+  })
+
+  it('creates a project and associates a new conversation with it', async () => {
+    render(<ChatApp />)
+    fireEvent.click(screen.getByRole('button', { name: 'Create project' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Garden' } })
+    fireEvent.click(screen.getByRole('dialog').querySelector('.fc-button')!)
+    await waitFor(() => expect(location.pathname).toMatch(/^\/app\/projects\//))
+    fireEvent.click(screen.getByRole('button', { name: 'New project chat' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message Fathom' }), { target: { value: 'First steps' } })
+    fireEvent.click(screen.getByTitle('Send'))
+    await waitFor(() => expect(loadState().conversations[0]?.projectId).toBe(loadState().projects[0]?.id))
+  })
+
+  it('removes ephemeral file URLs and excludes temporary chats from persistence', () => {
+    const state = initialState()
+    state.projects.push({ id: 'p', name: 'P', description: '', instructions: '', memory: false, files: [{ id: 'f', name: 'one.txt', type: 'text/plain', size: 1, url: 'blob:private' }] })
+    state.conversations.push({ id: 't', title: 'Private', messages: [], updated: 0, model: 'fathom-preview', reasoning: 'Fast', tools: [], temporary: true })
+    saveState(state)
+    expect(localStorage.getItem('fathom-chat-v1')).not.toContain('blob:private')
+    expect(loadState().projects[0].files[0].status).toBe('missing')
+    expect(loadState().conversations).toHaveLength(0)
+  })
+})

@@ -23,6 +23,10 @@ export const initialState = (): State => ({ version: 1, conversations: [], proje
   { id: 'sample-plan', title: 'A beginning, in three steps', kind: 'markdown', content: '# An idea worth exploring\n\n1. Write down the question.\n2. Gather what you already know.\n3. Make the next small experiment.\n\n*Local example artifact · no model generated this.*', version: 1, saved: true },
   { id: 'sample-data', title: 'Sample data', kind: 'data', content: '{\n  "product": "Fathom",\n  "mode": "local demo",\n  "connected": false\n}', version: 1, saved: true },
   { id: 'sample-html', title: 'Sample canvas', kind: 'html', content: '<main style="font: 20px sans-serif; padding: 50px; background: #17111e; color: #eeeaf4; min-height: 100vh"><h1>Make room for thought.</h1><p>An isolated example preview.</p></main>', version: 1, saved: true },
+  { id: 'sample-code', title: 'Small function', kind: 'code', content: 'export function greet(name: string) {\n  return `Hello, ${name}!`\n}', version: 1, saved: true },
+  { id: 'sample-table', title: 'Example comparison', kind: 'table', content: 'Capability,Demo status\nConversation,Local mock\nSearch,Requires service\nVoice,Microphone preview', version: 1, saved: true },
+  { id: 'sample-chart', title: 'Example activity chart', kind: 'chart', content: '35,56,42,72,64,90,78', version: 1, saved: true },
+  { id: 'sample-diagram', title: 'Example workflow', kind: 'diagram', content: 'Idea → Conversation → Project → Artifact', version: 1, saved: true },
 ], settings: defaults })
 
 const KEY = 'fathom-chat-v1'
@@ -32,11 +36,11 @@ export function loadState(): State {
     if (!raw) return initialState()
     const parsed = JSON.parse(raw) as State
     if (parsed.version !== 1 || !Array.isArray(parsed.conversations) || !Array.isArray(parsed.projects) || !Array.isArray(parsed.artifacts)) return initialState()
-    return { ...parsed, settings: { ...defaults, ...parsed.settings }, conversations: parsed.conversations.map(c => ({ ...c, messages: c.messages.map(m => ({ ...m, attachments: m.attachments?.map(a => ({ ...a, url: undefined, status: 'missing' })) })) })) }
+    return { ...parsed, settings: { ...defaults, ...parsed.settings }, projects: parsed.projects.map(p => ({ ...p, files: (p.files || []).map(a => ({ ...a, url: undefined, status: 'missing' })) })), conversations: parsed.conversations.map(c => ({ ...c, messages: c.messages.map(m => ({ ...m, state: m.state === 'streaming' ? 'stopped' : m.state, attachments: m.attachments?.map(a => ({ ...a, url: undefined, status: 'missing' })) })) })) }
   } catch { return initialState() }
 }
 export function saveState(state: State) {
-  try { localStorage.setItem(KEY, JSON.stringify({ ...state, conversations: state.conversations.filter(c => !c.temporary).map(c => ({ ...c, messages: c.messages.map(m => ({ ...m, attachments: m.attachments?.map(a => ({ ...a, url: undefined })) })) })) })) }
+  try { localStorage.setItem(KEY, JSON.stringify({ ...state, projects: state.projects.map(p => ({ ...p, files: p.files.map(a => ({ ...a, url: undefined })) })), conversations: state.conversations.filter(c => !c.temporary).map(c => ({ ...c, messages: c.messages.map(m => ({ ...m, attachments: m.attachments?.map(a => ({ ...a, url: undefined })) })) })) })) }
   catch { /* Storage disabled or quota exhausted: in-memory state remains usable. */ }
 }
 export function exportState(state: State) {
