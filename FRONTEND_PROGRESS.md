@@ -22,7 +22,7 @@ Frontend implementation with automated checks passing. Landing page preserved; `
 
 ## Remaining frontend polish / known limits
 
-- [ ] Complete live browser QA for desktop and small Android widths; fix findings and confirm direct route reload on the deployment host.
+- [ ] Complete live browser QA for the chat workspace and small Android widths. Desktop login/signup routes were visually reviewed on the Vercel branch preview; direct navigation and route reload worked there.
 - [ ] Add a proper artifact version history/diff; the current editor increments a version number but does not retain older versions.
 - [ ] Add citation chips after real, verified sources are available. Code blocks now have language-aware highlighting and copy controls.
 - [ ] Verify keyboard navigation and WCAG 2.2 AA contrast with rendered screens. Native settings dialogs and custom voice/file overlays trap and restore focus.
@@ -34,7 +34,7 @@ Frontend implementation with automated checks passing. Landing page preserved; `
 - `npm ci`: passed.
 - `npm run build`: passed with Vite large-chunk advisory.
 - `npm run test`: six interaction and persistence tests passed (chat, branch/stop, project association, file validation, temporary state, account form).
-- Browser QA: local Playwright could not launch because `/usr/lib/chromium/chromium` is absent. Browser download returned HTTP 403. The cloud browser could not connect to the local Vite server. No visual screenshot or browser-only result is claimed.
+- Browser QA: local Playwright could not launch because `/usr/lib/chromium/chromium` is absent. Browser download returned HTTP 403. The cloud browser could not connect to the local Vite server, but the Vercel branch preview loaded `/login` and `/signup` and desktop screenshots showed the account pages without visible layout issues. Mobile widths and the chat workspace still need live visual review.
 - GitHub publication: the `feat/fathom-chat-interface` branch is published after the Fathom-core GitHub App installation was enabled. Its tree matches the local source exactly. Direct push to `main` was rejected by automatic approval review; changes are proposed through the feature branch.
 - Repository issue/PR audit: local `gh` CLI is not authenticated; no issue/PR assumptions made.
 
