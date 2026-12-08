@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import ChatApp from './ChatApp'
 import AuthPage from './AuthPage'
 import { ArtifactPanel } from './Media'
@@ -88,6 +88,24 @@ describe('local chat workspace', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Message Fathom' }), { target: { value: 'Hello' } })
     expect(screen.getByTitle('Send')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Start voice mode' })).toBeNull()
+  })
+
+  it('opens top-right actions and organizes an active conversation', async () => {
+    render(<ChatApp />)
+    fireEvent.click(screen.getByRole('button', { name: 'Conversation actions' }))
+    expect(screen.getByRole('menuitem', { name: 'Search conversations' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Conversation actions' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message Fathom' }), { target: { value: 'An idea to find' } })
+    fireEvent.click(screen.getByTitle('Send'))
+    await waitFor(() => expect(loadState().conversations).toHaveLength(1))
+    fireEvent.click(screen.getByRole('button', { name: 'Conversation actions' }))
+    expect(screen.getByRole('menuitem', { name: 'Share or export' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Pin' }))
+    expect(loadState().conversations[0].pinned).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Conversation actions' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Find in chat' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Find in chat' }), { target: { value: 'idea' } })
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: /An idea to find/ })).toBeTruthy()
   })
 })
 
