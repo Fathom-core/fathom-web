@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Download, Maximize2, Mic, MicOff, Pause, Play, Square, Volume2, X } from 'lucide-react'
+import { Download, Maximize2, Mic, MicOff, Pause, Play, Volume2, X } from 'lucide-react'
 import type { Artifact, Attachment } from './domain'
 import { download } from './domain'
 import ReactMarkdown from 'react-markdown'
@@ -85,22 +85,3 @@ export function VoiceMode({ close }: { close: () => void }) {
   return <div className="fc-overlay fc-voice-overlay"><section className="fc-voice" ref={focus as React.RefObject<HTMLElement>} role="dialog" aria-modal="true" aria-label="Voice mode" tabIndex={-1}><header><span>FATHOM / VOICE PREVIEW</span><button aria-label="Exit voice mode" onClick={() => { stop(); close() }}><X /></button></header><div className="fc-voice-center"><div className="fc-orb" style={{ transform: `scale(${1 + level * .35})` }}><div /></div><h2>{({ idle: 'A space to speak.', requesting: 'Requesting microphone…', listening: 'Listening locally', paused: 'Session paused', muted: 'Microphone muted', processing: 'Preparing browser audio…', speaking: 'Playing a browser sample', unsupported: 'Microphone unavailable', error: 'Could not start microphone' })[status]}</h2><p>{error || 'This browser demo visualizes microphone input. No audio is sent to Fathom or transcribed by an AI.'}</p></div><div className="fc-voice-controls">{status === 'idle' || status === 'error' || status === 'unsupported' ? <button onClick={() => void start()}><Mic /> Start microphone</button> : <><button disabled={status === 'requesting' || status === 'processing' || status === 'speaking'} onClick={toggleMute}>{status === 'muted' ? <MicOff /> : <Mic />} {status === 'muted' ? 'Unmute' : 'Mute'}</button><button onClick={() => { if (status === 'paused') void start(); else { stop(); setStatus('paused') } }}>{status === 'paused' ? <Play /> : <Pause />} {status === 'paused' ? 'Resume' : 'Pause'}</button><button onClick={() => { stop(); setStatus('idle') }}>End</button></>}<button onClick={speak}><Volume2 /> Play sample</button><button onClick={() => setTranscript(!transcript)}>Transcript</button><button onClick={() => setPrefs(!prefs)}>Preferences</button></div>{transcript && <p className="fc-voice-note">No transcript is available. Speech recognition requires a future voice service.</p>}{prefs && <p className="fc-voice-note">Audio input: browser microphone · output: optional browser speech sample. This is not an AI voice session.</p>}</section></div>
 }
 
-export function VoiceNoteButton({ onRecorded, onStatus }: { onRecorded: (file: File) => void; onStatus: (message: string) => void }) {
-  const [recording, setRecording] = useState(false)
-  const recorder = useRef<MediaRecorder | null>(null)
-  const stream = useRef<MediaStream | null>(null)
-  useEffect(() => () => { recorder.current?.stop(); stream.current?.getTracks().forEach(t => t.stop()) }, [])
-  const toggle = async () => {
-    if (recording) { recorder.current?.stop(); setRecording(false); return }
-    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { onStatus('Voice note recording is unsupported in this browser.'); return }
-    try {
-      stream.current = await navigator.mediaDevices.getUserMedia({ audio: true })
-      const chunks: Blob[] = []
-      const media = new MediaRecorder(stream.current); recorder.current = media
-      media.ondataavailable = e => { if (e.data.size) chunks.push(e.data) }
-      media.onstop = () => { stream.current?.getTracks().forEach(t => t.stop()); stream.current = null; if (chunks.length) onRecorded(new File(chunks, `voice-note-${Date.now()}.webm`, { type: media.mimeType || 'audio/webm' })) }
-      media.start(); setRecording(true); onStatus('Recording a local voice note. Tap Stop note to attach it. No audio is uploaded.')
-    } catch { onStatus('Microphone access was denied or unavailable.') }
-  }
-  return <button title={recording ? 'Stop voice note' : 'Record voice note'} aria-label={recording ? 'Stop voice note' : 'Record voice note'} onClick={() => void toggle()}>{recording ? <Square size={16} /> : <Mic size={17} />}{recording ? 'Stop note' : 'Note'}</button>
-}
