@@ -21,6 +21,7 @@ Frontend implementation complete for the browser-local demonstration. Landing pa
 - [x] Dedicated `/login` and `/signup` frontend pages with input validation, password visibility, clear backend-unavailable messaging and a guest route into the local chat. No credentials are sent or stored.
 - [x] Composer refinement: one browser dictation microphone, voice mode in the right-hand action when text and attachments are empty, and Send when content is present. Attachment control opens a mobile choice sheet for camera, photos, files and device video capture, plus project and tool entry points.
 - [x] Distinct waveform icon for voice mode; animated, pointer-responsive isometric SVG on the right side of login/signup, with a reduced-motion fallback. Account form behavior remains frontend-only.
+- [x] Compact mobile welcome: two short, side-by-side starter prompts and a concise introduction, while desktop retains all four prompts. The first prompt still fills the composer with its full text.
 
 ## Verification and backend handoff
 
@@ -29,6 +30,7 @@ Frontend implementation complete for the browser-local demonstration. Landing pa
 - Local Chromium viewport checks at 320, 360, 390, 768, 1024 and 1440 px for `/app`, `/login` and `/signup` found no horizontal page overflow or browser errors. A welcome-screen spacing issue at 320 px was fixed. The mobile chat send, reload, and settings navigation were exercised.
 - The composer choice sheet was checked at 360 px with no horizontal overflow or page errors; the empty voice action and text-to-Send transition worked. Eight automated tests pass after the composer refinement.
 - Login at 1440 and 390 px and signup at 1024 px were visually reviewed after the SVG update; no horizontal overflow or page errors. Pointer motion changed the scene transform on desktop.
+- Mobile welcome checked at 320, 344 and 390 px: two visible suggestions, the composer on screen, the Fathom mark below the header, no horizontal overflow or page errors, and the prompt click fills the draft.
 - Explicit source chips render for messages that include real HTTP(S) citations. The mock adapter supplies no invented citations. Search and connected tools await backend services.
 - Remaining integration: real authentication, inference, source verification, uploads and durable cloud sync. These are intentionally absent from this frontend-only milestone; see `BACKEND_INTEGRATION.md`.
 - Large Vite chunks from the landing's Three.js scene and rich chat libraries remain a future performance optimization. Browser localStorage quotas limit very large histories. Strict TypeScript build and the test suite are the current code gates; a dedicated lint rule set and a formal WCAG audit are future quality work.
