@@ -70,6 +70,24 @@ describe('local chat workspace', () => {
     fireEvent.change(container.querySelector('input[type=file]')!, { target: { files: [file] } })
     expect(screen.getByRole('status').textContent).toContain('25 MB limit')
   })
+
+  it('switches the empty send action to voice and opens attachment choices first', () => {
+    const { container } = render(<ChatApp />)
+    expect(screen.getByRole('button', { name: 'Start voice mode' })).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: 'Dictate message' })).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'Record voice note' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Add to chat' }))
+    expect(screen.getByRole('dialog').textContent).toContain('Camera')
+    expect(screen.getByRole('dialog').textContent).toContain('Photos')
+    expect(screen.getByRole('dialog').textContent).toContain('Files')
+    expect(screen.getByRole('dialog').textContent).toContain('Record video')
+    const photoClick = vi.spyOn(container.querySelector<HTMLInputElement>('input[accept="image/*"][multiple]')!, 'click').mockImplementation(() => {})
+    fireEvent.click(screen.getByRole('button', { name: 'Photos' }))
+    expect(photoClick).toHaveBeenCalledOnce()
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message Fathom' }), { target: { value: 'Hello' } })
+    expect(screen.getByTitle('Send')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Start voice mode' })).toBeNull()
+  })
 })
 
 describe('account frontend', () => {
