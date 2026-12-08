@@ -499,6 +499,7 @@ export default function App() {
               <div className="development-label">
                 <i /> IN DEVELOPMENT
               </div>
+              {product === 'cloud' && <a className="text-link" href="/cloud" style={{ display: 'inline-flex', marginTop: 20 }}>Open Cloud preview <ArrowUpRight size={15} /></a>}
             </div>
             <div className="product-visual">
               <div className="preview-caption">

@@ -47,3 +47,15 @@ Frontend implementation complete for the browser-local demonstration. Landing pa
 ## Architectural decisions
 
 The frontend uses typed domain records, a separate `mockStream` adapter, and a versioned localStorage document for nonsecret data. File object URLs are valid only while the browser tab remains open; metadata alone survives reload. Features requiring inference, account identity, tools, OAuth, cloud sync or scheduled execution are described as future capabilities and never simulated as completed external work.
+
+## Fathom Cloud frontend (current milestone)
+
+- [x] Separate `/cloud` overview and `/cloud/workspaces/:id` interface in this repository, linked from landing Cloud tab and Chat sidebar; dedicated responsive design that follows Fathom's typography, violet palette, restrained motion and brand mark.
+- [x] Browser-local workspace creation from scratch or recorded GitHub URL (explicitly not connected), recent workspace cards, mobile navigation, editor, file creation/deletion, local search and change indicators.
+- [x] Saved HTML/CSS browser preview with refresh and separate local tab; simulated terminal, activity and agent request panel with clear execution-unavailable messaging.
+- [x] Extended `FATHOM_BACKEND_IMPLEMENTATION_HANDOFF.md` with every visible Cloud control, shared data contracts, end-to-end workflow and production acceptance criteria.
+- [ ] Backend integration: account permissions, repository authorization/clone, durable filesystem, isolated runtime, PTY/agent execution, Git review, authenticated live preview and cross-device persistence. None of these are implemented in the local frontend preview.
+
+Cloud routes: `/cloud` overview · `/cloud/workspaces/:id` workspace. Local data key: `fathom-cloud-preview-v1`. The browser editor supports text only; localStorage is limited, and the preview intentionally displays saved HTML/CSS rather than executing a development server. A full code editor and real repository tree are backend integration work.
+
+Cloud verification: strict TypeScript/Vite build passes; the full test suite has 13 passing tests, including workspace creation, saving the preview source and explicit no-execution behavior. Chromium checks at 1440, 390 and 320 px created a workspace, edited/saved HTML and verified its iframe preview, with no horizontal document overflow or page errors. Mobile browser checks caught and fixed an overlapping agent panel and a hero illustration blocking the Create button.
