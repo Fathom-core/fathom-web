@@ -93,7 +93,8 @@ describe('local chat workspace', () => {
   it('opens top-right actions and organizes an active conversation', async () => {
     render(<ChatApp />)
     fireEvent.click(screen.getByRole('button', { name: 'Conversation actions' }))
-    expect(screen.getByRole('menuitem', { name: 'Search conversations' })).toBeTruthy()
+    expect(screen.getByText(/Start a conversation to manage its sharing/)).toBeTruthy()
+    expect(screen.queryByRole('menuitem', { name: 'History' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Conversation actions' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Message Fathom' }), { target: { value: 'An idea to find' } })
     fireEvent.click(screen.getByTitle('Send'))
@@ -103,9 +104,40 @@ describe('local chat workspace', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Pin' }))
     expect(loadState().conversations[0].pinned).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: 'Conversation actions' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Conversation title' }), { target: { value: 'A renamed idea' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save name' }))
+    expect(loadState().conversations[0].title).toBe('A renamed idea')
+    fireEvent.click(screen.getByRole('button', { name: 'Conversation actions' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Find in chat' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Find in chat' }), { target: { value: 'idea' } })
     expect(within(screen.getByRole('dialog')).getByRole('button', { name: /An idea to find/ })).toBeTruthy()
+  })
+
+  it('opens Explore and manages explicit local memories', async () => {
+    render(<ChatApp />)
+    fireEvent.click(screen.getByRole('button', { name: 'Explore' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Images' }))
+    expect(screen.getByText('No generated images yet')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Memory' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Add a memory' }), { target: { value: 'I like concise explanations.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save memory' }))
+    await waitFor(() => expect(loadState().memories[0]?.content).toBe('I like concise explanations.'))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Add a memory' }), { target: { value: 'I like clear explanations.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save edit' }))
+    await waitFor(() => expect(loadState().memories[0]?.content).toBe('I like clear explanations.'))
+    fireEvent.click(screen.getByRole('button', { name: /Delete memory: I like clear explanations/ }))
+    await waitFor(() => expect(loadState().memories).toHaveLength(0))
+  })
+
+  it('loads older browser state without memory and image arrays', () => {
+    const old = initialState() as Partial<ReturnType<typeof initialState>>
+    delete old.memories
+    delete old.generatedImages
+    localStorage.setItem('fathom-chat-v1', JSON.stringify(old))
+    expect(loadState().memories).toEqual([])
+    expect(loadState().generatedImages).toEqual([])
   })
 })
 

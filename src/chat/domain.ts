@@ -4,8 +4,10 @@ export type Message = { id: string; role: 'user' | 'assistant'; text: string; at
 export type Conversation = { id: string; title: string; messages: Message[]; updated: number; pinned?: boolean; archived?: boolean; projectId?: string; model: string; reasoning: 'Fast' | 'Balanced' | 'Deep'; tools: string[]; temporary?: boolean }
 export type Project = { id: string; name: string; description: string; instructions: string; memory: boolean; files: Attachment[] }
 export type Artifact = { id: string; title: string; kind: 'markdown' | 'code' | 'html' | 'data' | 'table' | 'chart' | 'diagram'; content: string; version: number; saved: boolean; revisions?: { version: number; content: string; at: number }[] }
+export type MemoryEntry = { id: string; content: string; created: number }
+export type GeneratedImage = { id: string; prompt: string; url: string; created: number }
 export type Preferences = { appearance: 'dark' | 'light' | 'system'; reducedMotion: boolean; sendKey: 'enter' | 'ctrl'; defaultModel: string; reasoning: Conversation['reasoning']; instructions: string; name: string; voice: string; volume: number; notifications: boolean; favoriteModels: string[] }
-export type State = { version: 1; conversations: Conversation[]; projects: Project[]; artifacts: Artifact[]; settings: Preferences }
+export type State = { version: 1; conversations: Conversation[]; projects: Project[]; artifacts: Artifact[]; memories: MemoryEntry[]; generatedImages: GeneratedImage[]; settings: Preferences }
 export const models = [
   { id: 'fathom-preview', name: 'Fathom Preview', provider: 'Fathom', category: 'Featured', capabilities: ['Vision', 'Tools', 'Reasoning'], context: 'Demo', available: true },
   { id: 'open-model', name: 'Open model concept', provider: 'Local / BYO', category: 'Open models', capabilities: ['Vision', 'Reasoning'], context: 'Not connected', available: false },
@@ -20,7 +22,7 @@ export const capabilities = [
 ] as const
 export const id = () => crypto.randomUUID()
 export const defaults: Preferences = { appearance: 'dark', reducedMotion: false, sendKey: 'enter', defaultModel: 'fathom-preview', reasoning: 'Balanced', instructions: '', name: '', voice: 'Browser default', volume: 75, notifications: false, favoriteModels: [] }
-export const initialState = (): State => ({ version: 1, conversations: [], projects: [], artifacts: [
+export const initialState = (): State => ({ version: 1, conversations: [], projects: [], memories: [], generatedImages: [], artifacts: [
   { id: 'sample-plan', title: 'A beginning, in three steps', kind: 'markdown', content: '# An idea worth exploring\n\n1. Write down the question.\n2. Gather what you already know.\n3. Make the next small experiment.\n\n*Local example artifact · no model generated this.*', version: 1, saved: true },
   { id: 'sample-data', title: 'Sample data', kind: 'data', content: '{\n  "product": "Fathom",\n  "mode": "local demo",\n  "connected": false\n}', version: 1, saved: true },
   { id: 'sample-html', title: 'Sample canvas', kind: 'html', content: '<main style="font: 20px sans-serif; padding: 50px; background: #17111e; color: #eeeaf4; min-height: 100vh"><h1>Make room for thought.</h1><p>An isolated example preview.</p></main>', version: 1, saved: true },
@@ -37,7 +39,7 @@ export function loadState(): State {
     if (!raw) return initialState()
     const parsed = JSON.parse(raw) as State
     if (parsed.version !== 1 || !Array.isArray(parsed.conversations) || !Array.isArray(parsed.projects) || !Array.isArray(parsed.artifacts)) return initialState()
-    return { ...parsed, settings: { ...defaults, ...parsed.settings }, projects: parsed.projects.map(p => ({ ...p, files: (p.files || []).map(a => ({ ...a, url: undefined, status: 'missing' })) })), conversations: parsed.conversations.map(c => ({ ...c, messages: c.messages.map(m => ({ ...m, state: m.state === 'streaming' ? 'stopped' : m.state, attachments: m.attachments?.map(a => ({ ...a, url: undefined, status: 'missing' })) })) })) }
+    return { ...parsed, memories: Array.isArray(parsed.memories) ? parsed.memories.filter(m => typeof m.content === 'string') : [], generatedImages: Array.isArray(parsed.generatedImages) ? parsed.generatedImages : [], settings: { ...defaults, ...parsed.settings }, projects: parsed.projects.map(p => ({ ...p, files: (p.files || []).map(a => ({ ...a, url: undefined, status: 'missing' })) })), conversations: parsed.conversations.map(c => ({ ...c, messages: c.messages.map(m => ({ ...m, state: m.state === 'streaming' ? 'stopped' : m.state, attachments: m.attachments?.map(a => ({ ...a, url: undefined, status: 'missing' })) })) })) }
   } catch { return initialState() }
 }
 export function saveState(state: State) {

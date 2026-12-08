@@ -22,24 +22,27 @@ Frontend implementation complete for the browser-local demonstration. Landing pa
 - [x] Composer refinement: one browser dictation microphone, voice mode in the right-hand action when text and attachments are empty, and Send when content is present. Attachment control opens a mobile choice sheet for camera, photos, files and device video capture, plus project and tool entry points.
 - [x] Distinct waveform icon for voice mode; animated, pointer-responsive isometric SVG on the right side of login/signup, with a reduced-motion fallback. Account form behavior remains frontend-only.
 - [x] Compact mobile welcome: two short, side-by-side starter prompts and a concise introduction, while desktop retains all four prompts. The first prompt still fills the composer with its full text.
-- [x] Top-right conversation menu beside New Chat, with share/export, pin, rename, outline, project assignment, tools, uploaded files, find in chat, archive, clear and delete. Empty workspace shows navigation actions; sidebar retains global search and Ctrl/⌘ K retains the command palette.
+- [x] Top-right conversation menu beside New Chat, with share/export, pin, rename, outline, project assignment, uploaded files, find in chat, archive, clear and delete. Before a chat starts, the menu explains when actions become available; sidebar retains global search and Ctrl/⌘ K retains the command palette.
+- [x] Centered animated Fathom loading splash replaces the plain text lazy-loading fallback, with reduced-motion support.
+- [x] Expandable Explore navigation with Images and Memory pages. Images shows a truthful empty gallery until generation is connected. Memory lists only manually saved facts, locally stored profile fields and activity; entries can be added, edited, deleted or cleared. Older browser state loads with empty collections.
 
 ## Verification and backend handoff
 
-- `npm ci`, `npm run build`, and `npm run test` passed; nine interaction and persistence tests cover chat, branching, project association, file validation, temporary state, account forms, artifact revisions and top-right conversation actions.
+- `npm ci`, `npm run build`, and `npm run test` passed; eleven interaction and persistence tests cover chat, branching, project association, file validation, temporary state, account forms, artifact revisions, conversation actions, Explore, memory and state migration.
 - The Vercel branch preview was reviewed at desktop size: chat sends a clearly labeled simulated reply, and a direct nested route reload retains the conversation. Login and signup were visually reviewed.
 - Local Chromium viewport checks at 320, 360, 390, 768, 1024 and 1440 px for `/app`, `/login` and `/signup` found no horizontal page overflow or browser errors. A welcome-screen spacing issue at 320 px was fixed. The mobile chat send, reload, and settings navigation were exercised.
 - The composer choice sheet was checked at 360 px with no horizontal overflow or page errors; the empty voice action and text-to-Send transition worked. Eight automated tests pass after the composer refinement.
 - Login at 1440 and 390 px and signup at 1024 px were visually reviewed after the SVG update; no horizontal overflow or page errors. Pointer motion changed the scene transform on desktop.
 - Mobile welcome checked at 320, 344 and 390 px: two visible suggestions, the composer on screen, the Fathom mark below the header, no horizontal overflow or page errors, and the prompt click fills the draft.
 - Top-right actions menu checked at 344 px with an active chat: options and project picker work, no horizontal overflow or page errors.
+- Explore Images and Memory routes were checked at 344 and 1280 px: no horizontal overflow or page errors; a manually saved memory persisted across reload. The loader was inspected during a deliberately delayed chat-module load and disappeared when the route finished loading.
 - Explicit source chips render for messages that include real HTTP(S) citations. The mock adapter supplies no invented citations. Search and connected tools await backend services.
 - Remaining integration: real authentication, inference, source verification, uploads and durable cloud sync. These are intentionally absent from this frontend-only milestone; see `BACKEND_INTEGRATION.md`.
 - Large Vite chunks from the landing's Three.js scene and rich chat libraries remain a future performance optimization. Browser localStorage quotas limit very large histories. Strict TypeScript build and the test suite are the current code gates; a dedicated lint rule set and a formal WCAG audit are future quality work.
 
 ## Routes
 
-`/` landing page · `/login` sign-in preview · `/signup` account creation preview · `/app` new chat · `/app/temporary` temporary chat · `/app/chat/:id` conversation · `/app/history` history · `/app/projects` projects · `/app/projects/:id` project overview · `/app/library` library · `/app/settings` settings.
+`/` landing page · `/login` sign-in preview · `/signup` account creation preview · `/app` new chat · `/app/temporary` temporary chat · `/app/chat/:id` conversation · `/app/history` history · `/app/projects` projects · `/app/projects/:id` project overview · `/app/explore/images` generated image gallery · `/app/explore/memory` local memory overview · `/app/library` library · `/app/settings` settings.
 
 ## Architectural decisions
 
