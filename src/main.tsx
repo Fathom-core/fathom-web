@@ -8,7 +8,9 @@ const AuthPage = lazy(() => import('./chat/AuthPage'))
 import './styles.css'
 import './chat/chat.css'
 import './chat/auth.css'
+import './chat/explore.css'
 import 'katex/dist/katex.min.css'
+import FathomLoader from './chat/FathomLoader'
 
 const revealHeroFont = () => {
   const root = document.documentElement
@@ -27,5 +29,5 @@ const revealHeroFont = () => {
 void revealHeroFont()
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode><Suspense fallback={<div style={{ padding: 24 }}>Loading Fathom…</div>}>{location.pathname === '/login' || location.pathname === '/signup' ? <AuthPage mode={location.pathname === '/signup' ? 'signup' : 'login'} /> : location.pathname.startsWith('/app') ? <ChatApp /> : <App />}</Suspense></React.StrictMode>,
+  <React.StrictMode><Suspense fallback={<FathomLoader />}>{location.pathname === '/login' || location.pathname === '/signup' ? <AuthPage mode={location.pathname === '/signup' ? 'signup' : 'login'} /> : location.pathname.startsWith('/app') ? <ChatApp /> : <App />}</Suspense></React.StrictMode>,
 )
