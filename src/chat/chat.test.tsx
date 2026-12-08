@@ -74,6 +74,7 @@ describe('local chat workspace', () => {
   it('switches the empty send action to voice and opens attachment choices first', () => {
     const { container } = render(<ChatApp />)
     expect(screen.getByRole('button', { name: 'Start voice mode' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Start voice mode' }).querySelector('.lucide-audio-lines')).toBeTruthy()
     expect(screen.getAllByRole('button', { name: 'Dictate message' })).toHaveLength(1)
     expect(screen.queryByRole('button', { name: 'Record voice note' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Add to chat' }))
@@ -92,7 +93,8 @@ describe('local chat workspace', () => {
 
 describe('account frontend', () => {
   it('validates signup locally and does not save or submit credentials', () => {
-    render(<AuthPage mode="signup" />)
+    const { container } = render(<AuthPage mode="signup" />)
+    expect(container.querySelector('.fc-auth-scene svg')).toBeTruthy()
     fireEvent.change(screen.getByRole('textbox', { name: 'Display name' }), { target: { value: 'Alex' } })
     fireEvent.change(screen.getByRole('textbox', { name: 'Email address' }), { target: { value: 'alex@example.test' } })
     fireEvent.change(screen.getByLabelText('Password', { exact: true }), { target: { value: 'examplepass' } })

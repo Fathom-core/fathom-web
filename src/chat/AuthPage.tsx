@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ArrowLeft, ArrowRight, Eye, EyeOff, LockKeyhole } from 'lucide-react'
 import Mark from '../Mark'
+import AuthScene from './AuthScene'
 import { loadState } from './domain'
 
 /** Identity is deliberately not simulated: form values never leave the component. */
@@ -31,7 +32,7 @@ export default function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
 
   return <div className="fc-app fc-auth-page">
     <a className="fc-skip" href="#auth-form">Skip to form</a>
-    <div className="fc-auth-visual" aria-hidden="true"><div className="fc-auth-halo" /><div className="fc-auth-symbol"><Mark /></div><div className="fc-auth-copy"><span>FATHOM / CHAT</span><h2>Make room<br /><em>for thought.</em></h2><p>A conversational workspace built to follow your curiosity.</p></div><span className="fc-auth-edition">AN INDEPENDENT SPACE FOR YOUR MIND</span></div>
+    <div className="fc-auth-visual" aria-hidden="true"><AuthScene /><div className="fc-auth-copy"><span>FATHOM / CHAT</span><h2>Make room<br /><em>for thought.</em></h2><p>One question becomes a connection. A connection becomes somewhere new to go.</p></div><span className="fc-auth-edition">AN INDEPENDENT SPACE FOR YOUR MIND</span></div>
     <main className="fc-auth-main"><header><a className="fc-brand" href="/" aria-label="Fathom home"><Mark /><span>fathom</span></a><a className="fc-auth-back" href="/"><ArrowLeft size={15} /> Back to Fathom</a></header>
       <div className="fc-auth-content"><span className="fc-overline">FATHOM / EARLY ACCESS PREVIEW</span><h1>{signup ? 'Create your space.' : 'Welcome back.'}</h1><p className="fc-auth-intro">{signup ? 'Explore the account interface while we build secure identity and live access.' : 'Explore the sign-in interface. Accounts and cloud sync are still in development.'}</p>
         <div className="fc-auth-note"><LockKeyhole size={17} /><p>This is a frontend preview. Your entries stay in this page and are never sent or saved. No account is created or signed in.</p></div>
