@@ -59,3 +59,10 @@ The frontend uses typed domain records, a separate `mockStream` adapter, and a v
 Cloud routes: `/cloud` overview · `/cloud/workspaces/:id` workspace. Local data key: `fathom-cloud-preview-v1`. The browser editor supports text only; localStorage is limited, and the preview intentionally displays saved HTML/CSS rather than executing a development server. A full code editor and real repository tree are backend integration work.
 
 Cloud verification: strict TypeScript/Vite build passes; the full test suite has 13 passing tests, including workspace creation, saving the preview source and explicit no-execution behavior. Chromium checks at 1440, 390 and 320 px created a workspace, edited/saved HTML and verified its iframe preview, with no horizontal document overflow or page errors. Mobile browser checks caught and fixed an overlapping agent panel and a hero illustration blocking the Create button.
+
+### Cloud workspace layout refinement
+
+- [x] Central agent conversation now owns the workspace body. Code, Browser, Terminal and Activity toggle a single optional inspector on the right; mobile opens one full-screen inspector and returns to chat on close.
+- [x] Code inspector retains local explorer, search, changes and editor; Browser inspector retains the saved-site preview and offers a point-and-note annotation flow, numbered pins, and a local contextual chat turn. Agent browser status honestly states that no browser agent is connected.
+- [x] Browser-local conversation threads and annotations are scoped to a workspace and persist after refresh. The backend handoff maps inspector coordination, browser capture/annotation context and agent browser events to future services.
+- [x] Chromium flow at 1440, 390 and 320 px covered create, chat prompt, code edit/save, browser preview and annotation with no browser errors or horizontal page overflow. Build and 15 tests pass.
