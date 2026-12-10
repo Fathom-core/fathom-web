@@ -1,7 +1,23 @@
+<div align="center">
+  <a href="https://fathom-core.vercel.app/"><img src=".github/readme-banner.svg" alt="Fathom Web project preview" width="900"></a>
+
 # Fathom Web
 
-Fathom's landing page and browser-local chat interface preview for a connected
-agentic AI ecosystem built around self-hosted, open-weight intelligence.
+**A browser preview of the Fathom experience.**
+
+[![Open live site](https://img.shields.io/badge/Open%20live%20site-5C8DBF?style=for-the-badge&logo=vercel&logoColor=121212)](https://fathom-core.vercel.app/)
+
+</div>
+
+Fathom’s public showcase, browser-local chat interface and Cloud workspace preview.
+
+## At a glance
+
+| Explore | What it does |
+| --- | --- |
+| **Showcase** | Explore the Fathom ecosystem and its interactive visuals. |
+| **Chat** | Try the browser-local conversation interface preview. |
+| **Cloud** | Open the chat-first workspace and toggle its inspector. |
 
 ## Run locally
 
