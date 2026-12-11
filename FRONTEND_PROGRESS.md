@@ -20,8 +20,8 @@ Frontend implementation complete for the browser-local demonstration. Landing pa
 - [x] Command palette and direct navigation to nested routes; Vercel rewrite for app route reloads; no provider keys stored in browser persistence.
 - [x] Dedicated `/login` and `/signup` frontend pages with input validation, password visibility, clear backend-unavailable messaging and a guest route into the local chat. No credentials are sent or stored.
 - [x] Composer refinement: one browser dictation microphone, voice mode in the right-hand action when text and attachments are empty, and Send when content is present. Attachment control opens a mobile choice sheet for camera, photos, files and device video capture, plus project and tool entry points.
-- [x] Distinct waveform icon for voice mode; animated, pointer-responsive isometric SVG on the right side of login/signup, with a reduced-motion fallback. Account form behavior remains frontend-only.
-- [x] Compact mobile welcome: two short, side-by-side starter prompts and a concise introduction, while desktop retains all four prompts. The first prompt still fills the composer with its full text.
+- [x] Distinct waveform icon for voice mode; animated isometric SVG on the right side of login/signup with no pointer tracking and a reduced-motion fallback. The visual panel is shorter and account form behavior remains frontend-only.
+- [x] New chats show a simple time-aware greeting with the locally saved display name, without a promotional headline or suggested prompts.
 - [x] Top-right conversation menu beside New Chat, with share/export, pin, rename, outline, project assignment, uploaded files, find in chat, archive, clear and delete. Before a chat starts, the menu explains when actions become available; sidebar retains global search and Ctrl/⌘ K retains the command palette.
 - [x] Centered animated Fathom loading splash replaces the plain text lazy-loading fallback, with reduced-motion support.
 - [x] Expandable Explore navigation with Images and Memory pages. Images shows a truthful empty gallery until generation is connected. Memory lists only manually saved facts, locally stored profile fields and activity; entries can be added, edited, deleted or cleared. Older browser state loads with empty collections.
@@ -32,8 +32,8 @@ Frontend implementation complete for the browser-local demonstration. Landing pa
 - The Vercel branch preview was reviewed at desktop size: chat sends a clearly labeled simulated reply, and a direct nested route reload retains the conversation. Login and signup were visually reviewed.
 - Local Chromium viewport checks at 320, 360, 390, 768, 1024 and 1440 px for `/app`, `/login` and `/signup` found no horizontal page overflow or browser errors. A welcome-screen spacing issue at 320 px was fixed. The mobile chat send, reload, and settings navigation were exercised.
 - The composer choice sheet was checked at 360 px with no horizontal overflow or page errors; the empty voice action and text-to-Send transition worked. Eight automated tests pass after the composer refinement.
-- Login at 1440 and 390 px and signup at 1024 px were visually reviewed after the SVG update; no horizontal overflow or page errors. Pointer motion changed the scene transform on desktop.
-- Mobile welcome checked at 320, 344 and 390 px: two visible suggestions, the composer on screen, the Fathom mark below the header, no horizontal overflow or page errors, and the prompt click fills the draft.
+- Login at 1440 and 390 px and signup at 1024 px were visually reviewed after the SVG update; no horizontal overflow or page errors. The scene animates at rest and does not follow the pointer.
+- Mobile greeting and composer checked at 320, 344 and 390 px with no horizontal overflow or page errors.
 - Top-right actions menu checked at 344 px with an active chat: options and project picker work, no horizontal overflow or page errors.
 - Explore Images and Memory routes were checked at 344 and 1280 px: no horizontal overflow or page errors; a manually saved memory persisted across reload. The loader was inspected during a deliberately delayed chat-module load and disappeared when the route finished loading.
 - Explicit source chips render for messages that include real HTTP(S) citations. The mock adapter supplies no invented citations. Search and connected tools await backend services.
@@ -66,3 +66,11 @@ Cloud verification: strict TypeScript/Vite build passes; the full test suite has
 - [x] Code inspector retains local explorer, search, changes and editor; Browser inspector retains the saved-site preview and offers a point-and-note annotation flow, numbered pins, and a local contextual chat turn. Agent browser status honestly states that no browser agent is connected.
 - [x] Browser-local conversation threads and annotations are scoped to a workspace and persist after refresh. The backend handoff maps inspector coordination, browser capture/annotation context and agent browser events to future services.
 - [x] Chromium flow at 1440, 390 and 320 px covered create, chat prompt, code edit/save, browser preview and annotation with no browser errors or horizontal page overflow. Build and 15 tests pass.
+
+### Chat polish and profile navigation
+
+- [x] Login/signup illustration stays fixed on hover and fits a shorter right panel; its internal ambient motion remains.
+- [x] Platform-wide slim violet scrollbar; attachment picker has one scrolling content area, including on short mobile viewports.
+- [x] New chat displays only a personalized greeting. Sidebar bottom has one profile entry leading to Settings, where local preferences, login/signup links and the unavailable sign-out state are grouped.
+- [x] Chromium checks at 1440, 390 and 320 px found no page overflow or errors; at 390×480 the attachment sheet itself did not scroll while its content did. Desktop SVG transform was unchanged after pointer movement.
+- [x] Strict TypeScript production build and all 16 frontend tests passed after these refinements.

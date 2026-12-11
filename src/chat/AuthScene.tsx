@@ -1,22 +1,6 @@
-import { useRef } from 'react'
-import type { PointerEvent } from 'react'
-
 /** A small isometric map of a thought becoming a connected workspace. */
 export default function AuthScene() {
-  const scene = useRef<HTMLDivElement>(null)
-  const move = (event: PointerEvent<HTMLDivElement>) => {
-    const bounds = event.currentTarget.getBoundingClientRect()
-    const x = ((event.clientX - bounds.left) / bounds.width - 0.5) * 2
-    const y = ((event.clientY - bounds.top) / bounds.height - 0.5) * 2
-    scene.current?.style.setProperty('--scene-x', `${x * 12}px`)
-    scene.current?.style.setProperty('--scene-y', `${y * 10}px`)
-  }
-  const reset = () => {
-    scene.current?.style.setProperty('--scene-x', '0px')
-    scene.current?.style.setProperty('--scene-y', '0px')
-  }
-
-  return <div className="fc-auth-scene" ref={scene} onPointerMove={move} onPointerLeave={reset} aria-hidden="true">
+  return <div className="fc-auth-scene" aria-hidden="true">
     <svg viewBox="0 0 640 540" fill="none" xmlns="http://www.w3.org/2000/svg" focusable="false">
       <defs>
         <linearGradient id="auth-floor" x1="120" y1="95" x2="550" y2="440" gradientUnits="userSpaceOnUse"><stop stopColor="#342243"/><stop offset=".54" stopColor="#21192D"/><stop offset="1" stopColor="#100E18"/></linearGradient>

@@ -7,3 +7,11 @@
 @media(max-width:1050px){.fc-auth-visual{padding:34px}.fc-scene-caption{display:none}}
 @media(max-width:800px){.fc-auth-page{grid-template-columns:1fr}.fc-auth-visual{display:none}}
 @media(prefers-reduced-motion:reduce){.fc-auth-scene svg{transition:none;transform:none}.fc-auth-scene svg g{animation:none}}
+/* Keep the illustration animated at rest without following the pointer. */
+.fc-auth-visual{height:100dvh;min-height:0;position:sticky;top:0;padding:clamp(24px,3vw,48px)}
+.fc-auth-scene{min-height:190px;max-height:min(48dvh,470px);cursor:default}
+.fc-auth-scene svg{transform:none;transition:none}
+.fc-auth-copy h2{font-size:clamp(39px,4vw,64px);margin:10px 0 12px}
+.fc-auth-copy p{font-size:13px;line-height:1.55}
+.fc-auth-edition{margin-top:16px}
+@media(max-width:800px){.fc-auth-visual{display:none}}
