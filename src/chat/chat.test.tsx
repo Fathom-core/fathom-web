@@ -18,6 +18,22 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 describe('local chat workspace', () => {
+  it('shows a short personalized greeting and opens account settings from the profile', () => {
+    const saved = initialState()
+    saved.settings.name = 'Micheal'
+    saveState(saved)
+    render(<ChatApp />)
+    expect(screen.getByRole('heading', { name: /Good (morning|afternoon|evening), Micheal\./ })).toBeTruthy()
+    expect(screen.queryByText('Follow the thought.')).toBeNull()
+    expect(screen.queryByText('Help me shape an idea')).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Settings$/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Open profile and settings' }))
+    expect(location.pathname).toBe('/app/settings')
+    expect(screen.getByRole('link', { name: 'Log in' }).getAttribute('href')).toBe('/login')
+    expect(screen.getByRole('link', { name: 'Create account' }).getAttribute('href')).toBe('/signup')
+    expect(screen.getByRole('button', { name: /Sign out · no active session/ }).hasAttribute('disabled')).toBe(true)
+  })
+
   it('creates a chat, streams the explicitly labeled demo reply and reloads the conversation', async () => {
     render(<ChatApp />)
     fireEvent.change(screen.getByRole('textbox', { name: 'Message Fathom' }), { target: { value: 'Plan a garden' } })

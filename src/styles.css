@@ -3538,3 +3538,9 @@ h2 > span {
     stroke-dashoffset: 0;
   }
 }
+/* One subtle scrollbar treatment throughout landing, Chat, Cloud and account pages. */
+html,*{scrollbar-width:thin;scrollbar-color:#785d91 #15111b}
+::-webkit-scrollbar{width:7px;height:7px}
+::-webkit-scrollbar-track{background:#15111b}
+::-webkit-scrollbar-thumb{background:#785d91;border-radius:99px;border:1px solid #15111b}
+::-webkit-scrollbar-thumb:hover{background:#ad82d5}

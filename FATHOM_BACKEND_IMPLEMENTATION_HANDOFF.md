@@ -48,7 +48,7 @@ The browser should receive user-scoped records and ordered response events. The 
 
 ## 1. Identity, accounts, and session boundaries
 
-**Visible now:** `/login` and `/signup` display email/password forms, display name on signup, password visibility, local validation, and a guest link into `/app`. The forms deliberately report that no account was created or signed in. The sidebar has a Log in / Sign up link and a local “Fathom explorer” profile label.
+**Visible now:** `/login` and `/signup` display email/password forms, display name on signup, password visibility, local validation, and a guest link into `/app`. The forms deliberately report that no account was created or signed in. The sidebar's profile entry opens `/app/settings`; its Account section provides login and signup links and a disabled sign-out control while no session exists. The new-chat greeting uses the locally saved display name, not an authenticated identity.
 
 **Production behavior needed:**
 
@@ -87,7 +87,7 @@ The browser should receive user-scoped records and ordered response events. The 
 
 ## 3. Conversations, messages, branches, and response lifecycle
 
-**Visible now:** users can start a chat, choose a suggested prompt, type, send with keyboard shortcuts, see a scripted response arrive in pieces, stop it, retry/regenerate, edit an earlier user message into a branch, give helpful/not-helpful feedback, and jump to the latest message. A conversation has title, model, reasoning mode, selected tools, optional project, pin/archive flags, and a `temporary` flag. The mock response does not use user instructions, project files, memories, or real models.
+**Visible now:** users can start a chat, see a simple time-aware greeting, type, send with keyboard shortcuts, see a scripted response arrive in pieces, stop it, retry/regenerate, edit an earlier user message into a branch, give helpful/not-helpful feedback, and jump to the latest message. A conversation has title, model, reasoning mode, selected tools, optional project, pin/archive flags, and a `temporary` flag. The mock response does not use user instructions, project files, memories, or real models.
 
 **Production behavior needed:**
 
