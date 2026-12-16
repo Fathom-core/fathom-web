@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Activity, ArrowLeft, ArrowRight, ArrowUp, BookOpen, Check, ChevronDown, ChevronRight, CircleHelp, Clock3, Cloud, Code2, Crosshair, ExternalLink, FileCode2, FilePlus2, Files, Folder, GitBranch, GitCommit, Github, Globe2, LayoutGrid, Menu, MessageSquare, MoreHorizontal, PanelLeftClose, Play, Plus, RefreshCw, Search, Terminal, Trash2, X } from 'lucide-react'
+import { Activity, ArrowLeft, ArrowRight, ArrowUp, BookOpen, Check, ChevronDown, ChevronRight, Clock3, Cloud, Code2, Crosshair, ExternalLink, FileCode2, FilePlus2, Files, Folder, GitBranch, GitCommit, Github, Globe2, LayoutGrid, Menu, MessageSquare, MoreHorizontal, PanelLeftClose, Play, Plus, RefreshCw, Search, Terminal, Trash2, X } from 'lucide-react'
 import Mark from '../Mark'
 
 type Workspace = { id: string; name: string; description: string; source: 'blank' | 'github'; repository?: string; branch: string; created: number; files: Record<string, string>; savedFiles: Record<string, string> }
