@@ -504,7 +504,7 @@ export default function App() {
             <div className="product-visual">
               <div className="preview-caption">
                 <span>FATHOM / {product.toUpperCase()}</span>
-                <span>THE FATHOM ECOSYSTEM</span>
+                <span>EXPLORE THE ENVIRONMENTS</span>
               </div>
               <ProductPreview product={product} paused={motionOff} />
             </div>
