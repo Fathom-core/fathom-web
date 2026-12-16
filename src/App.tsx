@@ -95,7 +95,7 @@ const questions = [
   ],
   [
     "Is Fathom available yet?",
-    "Fathom is at the foundation stage. This page introduces the vision and interface concepts. Live AI inference, user accounts, cloud execution, and downloadable applications are still in development.",
+    "Fathom brings conversation, cloud workspaces, desktop development, and the CLI together. Availability varies by environment; live AI and cloud services require active backend connections.",
   ],
   [
     "How do the products connect?",
@@ -497,14 +497,14 @@ export default function App() {
                 ))}
               </ul>
               <div className="development-label">
-                <i /> IN DEVELOPMENT
+                <i /> FATHOM / ECOSYSTEM
               </div>
-              {product === 'cloud' && <a className="text-link" href="/cloud" style={{ display: 'inline-flex', marginTop: 20 }}>Open Cloud preview <ArrowUpRight size={15} /></a>}
+              {product === 'cloud' && <a className="text-link" href="/cloud" style={{ display: 'inline-flex', marginTop: 20 }}>Open Fathom Cloud <ArrowUpRight size={15} /></a>}
             </div>
             <div className="product-visual">
               <div className="preview-caption">
                 <span>FATHOM / {product.toUpperCase()}</span>
-                <span>INTERACTIVE CONCEPT</span>
+                <span>THE FATHOM ECOSYSTEM</span>
               </div>
               <ProductPreview product={product} paused={motionOff} />
             </div>
@@ -786,7 +786,7 @@ export default function App() {
         <div className="footer-bottom">
           <span>© {new Date().getFullYear()} Fathom</span>
           <span className="build-status">
-            <i /> IN DEVELOPMENT
+            <i /> FATHOM / ECOSYSTEM
           </span>
           <a
             href="https://github.com/fathom-core"
