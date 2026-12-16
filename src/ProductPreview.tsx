@@ -64,7 +64,7 @@ function WindowBar({ name, right }: { name: string; right?: string }) {
         <i />
       </span>
       <span>{name}</span>
-      <span>{right || "CONCEPT PREVIEW"}</span>
+      <span>{right || "FATHOM / ECOSYSTEM"}</span>
     </div>
   );
 }
