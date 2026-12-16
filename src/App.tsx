@@ -337,7 +337,7 @@ export default function App() {
             >
               Explore Fathom <ArrowRight size={23} />
             </button>
-            <a className="text-link" href="/app" style={{ marginTop: 20, display: 'flex' }}>Open chat preview <ArrowUpRight size={15} /></a>
+            <a className="text-link" href="/app" style={{ marginTop: 20, display: 'flex' }}>Open Fathom Chat <ArrowUpRight size={15} /></a>
           </div>
           <aside className="hero-aside">
             <span>YOUR MIND. UNRESTRICTED.</span>
