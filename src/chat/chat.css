@@ -33,3 +33,10 @@
 .fc-modal>.fc-modal-body{min-height:0;max-height:none;overflow-y:auto;overscroll-behavior:contain}
 @media(max-width:800px){.fc-sidebar.collapsed .fc-profile-copy{display:flex}.fc-attach-dialog[open]{max-height:90dvh}.fc-attach-dialog>.fc-modal-body{max-height:none}}
 @media(max-width:460px){.fc-welcome{min-height:100%;justify-content:center;padding:20px 0}.fc-welcome h1{font-size:clamp(29px,8vw,37px);margin:0}}
+
+/* Keep the model picker adjacent to the voice/send action on narrow screens. */
+.fc-compose-bottom>div:last-child{min-width:0}
+.fc-compose-bottom .fc-model-picker{min-width:0;max-width:clamp(100px,34vw,210px);font-size:12px;white-space:nowrap}
+.fc-model-picker span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.fc-model-picker svg,.fc-compose-bottom .fc-send{flex-shrink:0}
+.fc-compose-bottom .fc-model-picker:hover{background:var(--fc-raised)}
