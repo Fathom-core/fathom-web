@@ -1,0 +1,161 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import ChatApp from './ChatApp'
+import VoiceMode from './VoiceMode'
+import { initialState, saveState } from './domain'
+import type { VoiceContext, VoiceEvent, VoiceTransport } from './voice-transport'
+import { stageAttachments, voiceAttachmentSource } from './voice-attachments'
+
+const file = (name = 'note.txt', type = 'text/plain') => new File(['Voice context'], name, { type })
+const track = () => Object.assign(new EventTarget(), { enabled: true, readyState: 'live', stop: vi.fn() })
+const stream = (audio: ReturnType<typeof track>) => ({ getTracks: () => [audio], getAudioTracks: () => [audio] } as unknown as MediaStream)
+const microphone = (handler = vi.fn()) => Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: handler } })
+const button = (name: string) => screen.getByRole('button', { name })
+const context: VoiceContext = { conversationId: 'existing', model: 'fathom-preview', attachments: [], messages: [] }
+const props = () => ({ context, close: vi.fn(), selectModel: vi.fn(), favorites: [], reducedMotion: true, outputVolume: 70, online: true, addFiles: vi.fn(() => ''), removeFile: vi.fn() })
+
+beforeEach(() => {
+  localStorage.clear()
+  history.replaceState(null, '', '/app')
+  vi.stubGlobal('matchMedia', () => ({ matches: false }))
+  Element.prototype.scrollTo = vi.fn()
+  Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:voice-test') })
+  Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() })
+})
+afterEach(() => { cleanup(); Reflect.deleteProperty(navigator, 'mediaDevices'); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+describe('Fathom Voice Mode', () => {
+  it('opens from the real composer, stages attachments and preserves the existing conversation when closed', async () => {
+    const saved = initialState()
+    saved.conversations = [{ id: 'existing', title: 'Prior chat', messages: [{ id: 'prior', role: 'user', text: 'Keep this in history', at: 1 }], updated: 1, model: 'fathom-preview', reasoning: 'Fast', tools: [] }]
+    saveState(saved)
+    history.replaceState(null, '', '/app/chat/existing')
+    const { container } = render(<ChatApp />)
+    fireEvent.click(button('Start voice mode'))
+    expect(screen.getByText(/AI voice isn’t connected/)).toBeTruthy()
+    fireEvent.click(button('Add attachment'))
+    expect(button('Upload picture')).toBeTruthy()
+    fireEvent.click(button('Upload file'))
+    const input = container.querySelector('input[aria-label="Select files"]')!
+    fireEvent.change(input, { target: { files: [] } })
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    fireEvent.change(input, { target: { files: [file()] } })
+    expect(button('Preview note.txt')).toBeTruthy()
+    fireEvent.click(button('Preview note.txt'))
+    await waitFor(() => expect(screen.getByText('Voice context')).toBeTruthy())
+    fireEvent.keyDown(button('Close attachment preview'), { key: 'Escape' })
+    fireEvent.click(button('End voice session'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByText('Keep this in history')).toBeTruthy()
+    expect(screen.getByText('note.txt')).toBeTruthy()
+    expect(location.pathname).toBe('/app/chat/existing')
+    fireEvent.click(button('Start voice mode'))
+    expect(button('Preview note.txt')).toBeTruthy()
+  })
+
+  it('uses the registry and active model, dismisses popovers, and keeps attachments during model selection', () => {
+    const config = props()
+    const attachment = stageAttachments([file()], 10).accepted[0]
+    render(<VoiceMode {...config} context={{ ...context, attachments: [attachment] }} />)
+    fireEvent.click(button('Voice model: Fathom Preview'))
+    const picker = screen.getByLabelText('Voice models')
+    expect(within(picker).getByText('Open model concept').closest('button')?.disabled).toBe(true)
+    expect(within(picker).getByText('Fathom Preview').closest('button')?.getAttribute('aria-current')).toBe('true')
+    fireEvent.change(screen.getByLabelText('Search models'), { target: { value: 'no match' } })
+    expect(screen.getByText('No matching models.')).toBeTruthy()
+    fireEvent.pointerDown(screen.getByText('Ready when you are'))
+    expect(screen.queryByLabelText('Voice models')).toBeNull()
+    fireEvent.click(button('Voice model: Fathom Preview'))
+    fireEvent.click(within(screen.getByLabelText('Voice models')).getByRole('button', { name: /Fathom Preview/ }))
+    expect(config.selectModel).toHaveBeenCalledWith('fathom-preview')
+    expect(button('Preview note.txt')).toBeTruthy()
+  })
+
+  it('turns off the actual track repeatedly, without changing speaker mute; releases it on end', async () => {
+    const input = track()
+    microphone(vi.fn().mockResolvedValue(stream(input)))
+    const config = props()
+    render(<VoiceMode {...config} />)
+    fireEvent.click(button('Enable microphone'))
+    await screen.findByRole('button', { name: 'Mute microphone' })
+    fireEvent.click(button('Mute speaker'))
+    for (let i = 0; i < 3; i++) {
+      fireEvent.click(button('Mute microphone'))
+      expect(input.enabled).toBe(false)
+      expect(button('Unmute speaker')).toBeTruthy()
+      fireEvent.click(button('Unmute microphone'))
+      expect(input.enabled).toBe(true)
+    }
+    fireEvent.click(button('End voice session'))
+    expect(input.stop).toHaveBeenCalledTimes(1)
+    expect(config.close).toHaveBeenCalledTimes(1)
+  })
+
+  it('releases a microphone that resolves after the dialog has already closed', async () => {
+    const input = track()
+    let resolve!: (s: MediaStream) => void
+    microphone(vi.fn(() => new Promise<MediaStream>(done => { resolve = done })))
+    const { unmount } = render(<VoiceMode {...props()} />)
+    fireEvent.click(button('Enable microphone'))
+    unmount()
+    await act(async () => resolve(stream(input)))
+    expect(input.stop).toHaveBeenCalledTimes(1)
+  })
+
+  it('handles unsupported and denied devices, and camera cancellation does not close voice', async () => {
+    render(<VoiceMode {...props()} />)
+    fireEvent.click(button('Enable microphone'))
+    expect(screen.getByText(/browser cannot access a microphone/)).toBeTruthy()
+    microphone(vi.fn().mockRejectedValue(new DOMException('Denied', 'NotAllowedError')))
+    fireEvent.click(button('Retry microphone'))
+    await screen.findByText(/Allow microphone access in your browser/)
+    fireEvent.click(button('Add attachment'))
+    fireEvent.click(button('Take picture'))
+    await screen.findByText(/Allow camera access in your browser/)
+    fireEvent.click(button('Close camera'))
+    expect(screen.queryByRole('group', { name: 'Camera' })).toBeNull()
+    expect(screen.getByRole('dialog')).toBeTruthy()
+  })
+
+  it('does not touch the mic when muting a real adapter output, and closes the adapter offline', async () => {
+    const input = track()
+    microphone(vi.fn().mockResolvedValue(stream(input)))
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+    const connection = { close: vi.fn(), interrupt: vi.fn(), setContext: vi.fn().mockResolvedValue(undefined), setMicrophoneEnabled: vi.fn() }
+    let emit!: (event: VoiceEvent) => void
+    const transport: VoiceTransport = { connect: vi.fn(async ({ onEvent }) => { emit = onEvent; return connection }) }
+    const config = { ...props(), transport }
+    const { container, rerender } = render(<VoiceMode {...config} />)
+    fireEvent.click(button('Enable microphone'))
+    await waitFor(() => expect(connection.setMicrophoneEnabled).toHaveBeenCalledWith(true))
+    await act(async () => { emit({ type: 'output', stream: stream(track()) }); emit({ type: 'phase', phase: 'speaking' }) })
+    expect(screen.getByText('Fathom is speaking')).toBeTruthy()
+    fireEvent.click(button('Mute speaker'))
+    expect(container.querySelector('audio')?.muted).toBe(true)
+    expect(input.enabled).toBe(true)
+    fireEvent.click(button('Interrupt response'))
+    expect(connection.interrupt).toHaveBeenCalledOnce()
+    const changed = { ...context, model: 'next-model', attachments: stageAttachments([file()], 10).accepted }
+    rerender(<VoiceMode {...config} context={changed} />)
+    await waitFor(() => expect(connection.setContext).toHaveBeenCalledWith(changed))
+    expect(transport.connect).toHaveBeenCalledOnce()
+    rerender(<VoiceMode {...config} context={changed} online={false} />)
+    expect(connection.close).toHaveBeenCalledOnce()
+    expect(container.querySelector('audio')?.srcObject).toBeNull()
+    expect(screen.getByText(/You’re offline/)).toBeTruthy()
+    expect(input.enabled).toBe(true)
+    rerender(<VoiceMode {...config} context={changed} />)
+    await waitFor(() => expect(transport.connect).toHaveBeenCalledTimes(2))
+  })
+
+  it('retains the typed source file without treating it as remotely uploaded and enforces limits', () => {
+    const source = file()
+    const result = stageAttachments([source, file('unsupported.exe', 'application/x-msdownload'), file('other.txt')], 1)
+    expect(result.accepted).toHaveLength(1)
+    expect(voiceAttachmentSource(result.accepted[0])).toBe(source)
+    expect(result.errors.join(' ')).toMatch(/unsupported.*Maximum 10/)
+    expect(stageAttachments([source], 1, true).accepted).toHaveLength(0)
+  })
+})
