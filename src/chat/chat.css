@@ -40,3 +40,16 @@
 .fc-model-picker span{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .fc-model-picker svg,.fc-compose-bottom .fc-send{flex-shrink:0}
 .fc-compose-bottom .fc-model-picker:hover{background:var(--fc-raised)}
+
+/* Model selection is a compact popover anchored above the composer action. */
+.fc-model-anchor{position:relative;min-width:0}
+.fc-model-dropdown{position:absolute;bottom:calc(100% + 10px);right:0;z-index:60;width:min(300px,calc(100vw - 80px));max-height:min(340px,45dvh);overflow-y:auto;overscroll-behavior:contain;background:var(--fc-panel);border:1px solid var(--fc-line);border-radius:12px;padding:6px;box-shadow:0 12px 36px #0005;text-align:left}
+.fc-model-dropdown>input{width:100%;box-sizing:border-box;padding:8px 10px;margin-bottom:5px;font-size:12px;background:var(--fc-bg);border:1px solid var(--fc-line);border-radius:7px}
+.fc-model-dropdown .fc-model-row{display:flex;align-items:center;gap:4px}
+.fc-model-dropdown .fc-option{flex:1;min-width:0;justify-content:space-between;text-align:left;padding:8px;white-space:normal}
+.fc-model-dropdown .fc-option span{min-width:0;display:grid;gap:3px}
+.fc-model-dropdown .fc-option small{font-size:10px;color:var(--fc-muted)}
+.fc-model-dropdown .fc-option:hover:not(:disabled){background:var(--fc-raised)}
+.fc-model-dropdown .fc-option:disabled{opacity:.55}
+.fc-model-dropdown p{padding:8px;font-size:12px;color:var(--fc-muted)}
+.fc-composer,.fc-compose-wrap{overflow:visible}
