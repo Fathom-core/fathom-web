@@ -57,7 +57,8 @@ export function ProviderSettings({ engine }: { engine: Engine }) {
   const [replace, setReplace] = useState<Connection>()
   const [remove, setRemove] = useState('')
   const [notice, setNotice] = useState('')
-  const provider = replace?.provider || detected || chosen
+  const evoChoice = !replace && detected === 'evomap'
+  const provider = replace?.provider || (evoChoice ? chosen : detected || chosen)
   function clearKey() {
     if (input.current) input.current.value = ''
     detect('')
@@ -93,7 +94,16 @@ export function ProviderSettings({ engine }: { engine: Engine }) {
               setNotice('')
             }} />
         </label>
-        {replace || detected ? <span>{replace ? 'Replacing ' + replace.mask + ' · ' : 'Detected · '}{providers[provider]} {replace?.endpoint}</span>
+        {evoChoice ? <>
+          <span>Detected · EvoMap</span>
+          <label>Where did you create this key?
+            <select required value={chosen} onChange={event => choose(event.target.value)}>
+              <option value="">Choose EvoMap gateway</option>
+              <option value="evomap_gateway">API Management · evomap.ai/account/api-manage</option>
+              <option value="evomap">TokenHub · tokenhub.evomap.ai/keys</option>
+            </select>
+          </label>
+        </> : replace || detected ? <span>{replace ? 'Replacing ' + replace.mask + ' · ' : 'Detected · '}{providers[provider]} {replace?.endpoint}</span>
           : hasKey && <label>Choose the provider for this key
             <select required value={chosen} onChange={event => choose(event.target.value)}>
               <option value="">Select provider</option>

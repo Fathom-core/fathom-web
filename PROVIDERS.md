@@ -14,13 +14,14 @@
 | Google Gemini | [Models](https://ai.google.dev/api/models) and [key header](https://ai.google.dev/gemini-api/docs/api-key), GET generativelanguage.googleapis.com/v1beta/models with x-goog-api-key and page tokens | 403 |
 | Groq | [Active models](https://console.groq.com/docs/models), GET api.groq.com/openai/v1/models | 401 |
 | OpenRouter | [User catalog](https://openrouter.ai/docs/api_reference/models), GET openrouter.ai/api/v1/models/user | 401 |
-| EvoMap | [TokenHub list models](https://tokenhub.evomap.ai/docs/list-models), GET tokenhub.evomap.ai/v1/models | 401 |
+| EvoMap (API Management) | [EvoMap model providers](https://evomap.ai/pt/evox/docs/30-models-and-providers), GET api.evomap.ai/v1/models | Requires user verification |
+| EvoMap (TokenHub) | [TokenHub list models](https://tokenhub.evomap.ai/docs/list-models), GET tokenhub.evomap.ai/v1/models | 401 |
 | AgentRouter | [OpenAI-compatible base](https://github.com/agentrouter-org/docs/blob/main/en/kilocode.md), GET agentrouter.org/v1/models using the OpenAI contract | 401 unauthorized client. Client eligibility and authenticated discovery remain unverified. |
 | Free AI | [FreeAI.com](https://www.freeai.com/docs), GET www.freeai.com/api/v1/models | 401 |
 | OpenAI | [List models](https://developers.openai.com/api/reference/resources/models/methods/list), GET api.openai.com/v1/models | 401 |
 | Custom | Same OpenAI bearer and data[].id contract at a user-specified public HTTPS base plus /models. Must reject an invalid token with 401 or 403. | Simulated only |
 
-All except Gemini use bearer authentication. AgentRouter documents the compatible base but does not explicitly guarantee model listing for every client. FreeAI here means www.freeai.com. Never use credentials issued by another similarly named site. Only distinctive Groq, OpenRouter, EvoMap and OpenAI project/service signatures auto-select. Generic sk- and Google Cloud keys require a choice. No key is sent while typing or tried across providers.
+All except Gemini use bearer authentication. AgentRouter documents the compatible base but does not explicitly guarantee model listing for every client. FreeAI here means www.freeai.com. Never use credentials issued by another similarly named site. Only distinctive Groq, OpenRouter, EvoMap and OpenAI project/service signatures auto-select. Generic sk- and Google Cloud keys require a choice. EvoMap keys share a prefix across both gateways, so users explicitly choose the issuing console; no automatic cross-gateway fallback. No key is sent while typing or tried across providers.
 
 Model names fall back to exact IDs. Only provider-supplied methods, modalities, parameters, capabilities and token limits are shown. A listed model may serve a different task or need additional permissions or credit. Discovery never executes inference. Failed refreshes leave the last successful snapshot intact. The picker and settings persist favorites and defaults automatically using per-connection references. The Phase 1 preference fields are ignored for model selection.
 

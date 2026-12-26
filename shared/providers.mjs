@@ -3,6 +3,7 @@ export const providers = {
   groq: 'Groq',
   openrouter: 'OpenRouter',
   evomap: 'EvoMap (TokenHub)',
+  evomap_gateway: 'EvoMap (API Management)',
   agentrouter: 'AgentRouter',
   freeai: 'FreeAI (www.freeai.com)',
   openai: 'OpenAI',

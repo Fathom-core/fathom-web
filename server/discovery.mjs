@@ -11,6 +11,7 @@ const bases = {
   groq: 'https://api.groq.com/openai/v1',
   openrouter: 'https://openrouter.ai/api/v1',
   evomap: 'https://tokenhub.evomap.ai/v1',
+  evomap_gateway: 'https://api.evomap.ai/v1',
   agentrouter: 'https://agentrouter.org/v1',
   freeai: 'https://www.freeai.com/api/v1',
 }
@@ -53,7 +54,7 @@ async function request(url, headers, signal) {
       res.on('error', reject)
       if (res.statusCode !== 200) {
         const status = res.statusCode
-        if (url.hostname !== 'tokenhub.evomap.ai' || ![400, 401, 403].includes(status)) {
+        if (!['tokenhub.evomap.ai', 'api.evomap.ai'].includes(url.hostname) || ![400, 401, 403].includes(status)) {
           resolve({ status })
           res.destroy()
           return
@@ -120,7 +121,7 @@ function normalize(item, gemini, key) {
 
 export async function discover(provider, endpoint, key, send = request) {
   const signature = identify(key)
-  if (signature && signature !== provider) throw new ProviderError('The key signature does not match this provider.')
+  if (signature && signature !== provider && !(signature === 'evomap' && provider === 'evomap_gateway')) throw new ProviderError('The key signature does not match this provider.')
   const base = baseFor(provider, endpoint)
   if (base.includes(key)) throw new ProviderError(invalidUrl)
   const gemini = provider === 'gemini'
@@ -135,18 +136,18 @@ export async function discover(provider, endpoint, key, send = request) {
     for (let page = 0; page < 20; page++) {
       const { status, body } = await call(key)
       if ([400, 401, 403].includes(status)) {
-        if (provider === 'evomap') {
+        if (provider === 'evomap' || provider === 'evomap_gateway') {
           const type = body?.error?.type
           if (status === 403 && (body?.cloudflare_error === true || body?.error_code === 1010 || body?.error_name === 'browser_signature_banned'))
             throw new ProviderError('EvoMap blocked the server request (HTTP 403). Contact EvoMap support to allow server API access.')
           if (status === 401)
-            throw new ProviderError('EvoMap rejected this API key (HTTP 401). Check whether the key is valid, active and unexpired in TokenHub.')
+            throw new ProviderError('EvoMap rejected this API key (HTTP 401). Check whether the key is valid, active and unexpired in the issuing EvoMap account.')
           if (type === 'budget_exceeded')
-            throw new ProviderError('EvoMap budget limit reached. Check your TokenHub wallet balance and key budget cap.')
+            throw new ProviderError('EvoMap budget limit reached. Check your EvoMap wallet balance and key budget cap.')
           if (type === 'key_model_access_denied')
-            throw new ProviderError('EvoMap denied model access. Enable Model requests and allow the intended models in TokenHub.')
+            throw new ProviderError('EvoMap denied model access. Enable Model requests and allow the intended models in the issuing EvoMap account.')
           if (type === 'model_delisted')
-            throw new ProviderError('EvoMap reports a delisted model. Update the permitted models in TokenHub.')
+            throw new ProviderError('EvoMap reports a delisted model. Update the permitted models in the issuing EvoMap account.')
           if (status === 403)
             throw new ProviderError('EvoMap denied server model access (HTTP 403). Check the key permissions or contact EvoMap support.')
           throw new ProviderError('EvoMap rejected the model-list request (HTTP 400). Check the key permissions, balance and budget cap.')

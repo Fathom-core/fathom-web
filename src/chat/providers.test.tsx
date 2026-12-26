@@ -42,4 +42,13 @@ it('requires a destination for ambiguous keys and clears the password input on s
   fireEvent.change(input, { target: { value: 'sk-evomap-' + key } })
   expect(screen.getByText(/Detected · EvoMap/)).toBeTruthy()
   expect(request).toHaveBeenCalledTimes(2)
+  expect(connect.disabled).toBe(true)
+  fireEvent.change(screen.getByLabelText('Where did you create this key?'), { target: { value: 'evomap_gateway' } })
+  fireEvent.click(connect)
+  await screen.findByText('Provider connected.')
+  expect(JSON.parse(String(request.mock.calls[2][1].body))).toEqual({
+    action: 'connect', provider: 'evomap_gateway', key: 'sk-evomap-' + key,
+  })
+  expect(input.value).toBe('')
+  expect(request).toHaveBeenCalledTimes(3)
 })

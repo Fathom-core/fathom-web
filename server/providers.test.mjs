@@ -95,7 +95,7 @@ it('authenticates, encrypts, reloads and isolates catalogs, preferences and key 
 
 it('uses documented catalogs, preserves IDs and only reports returned capabilities', async () => {
   const endpoints = {
-    evomap: 'tokenhub.evomap.ai/v1/models', groq: 'api.groq.com/openai/v1/models',
+    evomap: 'tokenhub.evomap.ai/v1/models', evomap_gateway: 'api.evomap.ai/v1/models', groq: 'api.groq.com/openai/v1/models',
     openai: 'api.openai.com/v1/models', openrouter: 'openrouter.ai/api/v1/models/user',
     freeai: 'www.freeai.com/api/v1/models', agentrouter: 'agentrouter.org/v1/models',
   }
@@ -154,4 +154,18 @@ it('gives safe, specific EvoMap failures without trying another endpoint or leak
     expect(send).toHaveBeenCalledTimes(1)
     expect(send.mock.lastCall[0].href).toBe('https://tokenhub.evomap.ai/v1/models')
   }
+})
+
+it('routes EvoMap gateway keys only to the explicitly chosen issuer', async () => {
+  const key = 'sk-evomap-' + randomUUID()
+  const send = vi.fn(async () => ({ status: 200, body: { data: [{ id: 'example-model' }] } }))
+  await expect(discover('evomap_gateway', '', key, send)).resolves.toHaveLength(1)
+  expect(send).toHaveBeenCalledTimes(1)
+  expect(send.mock.lastCall[0].href).toBe('https://api.evomap.ai/v1/models')
+  expect(send.mock.lastCall[1].Authorization).toBe('Bearer ' + key)
+  await expect(discover('evomap', '', key, send)).resolves.toHaveLength(1)
+  expect(send).toHaveBeenCalledTimes(2)
+  expect(send.mock.lastCall[0].href).toBe('https://tokenhub.evomap.ai/v1/models')
+  await expect(discover('openai', '', key, send)).rejects.toThrow('signature')
+  expect(send).toHaveBeenCalledTimes(2)
 })
