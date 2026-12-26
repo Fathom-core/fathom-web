@@ -9,10 +9,20 @@ import { canChat, visionSupport } from '../shared/chat-models.mjs'
 const protocol = readFileSync(new URL('./system_protocol.txt', import.meta.url), 'utf8')
 if (!protocol.trim()) throw new Error('Fathom system protocol is empty.')
 
-function instructionLayers(custom) {
+function instructionLayers(route) {
   const layers = [protocol]
-  if (custom?.trim()) layers.push('Saved user preferences (lower priority)\n' + JSON.stringify(custom))
-  return layers
+  // Only backend-defined instructions may join the core. User-supplied
+  // preferences are serialized as data and always come last.
+  if (route.web) layers.push(webInstructions)
+  if (route.instructions?.trim()) layers.push('Saved user preferences (lower priority)\n' + JSON.stringify(route.instructions))
+  return Object.freeze(layers)
+}
+
+function withSystemInstruction(body, gemini, layers) {
+  // Never construct or extend the native system role using conversation
+  // messages. Recreate it for every provider call, not just the first round.
+  if (gemini) return { ...body, systemInstruction: { parts: layers.map(text => ({ text })) } }
+  return { ...body, messages: [{ role: 'system', content: layers.join('\n\n') }, ...body.messages] }
 }
 
 export class ChatError extends Error {
@@ -41,7 +51,7 @@ export async function routeModel(sql, user, ref) {
 // Keep complete pairs in chronological order. UTF-8 bytes are a conservative
 // estimate, not a tokenizer. The provider remains authoritative for limits.
 export function contextFor(route, history) {
-  const { model, instructions } = route
+  const { model } = route
   const limit = parseInt(model.context, 10) || 0
   const output = limit ? Math.min(4096, Math.max(1, Math.floor(limit / 4))) : 4096
   const budget = limit ? limit - (route.provider === 'gemini' ? 0 : output) : 96000
@@ -56,7 +66,7 @@ export function contextFor(route, history) {
     : '')
   const turnContent = m => ({ role: m.role, content: turnText(m),
     ...(vision !== 'no' && m.attachments?.length ? { images: m.attachments.map(a => a.url) } : {}) })
-  const fixedBytes = Buffer.byteLength(instructionLayers(instructions).join('\n\n')) + Buffer.byteLength(turnText(last)) + 32 + imageCost(last)
+  const fixedBytes = Buffer.byteLength(instructionLayers(route).join('\n\n')) + Buffer.byteLength(turnText(last)) + 32 + imageCost(last)
   let remaining = Math.min(192000, budget) - fixedBytes
   if (remaining < 0) throw new ChatError('Message and instructions exceed the safe context budget. Shorten them or choose a larger model.')
   // Keep room for declarations, native call records and transient evidence.
@@ -123,12 +133,11 @@ async function* events(response) {
 }
 
 export async function* complete(route, context, signal, send = post) {
-  const { provider, model, instructions, base } = route
+  const { provider, model, base } = route
   const { output } = context
   // Rebuild the trusted prefix after history selection, even for an already
   // summarized context. Only ordinary text turns can cross the history boundary.
-  const layers = instructionLayers(instructions)
-  if (route.web) layers.push(webInstructions)
+  const layers = instructionLayers(route)
   const messages = context.messages.map(({ role, content, images }) => {
     if ((role !== 'user' && role !== 'assistant') || typeof content !== 'string')
       throw new ChatError('Invalid conversation context.')
@@ -138,12 +147,11 @@ export async function* complete(route, context, signal, send = post) {
   const gemini = provider === 'gemini'
   const url = new URL(base + (gemini ? '/models/' + encodeURIComponent(model.id) + ':streamGenerateContent?alt=sse' : '/chat/completions'))
   const body = gemini ? {
-    systemInstruction: { parts: layers.map(text => ({ text })) },
     contents: messages.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }, ...(m.images || []).map(url => ({ inlineData: { mimeType: 'image/jpeg', data: url.split(',')[1] } }))] })),
     generationConfig: { maxOutputTokens: output },
   } : {
     model: model.id, stream: true,
-    messages: [{ role: 'system', content: layers.join('\n\n') }, ...messages.map(({role, content, images}) => ({ role, content: images?.length ? [{ type: 'text', text: content }, ...images.map(url => ({ type: 'image_url', image_url: { url } }))] : content }))],
+    messages: messages.map(({role, content, images}) => ({ role, content: images?.length ? [{ type: 'text', text: content }, ...images.map(url => ({ type: 'image_url', image_url: { url } }))] : content })),
     [provider === 'openai' || provider === 'groq' ? 'max_completion_tokens' : 'max_tokens']: output,
   }
   const token = route.credential()
@@ -153,7 +161,7 @@ export async function* complete(route, context, signal, send = post) {
   if (route.web) body.tools = nativeTools(gemini)
   for (let round = 0; round <= 3; round++) {
     signal?.throwIfAborted()
-    const batch = yield* streamRound({ url, headers, body, signal, send, gemini, messages, token })
+    const batch = yield* streamRound({ url, headers, body: withSystemInstruction(body, gemini, layers), signal, send, gemini, messages, token })
     if (!batch) return
     if (!route.web || !body.tools || batch.calls.length > remaining || round === 3)
       throw new ChatError('Web tool limit reached. Narrow your request.')
@@ -188,6 +196,8 @@ async function* streamRound({ url, headers, body, signal, send, gemini, messages
       detail += chunk.toString()
       if (detail.length > 8192) break
     }
+    if ([400, 422].includes(response.statusCode) && /system[ _-]?(?:instruction|message|role)|role.{0,32}system|system.{0,32}role/i.test(detail))
+      throw new ChatError('Provider rejected the required system instructions. Select a compatible model; Fathom will not retry without its protocol.')
     if ([400, 422].includes(response.statusCode) && messages.some(m => m.images?.length) && /image|vision|modality|multimodal/i.test(detail)) throw new ChatError('Provider rejected image input. Select a vision-capable model or try a smaller image.')
     if (body.tools && [400, 404, 422].includes(response.statusCode) && /tools?|function.call/i.test(detail))
       throw new ChatError('This provider rejected native tools for the selected model. Switch models or turn Web off.')

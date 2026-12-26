@@ -345,3 +345,15 @@ it('limits web turns per authenticated account across server workers', async () 
   await db.query("update fathom_app.web_usage set window_start=now()-interval '2 hours'")
   expect(await webAllowance(sql,alice)).toBe(true)
 })
+
+it.each(['gemini', 'groq'])('requires native system instructions even when %s rejects them', async provider => {
+  const route = { provider, base: 'https://example.test/v1', model: { id: 'test' },
+    credential: () => secret }
+  const wire = vi.fn(async () => response([Buffer.from('system role is not supported')], 400))
+  await expect(Array.fromAsync(complete(route, { messages: [{ role: 'user', content: 'Hello' }], output: 100 },
+    undefined, wire))).rejects.toThrow(/required system instructions/)
+  expect(wire).toHaveBeenCalledTimes(1)
+  const body = wire.mock.lastCall[2]
+  if (provider === 'gemini') expect(body.systemInstruction.parts[0].text).toBe(protocol)
+  else expect(body.messages[0]).toEqual({ role: 'system', content: protocol })
+})
