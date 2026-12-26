@@ -21,6 +21,7 @@ import { ScrollTrigger } from "gsap/ScrollTrigger";
 import ProductPreview from "./ProductPreview";
 import type { Product } from "./ProductPreview";
 import Mark from './Mark';
+import { useAccount } from './chat/account';
 
 const Sculpture = lazy(() => import("./Sculpture"));
 gsap.registerPlugin(ScrollTrigger);
@@ -104,6 +105,7 @@ const questions = [
 ];
 
 export default function App() {
+  const { user } = useAccount();
   const root = useRef<HTMLDivElement>(null);
   const [product, setProduct] = useState<Product>("chat");
   const [node, setNode] = useState<Product>("chat");
@@ -273,14 +275,9 @@ export default function App() {
           </a>
         </nav>
         <div className="header-actions">
-          <a className="login-link" href="/login">
-            Log in
-          </a>
-          <a
-            className="outline-button header-signup"
-            href="/signup"
-          >
-            Sign up <ArrowUpRight size={14} />
+          {!user && <a className="login-link" href="/login">Log in</a>}
+          <a className="outline-button header-signup" href={user ? "/app" : "/signup"}>
+            {user ? "Open Fathom" : "Sign up"} <ArrowUpRight size={14} />
           </a>
           <button
             className="menu-button"

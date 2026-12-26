@@ -3,6 +3,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import ChatApp from './ChatApp'
 import AuthPage from './AuthPage'
+import * as accountModule from './account'
 import { ArtifactPanel } from './Media'
 import { initialState, loadState, saveState } from './domain'
 
@@ -158,6 +159,20 @@ describe('local chat workspace', () => {
 })
 
 describe('account frontend', () => {
+  it('returns a user with a restored session to chat without asking for credentials', async () => {
+    const redirect = vi.fn()
+    const account = vi.spyOn(accountModule, 'useAccount').mockReturnValue({
+      client: null, preferences: null, user: { id: 'verified-user', name: 'Session Tester', email: 'qa@example.test', emailVerified: true }
+    })
+    try {
+      render(<AuthPage mode="login" onAuthenticated={redirect} />)
+      await waitFor(() => expect(redirect).toHaveBeenCalled())
+      expect(screen.queryByLabelText('Email address')).toBeNull()
+    } finally {
+      account.mockRestore()
+    }
+  })
+
   it('validates signup locally and does not save or submit credentials', () => {
     const { container } = render(<AuthPage mode="signup" />)
     expect(container.querySelector('.fc-auth-scene svg')).toBeTruthy()

@@ -24,7 +24,7 @@ export async function saveAccountPreferences(client: Client, preferences: Prefer
   return accountRequest(client, '/api/account/settings', { method: 'PUT', body: JSON.stringify(preferences) })
 }
 
-export function AccountBoundary({ children }: { children: ReactNode }) {
+export function AccountBoundary({ children, background = false }: { children: ReactNode; background?: boolean }) {
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading')
   const [account, setAccount] = useState<Account>(guest)
   const [attempt, setAttempt] = useState(0)
@@ -58,7 +58,7 @@ export function AccountBoundary({ children }: { children: ReactNode }) {
     void load()
     return () => { active = false }
   }, [attempt])
-  if (status === 'loading') return <FathomLoader />
-  if (status === 'failed') return <main className="fc-app fc-auth-main" style={{ padding: '2rem' }}><h1>Could not connect to your account.</h1><p>Check your connection or try again. Your saved data has not been changed.</p><button className="fc-button" onClick={() => { setStatus('loading'); setAttempt(x => x + 1) }}>Retry connection</button><a href="/">Return home</a></main>
+  if (!background && status === 'loading') return <FathomLoader />
+  if (!background && status === 'failed') return <main className="fc-app fc-auth-main" style={{ padding: '2rem' }}><h1>Could not connect to your account.</h1><p>Check your connection or try again. Your saved data has not been changed.</p><button className="fc-button" onClick={() => { setStatus('loading'); setAttempt(x => x + 1) }}>Retry connection</button><a href="/">Return home</a></main>
   return <AccountContext.Provider value={account}>{children}</AccountContext.Provider>
 }

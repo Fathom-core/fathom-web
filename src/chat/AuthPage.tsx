@@ -5,9 +5,11 @@ import Mark from '../Mark'
 import AuthScene from './AuthScene'
 import { loadState } from './domain'
 import { useAccount } from './account'
+import FathomLoader from './FathomLoader'
 
 /** Managed Neon Auth; credentials go only to the configured authentication service. */
-export default function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
+const openWorkspace = () => location.replace('/app')
+export default function AuthPage({ mode, onAuthenticated = openWorkspace }: { mode: 'login' | 'signup'; onAuthenticated?: () => void }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
@@ -19,6 +21,8 @@ export default function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
   const [otp, setOtp] = useState('')
   const account = useAccount()
   const signup = mode === 'signup'
+
+  useEffect(() => { if (account.user) onAuthenticated() }, [account.user, onAuthenticated])
 
   useEffect(() => {
     const appearance = loadState().settings.appearance
@@ -55,14 +59,14 @@ export default function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
         const session = await client.getSession()
         if (!session.data?.session) { setStep('verify'); setNotice('Check your email for a verification code.'); return }
       } else {
-        const result = await client.signIn.email({ email, password })
+        const result = await client.signIn.email({ email, password, rememberMe: true })
         if (result.error) {
           if (result.error.code === 'EMAIL_NOT_VERIFIED') { setStep('verify'); setNotice('Verify your email using the code or request a new one.'); return }
           throw result.error
         }
       }
       const session = await client.getSession()
-      if (session.data?.session && session.data?.user) { location.assign('/app'); return }
+      if (session.data?.session && session.data?.user) { onAuthenticated(); return }
       setStep('credentials'); setNotice('Email verified. Sign in with your password.')
       if (signup) location.assign('/login')
     } catch (e) {
@@ -82,6 +86,8 @@ export default function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
     finally { setBusy(false) }
   }
 
+
+  if (account.user) return <FathomLoader />
 
   return <div className="fc-app fc-auth-page">
     <a className="fc-skip" href="#auth-form">Skip to form</a>

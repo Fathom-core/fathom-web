@@ -32,5 +32,5 @@ const revealHeroFont = () => {
 void revealHeroFont()
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode><Suspense fallback={<FathomLoader />}>{location.pathname === '/login' || location.pathname === '/signup' ? <AccountBoundary><AuthPage mode={location.pathname === '/signup' ? 'signup' : 'login'} /></AccountBoundary> : location.pathname.startsWith('/cloud') ? <CloudApp /> : location.pathname.startsWith('/app') ? <AccountBoundary><ChatApp /></AccountBoundary> : <App />}</Suspense></React.StrictMode>,
+  <React.StrictMode><Suspense fallback={<FathomLoader />}>{location.pathname === '/login' || location.pathname === '/signup' ? <AccountBoundary><AuthPage mode={location.pathname === '/signup' ? 'signup' : 'login'} /></AccountBoundary> : location.pathname.startsWith('/cloud') ? <CloudApp /> : location.pathname.startsWith('/app') ? <AccountBoundary><ChatApp /></AccountBoundary> : <AccountBoundary background><App /></AccountBoundary>}</Suspense></React.StrictMode>,
 )
