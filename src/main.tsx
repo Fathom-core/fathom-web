@@ -13,6 +13,7 @@ import './chat/explore.css'
 import './cloud/cloud.css'
 import 'katex/dist/katex.min.css'
 import FathomLoader from './chat/FathomLoader'
+import { AccountBoundary } from './chat/account'
 
 const revealHeroFont = () => {
   const root = document.documentElement
@@ -31,5 +32,5 @@ const revealHeroFont = () => {
 void revealHeroFont()
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode><Suspense fallback={<FathomLoader />}>{location.pathname === '/login' || location.pathname === '/signup' ? <AuthPage mode={location.pathname === '/signup' ? 'signup' : 'login'} /> : location.pathname.startsWith('/cloud') ? <CloudApp /> : location.pathname.startsWith('/app') ? <ChatApp /> : <App />}</Suspense></React.StrictMode>,
+  <React.StrictMode><Suspense fallback={<FathomLoader />}>{location.pathname === '/login' || location.pathname === '/signup' ? <AccountBoundary><AuthPage mode={location.pathname === '/signup' ? 'signup' : 'login'} /></AccountBoundary> : location.pathname.startsWith('/cloud') ? <CloudApp /> : location.pathname.startsWith('/app') ? <AccountBoundary><ChatApp /></AccountBoundary> : <App />}</Suspense></React.StrictMode>,
 )

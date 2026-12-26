@@ -36,8 +36,8 @@ it('never presents terminal text or a repository URL as executed or connected', 
   fireEvent.click(screen.getByRole('button', { name: /terminal/i }))
   fireEvent.change(screen.getByRole('textbox', { name: /terminal command preview/i }), { target: { value: 'npm test' } })
   fireEvent.submit(screen.getByRole('textbox', { name: /terminal command preview/i }).closest('form')!)
-  expect(screen.getByText(/no command was run/i)).toBeTruthy()
-  expect(screen.getByText(/not connected/i)).toBeTruthy()
+  expect(screen.getByText(/command not executed/i)).toBeTruthy()
+  expect(screen.getAllByText(/not connected/i).length).toBeGreaterThan(0)
 })
 
 it('adds a preview annotation to the central conversation', () => {
@@ -62,7 +62,7 @@ it('keeps each workspace conversation separate after navigation and reload', () 
   fireEvent.change(screen.getByPlaceholderText('My next idea'), { target: { value: 'First project' } })
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /create workspace/i }))
   fireEvent.change(screen.getByRole('textbox', { name: 'Ask Fathom agent' }), { target: { value: 'Fix the first page' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Send task preview' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Send task' }))
   const firstUrl = location.pathname
   fireEvent.click(screen.getByRole('button', { name: /new workspace/i }))
   fireEvent.change(screen.getByPlaceholderText('My next idea'), { target: { value: 'Second project' } })

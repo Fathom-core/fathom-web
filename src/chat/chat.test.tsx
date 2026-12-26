@@ -40,7 +40,7 @@ describe('local chat workspace', () => {
     fireEvent.click(screen.getByTitle('Send'))
     expect(location.pathname).toMatch(/^\/app\/chat\//)
     expect(screen.getAllByText('Plan a garden').length).toBeGreaterThan(0)
-    await waitFor(() => expect(screen.getByText(/No AI model has received it/i)).toBeTruthy(), { timeout: 5000 })
+    await waitFor(() => expect(screen.getByText(/it has not been sent to an AI model/i)).toBeTruthy(), { timeout: 5000 })
     expect(loadState().conversations).toHaveLength(1)
   })
 
@@ -165,7 +165,7 @@ describe('account frontend', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Email address' }), { target: { value: 'alex@example.test' } })
     fireEvent.change(screen.getByLabelText('Password', { exact: true }), { target: { value: 'examplepass' } })
     fireEvent.change(screen.getByLabelText('Confirm password'), { target: { value: 'examplepass' } })
-    fireEvent.click(screen.getByRole('button', { name: /Preview account creation/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Create account/ }))
     expect(screen.getByRole('status').textContent).toContain('No account was created')
     expect(localStorage.length).toBe(0)
   })

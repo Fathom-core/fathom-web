@@ -3,7 +3,7 @@
 
 # Fathom Web
 
-**A browser preview of the Fathom experience.**
+**Fathom interface and Phase 1 account foundation.**
 
 [![Open live site](https://img.shields.io/badge/Open%20live%20site-5C8DBF?style=for-the-badge&logo=vercel&logoColor=121212)](https://fathom-core.vercel.app/)
 
@@ -31,16 +31,14 @@ production bundle. `npm run preview` serves that bundle on port 4173;
 `npm run preview -- --port 5173` selects a different port.
 
 Open `/app` for the chat interface. Its conversations, projects, saved artifacts
-and preferences are stored in this browser. File bytes and previews are available
+are stored in this browser; signed-in account preferences can be saved to Neon when the Node backend is configured. File bytes and previews are available
 only during the current session; reattach a file after reloading to preview it.
 Responses are explicitly simulated by `src/chat/mock.ts`; no message is sent to
 an AI service. The typed data and local persistence boundary are in
 `src/chat/domain.ts`; screens and interactions are in `src/chat/ChatApp.tsx` and
 `src/chat/Media.tsx`. No provider credentials are collected or stored.
 
-`/login` and `/signup` are frontend previews. They demonstrate the form layout
-and validation but do not submit credentials, authenticate or create accounts.
-The local chat preview remains available without signing in.
+`/login` and `/signup` connect to managed Neon Auth when served by the configured Node backend. The Vite-only preview remains available without sign-in. See [Phase 1 foundation](FOUNDATION.md) for environment variables, real-server startup and Render deployment.
 
 See `FRONTEND_PROGRESS.md` for the implemented routes, status and remaining QA,
 and `BACKEND_INTEGRATION.md` for proposed future API contracts.
@@ -55,9 +53,7 @@ and `BACKEND_INTEGRATION.md` for proposed future API contracts.
 - An agent-workflow illustration, selectable ecosystem map, and accessible FAQ.
 - Responsive mobile navigation and native account-information dialogs.
 
-This is an interface preview, not a working AI service. Product previews are
-explicitly illustrative. Inference, accounts, cloud execution, desktop downloads,
-and CLI releases remain in development. No prompt or account data is collected.
+This is not yet a working AI inference service. Product previews are explicitly illustrative. Inference, cloud execution, desktop downloads and CLI releases remain in development. The configured Phase 1 Node backend provides real accounts and preference persistence.
 
 ## Sculpture assets
 

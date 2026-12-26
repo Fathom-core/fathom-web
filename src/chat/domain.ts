@@ -33,17 +33,17 @@ export const initialState = (): State => ({ version: 1, conversations: [], proje
 ], settings: defaults })
 
 const KEY = 'fathom-chat-v1'
-export function loadState(): State {
+export function loadState(scope = KEY): State {
   try {
-    const raw = localStorage.getItem(KEY)
+    const raw = localStorage.getItem(scope)
     if (!raw) return initialState()
     const parsed = JSON.parse(raw) as State
     if (parsed.version !== 1 || !Array.isArray(parsed.conversations) || !Array.isArray(parsed.projects) || !Array.isArray(parsed.artifacts)) return initialState()
     return { ...parsed, memories: Array.isArray(parsed.memories) ? parsed.memories.filter(m => typeof m.content === 'string') : [], generatedImages: Array.isArray(parsed.generatedImages) ? parsed.generatedImages : [], settings: { ...defaults, ...parsed.settings }, projects: parsed.projects.map(p => ({ ...p, files: (p.files || []).map(a => ({ ...a, url: undefined, status: 'missing' })) })), conversations: parsed.conversations.map(c => ({ ...c, messages: c.messages.map(m => ({ ...m, state: m.state === 'streaming' ? 'stopped' : m.state, attachments: m.attachments?.map(a => ({ ...a, url: undefined, status: 'missing' })) })) })) }
   } catch { return initialState() }
 }
-export function saveState(state: State) {
-  try { localStorage.setItem(KEY, JSON.stringify({ ...state, projects: state.projects.map(p => ({ ...p, files: p.files.map(a => ({ ...a, url: undefined })) })), conversations: state.conversations.filter(c => !c.temporary).map(c => ({ ...c, messages: c.messages.map(m => ({ ...m, attachments: m.attachments?.map(a => ({ ...a, url: undefined })) })) })) })) }
+export function saveState(state: State, scope = KEY) {
+  try { localStorage.setItem(scope, JSON.stringify({ ...state, projects: state.projects.map(p => ({ ...p, files: p.files.map(a => ({ ...a, url: undefined })) })), conversations: state.conversations.filter(c => !c.temporary).map(c => ({ ...c, messages: c.messages.map(m => ({ ...m, attachments: m.attachments?.map(a => ({ ...a, url: undefined })) })) })) })) }
   catch { /* Storage disabled or quota exhausted: in-memory state remains usable. */ }
 }
 export function exportState(state: State) {
