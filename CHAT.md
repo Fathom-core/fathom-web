@@ -47,3 +47,11 @@ Tests use signed local JWTs, PGlite with all migrations, synthetic encrypted key
 Live verification remains pending. With an authorized test account, send a short neutral message through the canonical Vercel site, check that text arrives before completion, ask a context-dependent follow-up and reopen the URL on another signed-in device. Verify the other account cannot read it. Confirm stop, explicit regeneration, pin, rename, archive, restore and delete. Validate each EvoMap connection against its own issuing gateway.
 
 Text chat excludes attachment processing, voice inference, image generation, tools, web search, memory and temporary chat. The UI retains previews where available.
+
+### Chat interaction and image input
+
+- Without a selected model, the UI uses the first eligible connected text model (or an available favorite). An explicit saved default and the conversation's selected model take precedence. No model is called until the user submits a message.
+- Unsent text is retained in device-local storage per account and chat route. Temporary chat drafts are not persisted. Accepted messages are removed from the draft; transcripts remain server-side.
+- The transcript displays the most recent 40 messages at first, with an explicit earlier-message control. Opening a conversation jumps directly to its latest message before paint rather than animating through the full history.
+- Up to three images per turn are decoded and resized in the browser to bounded JPEG attachments, persisted in the account-scoped conversation document, and sent to a compatible model using Gemini inline data or OpenAI-compatible image content. Image bytes are compressed, not original-resolution storage. The existing conversation storage cap still applies; separate object storage and paginated server history are future upgrades.
+- Model catalogs vary: known text-only models reject images before a generation request; unknown modality support depends on the provider. Documents, video analysis and image generation remain separate features.

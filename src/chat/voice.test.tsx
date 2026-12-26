@@ -14,8 +14,8 @@ const microphone = (handler = vi.fn()) => Object.defineProperty(navigator, 'medi
 const button = (name: string) => screen.getByRole('button', { name })
 const context: VoiceContext = { conversationId: 'existing', model: 'fathom-preview', attachments: [], messages: [] }
 const props = () => ({ models: [
-  { id: 'fathom-preview', name: 'Fathom Preview', provider: 'Test', category: 'test', available: true, capabilities: [], context: '' },
-  { id: 'disabled', name: 'Open model concept', provider: 'Test', category: 'test', available: false, capabilities: [], context: '' },
+  { id: 'fathom-preview', name: 'Fathom Preview', provider: 'Test', providerId: 'custom', category: 'test', available: true, capabilities: [], context: '' },
+  { id: 'disabled', name: 'Open model concept', provider: 'Test', providerId: 'custom', category: 'test', available: false, capabilities: [], context: '' },
 ], context, close: vi.fn(), selectModel: vi.fn(), favorites: [], reducedMotion: true, outputVolume: 70, online: true, addFiles: vi.fn(() => ''), removeFile: vi.fn() })
 
 beforeEach(() => {

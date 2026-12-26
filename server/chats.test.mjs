@@ -249,3 +249,36 @@ it('rebuilds the protocol without preferences and keeps summary, document and to
   }
   expect(wire).toHaveBeenCalledTimes(1)
 })
+
+it('validates image attachments, persists pixels per account and forwards them in OpenAI-style content', async () => {
+  mode = 'ok'
+  // A real 2×2 test JPEG. No provider credentials or user files are used.
+  const bytes = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAACAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDzqiiivjj+kT//2Q==', 'base64')
+  const image = { id: randomUUID(), name: 'test.jpg', type: 'image/jpeg', size: bytes.length, url: 'data:image/jpeg;base64,' + bytes.toString('base64') }
+  const id = randomUUID()
+  // Use the second connection, which still has no explicit modality restriction.
+  const request = { ...input(), model: other, action: { type: 'send', text: 'Describe this image', images: [image] } }
+  const bad = { ...image, url: 'https://example.com/not-an-upload.jpg' }
+  const calls = send.mock.calls.length
+  expect((await call(authA, '/chats/' + id + '/turn', { ...request, action: { ...request.action, images: [bad] } })).status).toBe(400)
+  expect(send.mock.calls).toHaveLength(calls)
+  await events(authA, id, request)
+  expect(send.mock.lastCall[2].messages.at(-1).content).toEqual([{ type: 'text', text: 'Describe this image' }, { type: 'image_url', image_url: { url: image.url } }])
+  const saved = (await history(authA)).find(chat => chat.id === id)
+  expect(saved.messages[0].attachments).toEqual([image])
+  expect((await history(authB)).find(chat => chat.id === id)).toBeUndefined()
+  await events(authA, id, { ...input(saved.revision), model: other })
+  expect(send.mock.lastCall[2].messages[1].content[1].image_url.url).toBe(image.url)
+  expect((await call(authA, '/chats/' + id, { revision: (await history(authA)).find(chat => chat.id === id).revision }, 'DELETE')).status).toBe(200)
+})
+
+it('uses native Gemini inline data and rejects images on explicitly text-only models', async () => {
+  const url = 'data:image/jpeg;base64,/9j/2Q=='
+  const route = { provider: 'gemini', base: 'https://generativelanguage.googleapis.com/v1beta',
+    model: { id: 'test', capabilities: ['generateContent'] }, instructions: '', credential: () => secret }
+  const history = [{ role: 'user', text: 'Image?', attachments: [{url}] }]
+  const wire = vi.fn(async () => response([Buffer.from('data: {"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}]}\n\n')]))
+  await Array.fromAsync(complete(route, contextFor(route, history), undefined, wire))
+  expect(wire.mock.lastCall[2].contents[0].parts).toEqual([{text:'Image?'}, {inlineData:{mimeType:'image/jpeg',data:'/9j/2Q=='}}])
+  expect(() => contextFor({...route, provider:'openrouter', model:{id:'test', capabilities:['Input: text','Output: text']}}, history)).toThrow(/vision-capable/)
+})

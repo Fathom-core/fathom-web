@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { canChat, chooseDefault } from '../../shared/chat-models.mjs'
 import { identify, providers } from '../../shared/providers.mjs'
 import { accountRequest, useAccount } from './account'
 import './providers.css'
@@ -38,11 +39,11 @@ export function useProviders() {
     void run()
     return () => { current.current++ }
   }, [run])
-  const models = useMemo(() => catalog.connections.flatMap(c => c.models.map(m => ({
+  const models = useMemo(() => catalog.connections.flatMap(c => c.models.filter(m => canChat(m, c.provider)).map(m => ({
     id: m.ref, name: m.name, provider: providers[c.provider] + ' ' + c.mask,
-    category: m.id, capabilities: m.capabilities, context: m.context, available: true,
+    category: m.id, providerId: c.provider, capabilities: m.capabilities, context: m.context, available: true,
   }))), [catalog])
-  return { ...catalog, models, run, error, busy, signedIn: !!user }
+  return { ...catalog, defaultModel: chooseDefault(models, catalog.defaultModel, catalog.favoriteModels), models, run, error, busy, signedIn: !!user }
 }
 
 type Engine = ReturnType<typeof useProviders>

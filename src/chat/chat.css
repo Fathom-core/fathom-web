@@ -90,3 +90,8 @@
 .fc-response-loader i:nth-child(2){animation-delay:.14s}.fc-response-loader i:nth-child(3){animation-delay:.28s}
 @keyframes fc-response-pulse{0%,80%,100%{transform:translateY(0);opacity:.4}40%{transform:translateY(-3px);opacity:1}}
 @media(prefers-reduced-motion:reduce){.fc-response-loader i{animation:none;opacity:.8}}
+/* Keep history opening at the final message before paint, not an animated
+   scroll through every prior turn. */
+.fc-chat-scroll{scroll-behavior:auto;overflow-anchor:none}
+.fc-earlier{display:block;margin:0 auto 16px;padding:8px 14px;border:1px solid var(--fc-line);border-radius:8px;color:var(--fc-muted)}
+.fc-message-files .fc-sent-image{display:block;max-width:min(220px,55vw);max-height:180px;object-fit:contain;border-radius:6px}

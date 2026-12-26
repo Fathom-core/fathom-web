@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 import { accountFetch, useAccount } from './account'
 import { id } from './domain'
+import type { ChatImage } from './chat-images'
 import type { Conversation, Message, State } from './domain'
 
-type Action = { type: 'send'; text: string } | { type: 'edit'; messageId: string; text: string } | { type: 'regenerate'; messageId: string }
+type Action = { type: 'send'; text: string; images?: ChatImage[] } | { type: 'edit'; messageId: string; text: string; images?: ChatImage[] } | { type: 'regenerate'; messageId: string }
 type Event = { chat?: Conversation; delta?: string; done?: boolean; reply?: Message }
 type Task = { controller: AbortController; chatId: string; requestId: string }
 const interrupted = 'Connection interrupted. Check history before retrying. The provider may have charged for this request.'

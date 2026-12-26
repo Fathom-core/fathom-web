@@ -6,11 +6,22 @@ import { ChatError, complete, contextFor, routeModel } from './completion.mjs'
 const uuid = z.uuid()
 const ref = z.string().regex(/^[\w-]{43}$/)
 const text = z.string().trim().min(1).max(32000).refine(v => !v.includes('\0') && v.isWellFormed())
+const image = z.strictObject({
+  id: uuid, name: z.string().min(1).max(180).refine(v => !v.includes('\0') && v.isWellFormed()),
+  type: z.literal('image/jpeg'), size: z.number().int().min(4).max(108000),
+  url: z.string().max(144000).regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/),
+}).refine(v => {
+  const encoded = v.url.slice('data:image/jpeg;base64,'.length)
+  const bytes = Buffer.from(encoded, 'base64')
+  return bytes.length === v.size && bytes.toString('base64') === encoded &&
+    bytes[0] === 255 && bytes[1] === 216 && bytes.at(-2) === 255 && bytes.at(-1) === 217
+}, 'Invalid JPEG image')
+const images = z.array(image).max(3).optional()
 const turn = z.strictObject({
   requestId: uuid, revision: uuid.nullable(), model: ref, projectId: uuid.optional(),
   action: z.discriminatedUnion('type', [
-    z.strictObject({ type: z.literal('send'), text }),
-    z.strictObject({ type: z.literal('edit'), messageId: uuid, text }),
+    z.strictObject({ type: z.literal('send'), text, images }),
+    z.strictObject({ type: z.literal('edit'), messageId: uuid, text, images }),
     z.strictObject({ type: z.literal('regenerate'), messageId: uuid }),
   ]),
 })
@@ -23,7 +34,7 @@ const conflict = () => new ChatError('Conversation changed or generation already
 const expired = 'The stream was interrupted. Retry manually to request a new reply.'
 function read(input, schema) {
   const result = schema.safeParse(input)
-  if (!result.success) throw new ChatError('Invalid chat request. Check the message length and model.', 400)
+  if (!result.success) throw new ChatError('Invalid chat request. Check the message length, attachments and model.', 400)
   return result.data
 }
 function serialize(chat) {
@@ -38,14 +49,15 @@ function prepare(chat, input) {
     if (last?.role !== 'assistant' || last.id !== action.messageId) throw conflict()
     chat.messages.pop()
   } else {
-    let branch
+    let branch, attachments = action.images
     if (action.type === 'edit') {
       const index = chat.messages.findIndex(m => m.id === action.messageId && m.role === 'user')
       if (index < 0) throw conflict()
       branch = (chat.messages[index].branch || 1) + 1
+      attachments ??= chat.messages[index].attachments
       chat.messages.splice(index)
     }
-    chat.messages.push({ id: randomUUID(), role: 'user', text: action.text, branch, at: Date.now() })
+    chat.messages.push({ id: randomUUID(), role: 'user', text: action.text, ...(attachments?.length ? { attachments } : {}), branch, at: Date.now() })
   }
   chat.updated = Date.now()
   chat.model = model

@@ -21,7 +21,7 @@ app.use('/api', (req, res, next) => {
   res.set('X-Content-Type-Options', 'nosniff');
   next();
 });
-app.use(express.json({ limit: '48kb' }));
+
 
 const preferences = z.strictObject({
   appearance: z.enum(['dark', 'light', 'system']),
@@ -37,12 +37,13 @@ const preferences = z.strictObject({
   favoriteModels: z.array(z.string().max(160)).max(100),
 });
 const requireAccount = accountMiddleware(authUrl, jwks);
-app.get('/api/config', (_req, res) => res.json({ authUrl: authUrl.href, authEnabled: true, phase: 3 }));
+app.get('/api/config', (_req, res) => res.json({ authUrl: authUrl.href, authEnabled: true, phase: 3, chatImages: true }));
 app.get('/api/health', async (_req, res) => {
-  try { await sql`select 1 from fathom_app.user_preferences limit 1`; res.json({ status: 'ok', database: true, phase: 3 }); }
+  try { await sql`select 1 from fathom_app.user_preferences limit 1`; res.json({ status: 'ok', database: true, phase: 3, chatImages: true }); }
   catch { res.status(503).json({ status: 'unavailable', database: false }); }
 });
-app.use('/api/chats', requireAccount, chatRouter(sql));
+app.use('/api/chats', requireAccount, express.json({ limit: '512kb' }), chatRouter(sql));
+app.use(express.json({ limit: '48kb' }));
 app.use('/api/providers', requireAccount, providerRouter(sql));
 app.get('/api/account', requireAccount, async (req, res) => {
   const rows = await sql`select preferences, updated_at from fathom_app.user_preferences where user_id = ${req.accountId}`;

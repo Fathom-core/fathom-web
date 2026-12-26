@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { request } from 'node:https'
 import { baseFor, resolvePublic } from './discovery.mjs'
 import { unseal } from './providers.mjs'
+import { canChat, visionSupport } from '../shared/chat-models.mjs'
 
 // Load once from the backend deployment. Never derive this from a chat or summary.
 const protocol = readFileSync(new URL('./system_protocol.txt', import.meta.url), 'utf8')
@@ -28,11 +29,7 @@ export async function routeModel(sql, user, ref) {
     const model = connection.models.find(m => m.ref === ref)
     if (!model) continue
     const { provider, endpoint } = connection
-    const caps = model.capabilities
-    const missing = (prefix, required) => caps.some(c => c.startsWith(prefix)) && !caps.includes(prefix + required)
-    if ((provider === 'gemini' && (!/^[\w.-]+$/.test(model.id) || !caps.includes('generateContent'))) ||
-        missing('Input: ', 'text') || missing('Output: ', 'text') ||
-        /(?:^|[/_-])(embedding[s]?|whisper|tts|moderation|rerank|imagen|veo)(?:$|[-_])/i.test(model.id))
+    if (!canChat(model, provider))
       throw new ChatError('This model does not support text chat. Choose a text model.')
     return { provider, base: baseFor(provider, endpoint), model, instructions: row.instructions || '',
       credential: () => unseal(user, connection) }
@@ -48,17 +45,23 @@ export function contextFor(route, history) {
   const output = limit ? Math.min(4096, Math.max(1, Math.floor(limit / 4))) : 4096
   const budget = limit ? limit - (route.provider === 'gemini' ? 0 : output) : 96000
   const last = history.at(-1)
-  const fixedBytes = Buffer.byteLength(instructionLayers(instructions).join('\n\n')) + Buffer.byteLength(last.text) + 32
+  const vision = visionSupport(model, route.provider)
+  if (last.attachments?.length && vision === 'no') throw new ChatError('This model does not accept images. Choose a vision-capable model.')
+  const imageCost = m => vision !== 'no' ? (m.attachments?.length || 0) * 2048 : 0
+  const turnContent = m => ({ role: m.role, content: m.text,
+    ...(vision !== 'no' && m.attachments?.length ? { images: m.attachments.map(a => a.url) } : {}) })
+  const fixedBytes = Buffer.byteLength(instructionLayers(instructions).join('\n\n')) + Buffer.byteLength(last.text) + 32 + imageCost(last)
   let remaining = Math.min(192000, budget) - fixedBytes
   if (remaining < 0) throw new ChatError('Message and instructions exceed the safe context budget. Shorten them or choose a larger model.')
-  const messages = [{ role: 'user', content: last.text }]
+  const messages = [turnContent(last)]
   let truncated = false
   for (let i = history.length - 2; i > 0; i -= 2) {
     const reply = history[i], prompt = history[i - 1]
     if (reply.state || reply.role !== 'assistant' || prompt.role !== 'user') continue
-    remaining -= Buffer.byteLength(prompt.text) + Buffer.byteLength(reply.text) + 24
+    remaining -= Buffer.byteLength(prompt.text) + Buffer.byteLength(reply.text) + 24 + imageCost(prompt)
     if (remaining < 0) { truncated = true; break }
-    messages.unshift({ role: 'user', content: prompt.text }, { role: 'assistant', content: reply.text })
+    if (vision === 'no' && prompt.attachments?.length) truncated = true
+    messages.unshift(turnContent(prompt), turnContent(reply))
   }
   return { messages, output, truncated }
 }
@@ -115,20 +118,21 @@ export async function* complete(route, context, signal, send = post) {
   // Rebuild the trusted prefix after history selection, even for an already
   // summarized context. Only ordinary text turns can cross the history boundary.
   const layers = instructionLayers(instructions)
-  const messages = context.messages.map(({ role, content }) => {
+  const messages = context.messages.map(({ role, content, images }) => {
     if ((role !== 'user' && role !== 'assistant') || typeof content !== 'string')
       throw new ChatError('Invalid conversation context.')
-    return { role, content }
+    if (images && (role !== 'user' || !Array.isArray(images) || images.some(url => typeof url !== 'string' || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(url)))) throw new ChatError('Invalid conversation image.')
+    return { role, content, images }
   })
   const gemini = provider === 'gemini'
   const url = new URL(base + (gemini ? '/models/' + encodeURIComponent(model.id) + ':streamGenerateContent?alt=sse' : '/chat/completions'))
   const body = gemini ? {
     systemInstruction: { parts: layers.map(text => ({ text })) },
-    contents: messages.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+    contents: messages.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }, ...(m.images || []).map(url => ({ inlineData: { mimeType: 'image/jpeg', data: url.split(',')[1] } }))] })),
     generationConfig: { maxOutputTokens: output },
   } : {
     model: model.id, stream: true,
-    messages: [{ role: 'system', content: layers.join('\n\n') }, ...messages],
+    messages: [{ role: 'system', content: layers.join('\n\n') }, ...messages.map(({role, content, images}) => ({ role, content: images?.length ? [{ type: 'text', text: content }, ...images.map(url => ({ type: 'image_url', image_url: { url } }))] : content }))],
     [provider === 'openai' || provider === 'groq' ? 'max_completion_tokens' : 'max_tokens']: output,
   }
   const token = route.credential()
@@ -139,6 +143,7 @@ export async function* complete(route, context, signal, send = post) {
       detail += chunk.toString()
       if (detail.length > 8192) break
     }
+    if ([400, 422].includes(response.statusCode) && messages.some(m => m.images?.length) && /image|vision|modality|multimodal/i.test(detail)) throw new ChatError('Provider rejected image input. Select a vision-capable model or try a smaller image.')
     throw failure(response.statusCode, detail)
   }
   let finish, emitted = false, buffer = ''

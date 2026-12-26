@@ -14,6 +14,8 @@ beforeEach(() => {
   vi.stubGlobal('crypto', { randomUUID: () => Math.random().toString(36).slice(2) })
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }))
   Element.prototype.scrollTo = vi.fn()
+  if (!URL.createObjectURL) URL.createObjectURL = () => 'blob:fixture'
+  if (!URL.revokeObjectURL) URL.revokeObjectURL = () => {}
   HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', '') }
   HTMLDialogElement.prototype.close = function () { this.removeAttribute('open') }
 })
@@ -21,16 +23,17 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 // The UI exercises the HTTP boundary. The server suite separately checks signed
 // tokens, real SQL, provider routing and the raw upstream stream parser.
-async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = false) {
+async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = false, options: { noDefault?: boolean; initial?: Conversation } = {}) {
   const client = { token: async () => ({ data: { token: 'test' } }) }
   vi.spyOn(accountModule, 'useAccount').mockReturnValue({
     client: client as unknown as ReturnType<typeof accountModule.useAccount>['client'],
     user: { id: 'account', name: 'Tester', email: 'qa@example.test' }, preferences: null,
   })
   const model = { id: 'test', ref: 'connected', name: 'Test model', capabilities: [] }
-  let chat: Conversation | undefined
+  let chat: Conversation | undefined = options.initial
+  const noDefault = options.noDefault
   const fetcher = vi.fn(async (url: string, options: RequestInit) => {
-    if (url === '/api/providers') return Response.json({ defaultModel: model.ref, favoriteModels: [],
+    if (url === '/api/providers') return Response.json({ defaultModel: noDefault ? '' : model.ref, favoriteModels: [],
       connections: [{ id: 'provider', provider: 'groq', mask: '••••test', models: [model] }] })
     if (url === '/api/chats') return Response.json({ chats: chat ? [chat] : [] })
     const body = JSON.parse(String(options.body))
@@ -44,7 +47,7 @@ async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = f
     const reply: Message = { id: body.requestId, text: '', role: 'assistant', state: 'streaming', at: 1 }
     chat = { id: url.split('/')[3], title: 'Saved chat', updated: 1, reasoning: 'Fast', tools: [],
       model: body.model, revision: 'rev', projectId: body.projectId,
-      messages: [{ id: 'user', text: body.action.text, role: 'user', at: 1, branch: body.action.type === 'edit' ? 2 : 1 }, reply] }
+      messages: [{ id: 'user', text: body.action.text, role: 'user', at: 1, branch: body.action.type === 'edit' ? 2 : 1, attachments: body.action.images }, reply] }
     const first = JSON.stringify({ chat }) + '\n'
     const stream = new ReadableStream({
       start(controller) {
@@ -141,6 +144,63 @@ describe('local chat workspace', () => {
     await screen.findByText('Model rejected this request.')
     expect(input.value).toBe('Preserve my draft')
     expect(screen.queryByLabelText('Waiting for response')).toBeNull()
+  })
+
+  it('uses an eligible default when the user never chose a model', async () => {
+    const api = await signedInChat(false, undefined, false, { noDefault: true })
+    fireEvent.change(screen.getByLabelText('Message Fathom'), { target: { value: 'First message' } })
+    fireEvent.keyDown(screen.getByLabelText('Message Fathom'), { key: 'Enter' })
+    await screen.findByText('result')
+    expect(api.current()?.model).toBe('connected')
+  })
+
+  it('retains unsent drafts through navigation and reload, without copying to another chat', async () => {
+    await signedInChat()
+    fireEvent.change(screen.getByLabelText('Message Fathom'), { target: { value: 'Unsent private draft' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Open profile and settings' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
+    expect((screen.getByLabelText('Message Fathom') as HTMLTextAreaElement).value).toBe('Unsent private draft')
+    cleanup()
+    render(<ChatApp />)
+    expect((screen.getByLabelText('Message Fathom') as HTMLTextAreaElement).value).toBe('Unsent private draft')
+    await screen.findByText('Test model')
+    await waitFor(() => expect(screen.queryByText('Loading conversations…')).toBeNull())
+    fireEvent.keyDown(screen.getByLabelText('Message Fathom'), { key: 'Enter' })
+    await screen.findByText('result')
+    expect(JSON.stringify(localStorage)).not.toContain('Unsent private draft')
+  })
+
+  it('opens a long chat with the latest 40 messages and exposes older messages on demand', async () => {
+    const chat: Conversation = { id: 'long-chat', title: 'Long chat', updated: 1, reasoning: 'Fast', tools: [], model: 'connected', revision: 'rev',
+      messages: Array.from({ length: 200 }, (_, i) => ({ id: String(i), text: 'Message number ' + i, role: i % 2 ? 'assistant' : 'user', at: 1 })) }
+    history.replaceState(null, '', '/app/chat/long-chat')
+    await signedInChat(false, undefined, false, { initial: chat })
+    expect(screen.getByText('Message number 199')).toBeTruthy()
+    expect(screen.queryByText('Message number 0')).toBeNull()
+    expect(document.querySelectorAll('.fc-message')).toHaveLength(40)
+    expect(Element.prototype.scrollTo).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /Show earlier messages/ }))
+    expect(document.querySelectorAll('.fc-message')).toHaveLength(80)
+    expect(screen.getByText('Message number 120')).toBeTruthy()
+  })
+
+  it('sends prepared image bytes and keeps a persisted preview', async () => {
+    const {fetcher} = await signedInChat(false, undefined, false, {noDefault:true})
+    const url = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAACAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDzqiiivjj+kT//2Q=='
+    vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 2, height: 2, close: vi.fn() })))
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ fillStyle: '', fillRect: vi.fn(), drawImage: vi.fn() } as never)
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue(url)
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:preview')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const image = new File(['fixture'], 'reference.png', { type:'image/png' })
+    fireEvent.change(document.querySelector('input[type=file]')!, { target: { files:[image] } })
+    fireEvent.change(screen.getByLabelText('Message Fathom'), { target:{value:'Describe this'} })
+    fireEvent.keyDown(screen.getByLabelText('Message Fathom'), {key:'Enter'})
+    await screen.findByText('result')
+    const request = fetcher.mock.calls.find(([path]) => path.endsWith('/turn'))!
+    expect(JSON.parse(String(request[1].body)).action.images[0]).toMatchObject({name:'reference.png',url,type:'image/jpeg',size:634})
+    expect(screen.getByAltText('reference.png').getAttribute('src')).toBe(url)
+    expect((screen.getByLabelText('Message Fathom') as HTMLTextAreaElement).value).toBe('')
   })
 
   it('creates a project and associates a new conversation with it', async () => {
