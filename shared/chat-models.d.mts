@@ -7,3 +7,4 @@ export function imageGenerationSupport(model: Model): Support
 export function focusFromMetadata(...values: unknown[]): string[]
 export function describeModel(model: Model, provider: string): ModelProfile
 export function chooseDefault<T extends Model>(models: T[], preferred: string, favorites?: string[]): string
+export function toolSupport(model: Model, provider: string): Support

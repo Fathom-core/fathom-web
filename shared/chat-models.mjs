@@ -124,3 +124,14 @@ export function chooseDefault(models, preferred, favorites = []) {
     favorites.map(ref => eligible.find(m => m.id === ref)).find(Boolean)?.id ||
     eligible[0]?.id || ''
 }
+
+// Prefer explicit support metadata. A model's name alone cannot establish
+// whether a third-party gateway implements the native tool-call protocol.
+export function toolSupport(model, provider) {
+  const caps = capsOf(model)
+  if (!canChat(model, provider) || caps.includes('no tools')) return 'no'
+  if (caps.some(c => /^(tools|tool use|tool[_ -]calling|function[_ -]calling|functioncalling)$/.test(c))) return 'yes'
+  if ((provider === 'gemini' && geminiChat(model)) || (provider === 'openai' && gptChat(model)) ||
+      (provider === 'groq' && (gptOss(model) || llamaText(model) || llamaVision(model)))) return 'yes'
+  return 'unknown'
+}

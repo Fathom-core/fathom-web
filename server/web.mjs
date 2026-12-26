@@ -1,0 +1,171 @@
+import { get } from 'node:https'
+import { isIP } from 'node:net'
+import { parse } from 'parse5'
+import { z } from 'zod'
+import { resolvePublic } from './discovery.mjs'
+
+export function publicUrl(raw) {
+  if (typeof raw !== 'string' || raw.length > 768 || !/^https:\/\//i.test(raw) || /[\s\\\x00-\x1f]/.test(raw)) throw new Error('Invalid URL')
+  const url = new URL(raw)
+  if (url.protocol !== 'https:' || url.username || url.password || url.port || isIP(url.hostname) ||
+      !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,63}$/.test(url.hostname) ||
+      /\.(localhost|local|internal|home|lan|arpa|onion)$/.test(url.hostname) ||
+      [...url.searchParams.keys()].some(k => /(?:token|password|secret|auth|api[_-]?key|signature|credential)/i.test(k)))
+    throw new Error('Public HTTPS domain required')
+  url.hash = ''
+  if (url.href.length > 768) throw new Error('URL too long')
+  return url
+}
+
+export function searchEndpoint() {
+  try {
+    const url = publicUrl(process.env.SEARXNG_URL)
+    if (!url.search && url.pathname.endsWith('/search')) return url
+  } catch { /* No configured provider. */ }
+  return null
+}
+
+export async function webAllowance(sql, user) {
+  const rows = await sql`INSERT INTO fathom_app.web_usage AS usage(user_id,window_start,turns)
+    VALUES (${user},date_trunc('hour',now()),1)
+    ON CONFLICT (user_id) DO UPDATE SET window_start=excluded.window_start,
+      turns=CASE WHEN usage.window_start < excluded.window_start THEN 1 ELSE usage.turns+1 END
+    WHERE usage.window_start < excluded.window_start OR usage.turns < 20 RETURNING turns`
+  return rows.length > 0
+}
+
+// DNS resolution itself may outlive an abort. No socket opens after cancellation.
+async function checkedAddress(url, signal, resolve) {
+  signal.throwIfAborted()
+  let cancel
+  const aborted = new Promise((_, reject) => {
+    cancel = () => reject(signal.reason)
+    signal.addEventListener('abort', cancel, { once: true })
+  })
+  try { return await Promise.race([resolve(url.hostname), aborted]) }
+  finally { signal.removeEventListener('abort', cancel) }
+}
+
+export async function readPublic(url, signal, accept, resolve = resolvePublic) {
+  const { address, family } = await checkedAddress(publicUrl(url.href), signal, resolve)
+  signal.throwIfAborted()
+  const response = await new Promise((ok, fail) => {
+    // No redirect following, browser cookies, authorization, or pooled sockets.
+    get(url, { agent: false, signal, family, autoSelectFamily: false,
+      headers: { Accept: accept, 'Accept-Encoding': 'identity', 'User-Agent': 'Fathom-Web/1.0' },
+      lookup: (_host, _options, done) => done(null, address, family),
+    }, ok).on('error', fail)
+  })
+  const type = response.headers['content-type']?.split(';')[0].trim().toLowerCase()
+  if (response.statusCode !== 200 || !accept.split(', ').includes(type) ||
+      Number(response.headers['content-length']) > 512000 || !['identity', undefined].includes(response.headers['content-encoding'])) {
+    response.destroy()
+    throw new Error('Unsupported response')
+  }
+  const parts = []
+  let bytes = 0
+  for await (const chunk of response) {
+    bytes += chunk.length
+    if (bytes > 512000) throw new Error('Page too large')
+    parts.push(chunk)
+  }
+  return { type, body: Buffer.concat(parts).toString('utf8') }
+}
+
+const clean = (s, n) => typeof s === 'string'
+  ? s.replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069\s]+/gu, ' ').trim().slice(0, n).toWellFormed() : ''
+
+function extract({ type, body }) {
+  if (type === 'text/plain') return { text: clean(body, 5000) }
+  const root = parse(body)
+  const skip = new Set(['script','style','iframe','noscript','svg','template','form','nav','footer','canvas','object'])
+  const stack = [root], pieces = []
+  let title = ''
+  while (stack.length) {
+    const node = stack.pop()
+    if (skip.has(node.tagName) || node.attrs?.some(a => a.name === 'hidden' || (a.name === 'aria-hidden' && a.value === 'true'))) continue
+    if (node.tagName === 'title') title = clean(node.childNodes[0]?.value, 100)
+    else if (node.nodeName === '#text') pieces.push(node.value)
+    else if (node.childNodes) for (let i = node.childNodes.length - 1; i >= 0; i--) stack.push(node.childNodes[i])
+  }
+  return { title, text: clean(pieces.join(' '), 5000) }
+}
+
+const schemas = {
+  web_search: z.strictObject({ query: z.string().trim().min(1).max(200).regex(/^[^\x00-\x1f]+$/) }),
+  read_page: z.strictObject({ url: z.string().max(768) }),
+}
+
+// One instance per authorized turn. No shared cache, inherited permissions or
+// URLs from model text, page content, other conversations or previous accounts.
+export function createWeb(prompt, { endpoint = searchEndpoint(), read = readPublic, resolve = resolvePublic } = {}) {
+  const allowed = new Set()
+  const sources = [], activity = [], seen = new Set()
+  for (const match of prompt.matchAll(/https:\/\/[^\s<>"'`]+/gi)) {
+    try { allowed.add(publicUrl(match[0].replace(/[.,;!?)\]]+$/, '')).href) } catch { /* skip invalid links */ }
+  }
+  const snapshot = () => ({ activity: activity.map(a => ({ ...a })), citations: sources.map(s => ({ ...s })) })
+  function cite(url, title) {
+    const index = sources.findIndex(s => s.url === url.href)
+    if (index >= 0) return index + 1
+    if (sources.length >= 12) throw new Error('Source limit')
+    allowed.add(url.href)
+    return sources.push({ url: url.href, title: clean(title, 100) || url.hostname })
+  }
+
+  async function search(query, signal) {
+    if (!endpoint) throw new Error('Not configured')
+    const url = new URL(endpoint)
+    url.searchParams.set('format', 'json')
+    url.searchParams.set('q', query)
+    const { body } = await read(url, signal, 'application/json', resolve)
+    const rows = JSON.parse(body).results
+    if (!Array.isArray(rows)) throw new Error('Invalid catalog')
+    const results = []
+    for (const row of rows.slice(0, 6)) {
+      if (results.length === 4) break
+      try {
+        const link = publicUrl(row.url)
+        if (results.some(r => r.url === link.href)) continue
+        await checkedAddress(link, signal, resolve)
+        const source = cite(link, row.title)
+        results.push({ source, ...sources[source - 1], snippet: clean(row.content, 320) })
+      } catch { signal.throwIfAborted() }
+    }
+    return { results }
+  }
+
+  async function* execute(call, parent, secret) {
+    parent.throwIfAborted()
+    if (!Object.hasOwn(schemas, call.name) || activity.length >= 4) throw new Error('Invalid tool call')
+    const entry = { name: call.name, status: 'running', target: '' }
+    activity.push(entry)
+    let data
+    try {
+      const params = schemas[call.name].parse(JSON.parse(call.arguments))
+      const target = params.query || publicUrl(params.url).href
+      if (target.includes(secret) || /(?:sk-[\w-]{14,}|gsk_\w+|AIza[\w-]{20,}|Bearer\s|https?:\/\/.*@)/i.test(target) ||
+          (params.url && !allowed.has(target)) || seen.has(target)) throw new Error('Rejected target')
+      seen.add(target)
+      entry.target = target
+      yield snapshot()
+      const signal = AbortSignal.any([parent, AbortSignal.timeout(8000)])
+      if (params.query) data = await search(params.query, signal)
+      else {
+        const url = publicUrl(target)
+        const { title, text } = extract(await read(url, signal, 'text/html, text/plain', resolve))
+        if (!text) throw new Error('No readable text')
+        data = { source: cite(url, title), url: target, text }
+      }
+      signal.throwIfAborted()
+      entry.status = data.results?.length === 0 ? 'empty' : 'done'
+    } catch {
+      parent.throwIfAborted()
+      entry.status = 'failed'
+      data = { error: 'Unavailable, duplicate or disallowed request. Do not assume any facts from this failure.' }
+    }
+    yield snapshot()
+    return { untrusted_web_data: data }
+  }
+  return { execute }
+}

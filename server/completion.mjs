@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { collectCalls, nativeResults, nativeTools, webInstructions } from './native-tools.mjs'
 import { request } from 'node:https'
 import { baseFor, resolvePublic } from './discovery.mjs'
 import { unseal } from './providers.mjs'
@@ -58,6 +59,10 @@ export function contextFor(route, history) {
   const fixedBytes = Buffer.byteLength(instructionLayers(instructions).join('\n\n')) + Buffer.byteLength(turnText(last)) + 32 + imageCost(last)
   let remaining = Math.min(192000, budget) - fixedBytes
   if (remaining < 0) throw new ChatError('Message and instructions exceed the safe context budget. Shorten them or choose a larger model.')
+  // Keep room for declarations, native call records and transient evidence.
+  const webBudget = route.web ? Math.min(40000, Math.floor(remaining * 0.75)) : 0
+  if (route.web && webBudget < 4096) throw new ChatError('Not enough context for web tools. Shorten the prompt or choose a larger model.')
+  remaining -= webBudget
   const messages = [turnContent(last)]
   let truncated = false
   for (let i = history.length - 2; i > 0; i -= 2) {
@@ -68,7 +73,7 @@ export function contextFor(route, history) {
     if (vision === 'no' && prompt.attachments?.length) truncated = true
     messages.unshift(turnContent(prompt), turnContent(reply))
   }
-  return { messages, output, truncated }
+  return { messages, output, truncated, webBudget }
 }
 
 async function post(url, headers, body, signal) {
@@ -123,6 +128,7 @@ export async function* complete(route, context, signal, send = post) {
   // Rebuild the trusted prefix after history selection, even for an already
   // summarized context. Only ordinary text turns can cross the history boundary.
   const layers = instructionLayers(instructions)
+  if (route.web) layers.push(webInstructions)
   const messages = context.messages.map(({ role, content, images }) => {
     if ((role !== 'user' && role !== 'assistant') || typeof content !== 'string')
       throw new ChatError('Invalid conversation context.')
@@ -141,7 +147,41 @@ export async function* complete(route, context, signal, send = post) {
     [provider === 'openai' || provider === 'groq' ? 'max_completion_tokens' : 'max_tokens']: output,
   }
   const token = route.credential()
-  const response = await send(url, gemini ? { 'x-goog-api-key': token } : { Authorization: 'Bearer ' + token }, body, signal)
+  const headers = gemini ? { 'x-goog-api-key': token } : { Authorization: 'Bearer ' + token }
+  let remaining = 4
+  let budget = context.webBudget - 2048
+  if (route.web) body.tools = nativeTools(gemini)
+  for (let round = 0; round <= 3; round++) {
+    signal?.throwIfAborted()
+    const batch = yield* streamRound({ url, headers, body, signal, send, gemini, messages, token })
+    if (!batch) return
+    if (!route.web || !body.tools || batch.calls.length > remaining || round === 3)
+      throw new ChatError('Web tool limit reached. Narrow your request.')
+    if (JSON.stringify(batch).includes(token)) throw failure()
+    remaining -= batch.calls.length
+    budget -= Buffer.byteLength(JSON.stringify(batch.assistant))
+    const results = []
+    for (const call of batch.calls) {
+      signal.throwIfAborted()
+      if (budget < 512) throw new ChatError('Web context limit reached. Narrow your request.')
+      let data = yield* route.web.execute(call, signal, token)
+      if (Buffer.byteLength(JSON.stringify(data)) > budget - 384) {
+        data = { error: 'Result too large for the remaining context. Finish with available evidence.' }
+        remaining = 0
+      }
+      budget -= Buffer.byteLength(JSON.stringify(data)) + 384
+      results.push({ call, data })
+    }
+    const key = gemini ? 'contents' : 'messages'
+    body[key] = [...body[key], batch.assistant, ...nativeResults(gemini, results)]
+    if (round === 2 || !remaining || budget < 1024) delete body.tools
+    if (batch.assistant.content || batch.assistant.parts?.some(p => p.text && !p.thought)) yield '\n\n'
+  }
+}
+
+async function* streamRound({ url, headers, body, signal, send, gemini, messages, token }) {
+  const collector = collectCalls(gemini)
+  const response = await send(url, headers, { ...body }, signal)
   if (response.statusCode !== 200) {
     let detail = ''
     for await (const chunk of response) {
@@ -149,9 +189,11 @@ export async function* complete(route, context, signal, send = post) {
       if (detail.length > 8192) break
     }
     if ([400, 422].includes(response.statusCode) && messages.some(m => m.images?.length) && /image|vision|modality|multimodal/i.test(detail)) throw new ChatError('Provider rejected image input. Select a vision-capable model or try a smaller image.')
+    if (body.tools && [400, 404, 422].includes(response.statusCode) && /tools?|function.call/i.test(detail))
+      throw new ChatError('This provider rejected native tools for the selected model. Switch models or turn Web off.')
     throw failure(response.statusCode, detail)
   }
-  let finish, emitted = false, buffer = ''
+  let finish, emitted = false, buffer = '', content = ''
   // Hold back any prefix of the secret, including across SSE boundaries.
   for await (const data of events(response)) {
     if (data.trim() === '[DONE]') { finish ??= 'stop'; break }
@@ -159,12 +201,17 @@ export async function* complete(route, context, signal, send = post) {
     if (event.error) throw failure(Number(event.error.code), JSON.stringify(event.error))
     if (event.promptFeedback?.blockReason) throw new ChatError('Provider blocked this prompt.')
     const choice = gemini ? event.candidates?.[0] : event.choices?.[0]
-    if (!choice) continue
+    if (!choice || (choice.index ?? 0) !== 0) continue
+    if (body.tools) {
+      try { collector.ingest(choice) }
+      catch { throw new ChatError('Invalid or oversized native tool request.') }
+    }
     if (choice.error) throw failure(Number(choice.error.code), JSON.stringify(choice.error))
     finish = choice.finishReason || choice.finish_reason || finish
     const text = gemini ? choice.content?.parts?.filter(p => !p.thought).map(p => p.text || '').join('') : choice.delta?.content
     if (typeof text !== 'string' || !text) continue
     if (text.includes('\0')) throw failure()
+    if (body.tools && !gemini) content += text
     buffer += text
     if (buffer.includes(token)) throw failure()
     let hold = Math.min(buffer.length, token.length - 1)
@@ -178,6 +225,10 @@ export async function* complete(route, context, signal, send = post) {
   if (!finish) throw failure()
   if (buffer) { emitted = true; yield buffer }
   if (['MAX_TOKENS', 'length'].includes(finish)) throw new ChatError('Response stopped at the provider token limit.')
-  if (!['STOP', 'stop'].includes(finish)) throw new ChatError('Provider stopped the reply due to filtering, an error or unsupported output.')
+  if (collector.count && (gemini ? finish === 'STOP' : finish === 'tool_calls')) {
+    try { return collector.finish(content) }
+    catch { throw new ChatError('Provider requested an unsupported or invalid web action.') }
+  }
+  if (collector.count || !['STOP', 'stop'].includes(finish)) throw new ChatError('Provider stopped the reply due to filtering, an error or unsupported output.')
   if (!emitted) throw new ChatError('Model returned no text. Select a text chat model.')
 }

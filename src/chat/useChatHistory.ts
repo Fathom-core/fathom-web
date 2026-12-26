@@ -6,7 +6,7 @@ import type { ChatImage } from './chat-images'
 import type { Conversation, Message, State } from './domain'
 
 type Action = { type: 'send'; text: string; images?: ChatImage[] } | { type: 'edit'; messageId: string; text: string; images?: ChatImage[] } | { type: 'regenerate'; messageId: string }
-type Event = { chat?: Conversation; delta?: string; done?: boolean; reply?: Message }
+type Event = { web?: Pick<Message, 'activity' | 'citations'>; chat?: Conversation; delta?: string; done?: boolean; reply?: Message }
 type Task = { controller: AbortController; chatId: string; requestId: string }
 const interrupted = 'Connection interrupted. Check history before retrying. The provider may have charged for this request.'
 
@@ -37,6 +37,7 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
   const [working, setWorking] = useState(false)
   const [loading, setLoading] = useState(!!user)
   const [problem, setProblem] = useState('')
+  const [webAvailable, setWebAvailable] = useState(false)
   const [poll, setPoll] = useState(false)
 
   const api = useCallback(async (suffix = '', method = 'GET', data?: object, signal?: AbortSignal) => {
@@ -62,6 +63,7 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
       do {
         const page = await (await api(after ? '?after=' + encodeURIComponent(after) : '')).json()
         if (version !== sequence.current) return
+        if (!after) setWebAvailable(page.webAvailable === true)
         chats.push(...page.chats)
         after = page.after
       } while (after)
@@ -121,7 +123,7 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
     })
   }
 
-  async function submit(chat: Conversation | undefined, model: string, action: Action, projectId: string | undefined, callbacks: { begin: (cid: string, requestId: string) => void; accepted: (cid: string) => void; rejected: () => void }) {
+  async function submit(chat: Conversation | undefined, model: string, action: Action, projectId: string | undefined, callbacks: { web?: boolean; begin: (cid: string, requestId: string) => void; accepted: (cid: string) => void; rejected: () => void }) {
     if (task.current) return
     if (uncertain.current) { setProblem(interrupted); return }
     if (saving.current || loading) { setProblem('Wait for history to finish syncing.'); return }
@@ -142,12 +144,14 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
     let started = false
     try {
       const response = await api('/' + chatId + '/turn', 'POST',
-        { requestId, model, revision: chat?.revision ?? null, action, projectId }, controller.signal)
+        { requestId, model, web: callbacks.web || undefined, revision: chat?.revision ?? null, action, projectId }, controller.signal)
       for await (const event of stream(response)) {
         if (event.chat && !started) {
           started = true
           replace(event.chat)
           callbacks.accepted(chatId)
+        } else if (started && event.web) {
+          updateReply(m => ({ ...m, activity: event.web!.activity, citations: event.web!.citations }))
         } else if (started && event.delta) {
           updateReply(m => ({ ...m, text: m.text + event.delta }))
         } else if (started && event.done && event.reply?.id === requestId) {
@@ -170,5 +174,5 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
       setWorking(false)
     }
   }
-  return { working, loading, problem, reload, change, submit, stop }
+  return { working, webAvailable, loading, problem, reload, change, submit, stop }
 }

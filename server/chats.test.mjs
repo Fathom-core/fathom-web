@@ -8,6 +8,7 @@ import { generateKeyPair, SignJWT } from 'jose'
 import express from 'express'
 import { accountMiddleware } from './auth.mjs'
 import { providerRouter } from './providers.mjs'
+import { createWeb, webAllowance } from './web.mjs'
 import { chatRouter } from './chats.mjs'
 import { complete, contextFor } from './completion.mjs'
 import { visionSupport } from '../shared/chat-models.mjs'
@@ -20,6 +21,10 @@ let server, authA, authB, model, other, mode
 const delta = content => 'data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\r\n\r\n'
 const response = (parts, statusCode = 200) => Object.assign(Readable.from(parts), { statusCode })
 const send = vi.fn(async (_url, _headers, _body, signal) => {
+  if (mode === 'web' && _body.messages.at(-1).role !== 'tool') {
+    const tool_calls = [{ index: 0, id: 'search-1', function: { name: 'web_search', arguments: '{"query":"local forecast"}' } }]
+    return response([Buffer.from('data: ' + JSON.stringify({ choices: [{ delta: { tool_calls }, finish_reason: 'tool_calls' }] }) + '\n\n')])
+  }
   const chunks = Buffer.from(': keepalive\n\n' + delta('Hi 🌍') + delta('!') + 'data: [DONE]\n\n')
   if (mode === 'limit') return response([secret + ' insufficient_quota'], 429)
   if (mode === 'broken') return response([Buffer.from(delta('Partial'))])
@@ -51,7 +56,7 @@ beforeAll(async () => {
   vi.stubEnv('PROVIDER_ENCRYPTION_KEY', randomBytes(32).toString('base64'))
   await db.exec('create schema neon_auth; create table neon_auth."user" (id uuid primary key)')
   await db.query('insert into neon_auth."user" values ($1), ($2)', [alice, bob])
-  for (const name of ['001-account-preferences', '002-provider-engine', '003-text-chat'])
+  for (const name of ['001-account-preferences', '002-provider-engine', '003-text-chat', '004-web-tools'])
     await db.exec(await readFile('migrations/' + name + '.sql', 'utf8'))
   await db.query('insert into fathom_app.user_preferences(user_id,preferences) values ($1,$2)', [alice, '{"instructions":"Concise"}'])
   const sql = async (strings, ...args) => (await db.query(strings.reduce((s, v, i) => s + '$' + i + v), args)).rows
@@ -63,7 +68,11 @@ beforeAll(async () => {
   const app = express()
   app.use(express.json(), accountMiddleware(origin, publicKey))
   app.use('/providers', providerRouter(sql, async () => [{ id: 'shared', capabilities: [], context: '' }]))
-  app.use('/chats', chatRouter(sql, (route, context, signal) => complete(route, context, signal, send)))
+  app.use('/chats', chatRouter(sql, (route, context, signal) => complete(route, context, signal, send),
+    prompt => createWeb(prompt, {
+      resolve: async () => ({ address: '8.8.8.8', family: 4 }),
+      read: async () => ({ body: JSON.stringify({ results: [{ title: 'Weather', url: 'https://weather.example.org/', content: 'private transient snippet' }] }) }),
+    })))
   server = app.listen(0, '127.0.0.1')
   await once(server, 'listening')
   for (const [provider, key] of [['evomap_gateway', secret], ['evomap', randomUUID()]]) {
@@ -298,4 +307,41 @@ it('identifies GLM-5.1 gateway aliases as text-only, despite missing modality me
   }
   expect(visionSupport({id:'evomap-glm-5.4',capabilities:[]}, 'evomap_gateway')).toBe('yes')
   expect(visionSupport({id:'unknown',capabilities:[]}, 'custom')).toBe('unknown')
+})
+
+it('checks opt-in and stores account-scoped activity and citations without raw search content', async () => {
+  mode = 'web'
+  const id = randomUUID()
+  const request = { ...input(), model: other, web: true }
+  vi.stubEnv('SEARXNG_URL', '')
+  const before = send.mock.calls.length
+  expect((await call(authA, '/chats/' + id + '/turn', request)).status).toBe(422)
+  expect(send.mock.calls).toHaveLength(before)
+  vi.stubEnv('SEARXNG_URL', 'https://search.example.org/search')
+  const frames = await events(authA, id, request)
+  expect(frames.filter(f => f.web).map(f => f.web.activity[0].status)).toEqual(['running','done'])
+  expect(send.mock.calls).toHaveLength(before + 2)
+  expect(JSON.stringify(frames)).not.toContain('private transient snippet')
+  const saved = (await history(authA)).find(c => c.id === id)
+  expect(saved.messages.at(-1)).toMatchObject({
+    text: 'Hi 🌍!', activity: [{ name: 'web_search', target: 'local forecast', status: 'done' }],
+    citations: [{ title: 'Weather', url: 'https://weather.example.org/' }],
+  })
+  expect((await history(authB)).some(c => c.id === id)).toBe(false)
+  expect((await call(authA, '/chats/' + id + '/turn', request)).status).toBe(409)
+  expect(send.mock.calls).toHaveLength(before + 2)
+  mode = 'ok'
+  await events(authA, id, { ...input(saved.revision), model: other })
+  expect(send.mock.lastCall[2].tools).toBeUndefined()
+  expect(JSON.stringify(send.mock.lastCall[2])).not.toContain('private transient snippet')
+})
+
+it('limits web turns per authenticated account across server workers', async () => {
+  const sql = async (strings, ...args) => (await db.query(strings.reduce((s,v,i) => s + '$' + i + v), args)).rows
+  await db.query('delete from fathom_app.web_usage')
+  const used = await Promise.all(Array.from({length: 21}, () => webAllowance(sql,alice)))
+  expect(used.filter(Boolean)).toHaveLength(20)
+  expect(await webAllowance(sql,bob)).toBe(true)
+  await db.query("update fathom_app.web_usage set window_start=now()-interval '2 hours'")
+  expect(await webAllowance(sql,alice)).toBe(true)
 })

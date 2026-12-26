@@ -36,7 +36,7 @@ async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = f
   const fetcher = vi.fn(async (url: string, options: RequestInit) => {
     if (url === '/api/providers') return Response.json(customCatalog ?? { defaultModel: noDefault ? '' : model.ref, favoriteModels: [],
       connections: [{ id: 'provider', provider: 'groq', mask: '••••test', models: [model] }] })
-    if (url === '/api/chats') return Response.json({ chats: chat ? [chat] : [] })
+    if (url === '/api/chats') return Response.json({ chats: chat ? [chat] : [], webAvailable: true })
     const body = JSON.parse(String(options.body))
     if (options.method === 'PATCH') {
       chat = { ...chat!, ...body }
@@ -54,7 +54,13 @@ async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = f
       start(controller) {
         const emit = (s: string) => controller.enqueue(new TextEncoder().encode(s))
         emit(first)
-        emit(JSON.stringify({ delta: 'Partial' }) + '\n')
+        if (body.web) {
+          const web = { activity: [{ name: 'web_search', status: 'done', target: 'lunar eclipse' }],
+            citations: [{ title: 'Eclipse', url: 'https://example.org/eclipse' }] }
+          emit(JSON.stringify({ web }) + '\n')
+          Object.assign(reply, web)
+        }
+        emit(JSON.stringify({ delta: body.web ? 'Source [1] and [9]' : 'Partial' }) + '\n')
         if (pause) {
           pause = false
           options.signal?.addEventListener('abort', () => controller.error(new Error('Stopped')))
@@ -398,4 +404,37 @@ describe('artifact revisions', () => {
     expect(artifact.version).toBe(3)
     expect(artifact.content).toContain('An idea worth exploring')
   })
+})
+
+it('enables web for one message, receives activity and renders a clickable source', async () => {
+  const { fetcher } = await signedInChat(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Tools' }))
+  const toggle = screen.getByLabelText('Web search and reading')
+  expect(screen.getByText(/unverified tool support/)).toBeTruthy()
+  fireEvent.click(toggle)
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Close/ }))
+  expect(screen.getByRole('button', { name: 'Web on' })).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('Message Fathom'), { target: { value: 'When is the eclipse?' } })
+  fireEvent.click(screen.getByTitle('Send'))
+  expect(await screen.findByText(/Search · lunar eclipse/)).toBeTruthy()
+  const link = screen.getByRole('link', { name: /Eclipse/ })
+  expect(link.getAttribute('href')).toBe('https://example.org/eclipse')
+  expect(link.getAttribute('rel')).toContain('noreferrer')
+  expect(screen.getByRole('link', { name: '[1]' }).getAttribute('href')).toBe('https://example.org/eclipse')
+  expect(screen.queryByRole('link', { name: '[9]' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Tools' }).getAttribute('aria-pressed')).toBe('false')
+  expect(JSON.parse(String(fetcher.mock.calls.find(([path]) => path.endsWith('/turn'))?.[1].body)).web).toBe(true)
+  fireEvent.click(screen.getByTitle('Stop response'))
+  await screen.findByText('Stopped')
+})
+
+it('marks models with explicit negative capability metadata as unavailable for web', async () => {
+  await signedInChat(false, undefined, false, { catalog: {
+    connections: [{ id: 'c', provider: 'custom', mask: '••••test', models: [
+      { id: 'a', name: 'Test model', capabilities: ['No tools'], ref: 'ref' },
+    ] }], favoriteModels: [], defaultModel: 'ref',
+  } })
+  fireEvent.click(screen.getByRole('button', { name: 'Tools' }))
+  expect(screen.getByText(/does not support native tools/)).toBeTruthy()
+  expect(screen.getByLabelText('Web search and reading').hasAttribute('disabled')).toBe(true)
 })

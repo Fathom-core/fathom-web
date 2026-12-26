@@ -182,3 +182,13 @@ it('normalizes typed modalities and derives useful focus labels from arbitrary p
   const raw=JSON.stringify(models)
   expect(raw).not.toContain('Optimized for programming')
 })
+
+it('normalizes negative tool capability flags without inferring support for unknown catalogs', async () => {
+  const list = async () => ({ status: 200, body: { data: [
+    { id: 'unsupported', supports_function_calling: false },
+    { id: 'explicit', capabilities: { tools: true } },
+    { id: 'unknown' },
+  ] } })
+  const models = await discover('groq', '', first, list)
+  expect(models.map(m => m.capabilities)).toEqual([['No tools'],['Tool use'],[]])
+})

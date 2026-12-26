@@ -34,7 +34,7 @@ The development server previews the UI. For real chat, configure the Node server
 as described in [Providers](PROVIDERS.md) and [Phase 3](CHAT.md). Sign in at
 `/app`, connect a provider in Settings and choose a text model. Conversations
 sync through Neon. Projects and explicitly saved local notes stay on the device.
-Attachments remain preview-only.
+See [Web tools](WEB_TOOLS.md) for the optional search and reading setup.
 
 `/login` and `/signup` connect to managed Neon Auth when served by the configured Node backend. The Vite-only preview remains available without sign-in. See [Phase 1 foundation](FOUNDATION.md) for environment variables, real-server startup and Render deployment.
 

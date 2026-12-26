@@ -1,0 +1,10 @@
+.fc-web-step { display:flex; align-items:center; gap:8px; padding:5px 0 }
+.fc-web-step svg, .fc-web-step small { flex:none }
+.fc-web-step span { overflow-wrap:anywhere; min-width:0; flex:1 }
+.fc-web-step small { text-transform:capitalize }
+.fc-web-step[data-status=running], .fc-compose-meta button[aria-pressed=true] { color:var(--fc-accent) }
+.fc-message-content .fc-citations a { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.fc-web-ref { color:var(--fc-accent); font-size:.9em; font-weight:600 }
+.fc-modal .fc-web-permission input[type=checkbox] { width:18px; height:18px; flex:0 0 18px; margin:0 }
+.fc-web-permission svg { flex-shrink:0 }
+.fc-citations a svg { vertical-align:middle }

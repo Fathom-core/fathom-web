@@ -1,3 +1,5 @@
+import { createWeb, searchEndpoint, webAllowance } from './web.mjs'
+import { toolSupport } from '../shared/chat-models.mjs'
 import { Router } from 'express'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
@@ -18,7 +20,7 @@ const image = z.strictObject({
 }, 'Invalid JPEG image')
 const images = z.array(image).max(3).optional()
 const turn = z.strictObject({
-  requestId: uuid, revision: uuid.nullable(), model: ref, projectId: uuid.optional(),
+  web: z.boolean().optional(), requestId: uuid, revision: uuid.nullable(), model: ref, projectId: uuid.optional(),
   action: z.discriminatedUnion('type', [
     z.strictObject({ type: z.literal('send'), text, images }),
     z.strictObject({ type: z.literal('edit'), messageId: uuid, text, images }),
@@ -86,7 +88,7 @@ async function reserve(sql, user, chat, input) {
   if (!written.length) throw conflict()
 }
 
-export function chatRouter(sql, generate = complete) {
+export function chatRouter(sql, generate = complete, webFactory = createWeb) {
   const router = Router()
   const active = new Map()
   router.use((req, res, next) => req.accountId ? next() : res.sendStatus(401))
@@ -106,7 +108,7 @@ export function chatRouter(sql, generate = complete) {
         SELECT id, document, sum(octet_length(document::text)) OVER (ORDER BY id) AS bytes, count(*) OVER () AS total FROM page
       ) SELECT document, total FROM sized WHERE bytes <= 3000000 ORDER BY id`
     const chats = rows.map(row => row.document)
-    res.json({ chats, after: rows.length === 50 || Number(rows[0]?.total) > rows.length ? chats.at(-1).id : null })
+    res.json({ chats, webAvailable: !!searchEndpoint(), after: rows.length === 50 || Number(rows[0]?.total) > rows.length ? chats.at(-1).id : null })
   })
   router.param('id', (_req, _res, next, value) => {
     next(uuid.safeParse(value).success ? undefined : new ChatError('Invalid chat ID.', 400))
@@ -156,6 +158,11 @@ export function chatRouter(sql, generate = complete) {
     }
     const route = await routeModel(sql, user, input.model)
     const reply = prepare(chat, input)
+    if (input.web) {
+      if (!searchEndpoint()) throw new ChatError('Web access is not configured on this server.')
+      if (toolSupport(route.model, route.provider) === 'no') throw new ChatError('This model does not support native web tools.')
+      route.web = webFactory(chat.messages.at(-2).text)
+    }
     const context = contextFor(route, chat.messages.slice(0, -1))
     if (context.truncated) reply.truncated = true
     const key = [user, id, input.requestId].join(':')
@@ -174,14 +181,22 @@ export function chatRouter(sql, generate = complete) {
     const heartbeat = setInterval(() => emit({ ping: true }), 8000)
     try {
       signal.throwIfAborted()
+      if (route.web && !await webAllowance(sql, user)) throw new ChatError('Hourly web limit reached. Turn off Web or try again next hour.')
+      signal.throwIfAborted()
       for await (const delta of generate(route, context, signal)) {
         signal.throwIfAborted()
-        outputBytes += Buffer.byteLength(JSON.stringify(delta)) - 2
-        if (outputBytes > 210000)
-          throw new ChatError('Response reached the text size limit.')
-        reply.text += delta
-        emit({ delta })
-        if (Date.now() - checkpoint > 2000) {
+        if (typeof delta === 'string') {
+          outputBytes += Buffer.byteLength(JSON.stringify(delta)) - 2
+          if (outputBytes > (route.web ? 160000 : 210000)) throw new ChatError('Response reached the text size limit.')
+          reply.text += delta
+          emit({ delta })
+        } else {
+          if (!route.web || Buffer.byteLength(JSON.stringify(delta)) > 48000) throw new ChatError('Web activity limit reached.')
+          reply.activity = delta.activity
+          reply.citations = delta.citations
+          emit({ web: delta })
+        }
+        if (typeof delta !== 'string' || Date.now() - checkpoint > 2000) {
           const rows = await sql`UPDATE fathom_app.conversations SET document=${serialize(chat)}::jsonb
             WHERE user_id=${user} AND id=${id} AND active_request=${reply.id} RETURNING id`
           if (!rows.length) { controller.abort(); break }
@@ -192,6 +207,7 @@ export function chatRouter(sql, generate = complete) {
       delete reply.state
     } catch (error) {
       reply.state = controller.signal.aborted ? 'stopped' : 'error'
+      for (const step of reply.activity ?? []) if (step.status === 'running') step.status = reply.state === 'stopped' ? 'stopped' : 'failed'
       if (reply.state === 'error') reply.error = signal.aborted ? 'The provider timed out. Retry manually.' : error instanceof ChatError ? error.message : expired
     } finally {
       clearInterval(heartbeat)

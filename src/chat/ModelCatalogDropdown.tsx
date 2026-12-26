@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { toolSupport } from '../../shared/chat-models.mjs'
 import { Check } from 'lucide-react'
 import type { CatalogModel } from './Providers'
 
@@ -33,6 +34,7 @@ export default function ModelCatalogDropdown({models,query,setQuery,activeModel,
           <small title={m.provider+' · '+m.category}>{m.providerLabel}</small>
           <small>{m.focus.length ? m.focus.join(' · ') : 'Use cases not reported'}{m.focus.length>0 && !m.specialtiesReported && ' · Specialties not reported'}</small>
           <small>Image input: {supportText(m.vision)} · Image generation: {supportText(m.imageGeneration)}</small>
+          {m.available && <small>Native tools · {supportText(toolSupport(m, m.providerId))}</small>}
           {!m.available && <small>{m.imageGeneration === 'yes' ? 'Image creation not available in Fathom yet' : 'Not available in Fathom chat'}</small>}
           {m.available && m.imageGeneration==='yes' && <small>Image creation integration pending</small>}
           {hasImages && m.available && m.vision==='no' && <small>Text only</small>}

@@ -1,4 +1,5 @@
 {
+  "git": { "deploymentEnabled": { "phase-4/agent-tools": false } },
   "rewrites": [
     {
       "source": "/api/:path*",

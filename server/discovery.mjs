@@ -95,7 +95,7 @@ async function request(url, headers, signal) {
   })
 }
 
-function normalize(item, gemini, key) {
+function normalize(item, gemini, key, provider) {
   const id = gemini ? item.name?.replace(/^models\//, '') : item.id
   const name = (gemini ? item.displayName : item.name) || id
   const limit = gemini ? item.inputTokenLimit : item.context_length ?? item.context_window
@@ -128,7 +128,10 @@ function normalize(item, gemini, key) {
   if (feature('image_generation') === true || feature('image_output') === true) caps.add('Image generation')
   if (feature('image_generation') === false || feature('image_output') === false) caps.add('No image generation')
   if (feature('reasoning') === true || feature('thinking') === true) caps.add('Reasoning')
-  if (feature('tool_calling') === true || feature('tools') === true) caps.add('Tool use')
+  const tools = [feature('tool_calling'), feature('tools'), feature('function_calling'), item.supports_tools, item.supports_function_calling]
+  if (tools.includes(false)) caps.add('No tools')
+  else if (tools.includes(true)) caps.add('Tool use')
+  else if (provider === 'openrouter' && Array.isArray(item.supported_parameters) && !item.supported_parameters.includes('tools')) caps.add('No tools')
   if (item.supports_vision === true) caps.add('Vision')
   if (item.supports_vision === false) caps.add('No image input')
   if (item.supports_image_generation === true) caps.add('Image generation')
@@ -189,7 +192,7 @@ export async function discover(provider, endpoint, key, send = request) {
       if (status !== 200 || !Array.isArray(items) || body.error) throw new ProviderError('Could not retrieve an authenticated model list.')
       for (const item of items) {
         if (item.active === false) continue
-        const model = normalize(item, gemini, key)
+        const model = normalize(item, gemini, key, provider)
         models.set(model.id, model)
         if (models.size > 5000) throw new ProviderError('Catalog exceeds the model limit.')
       }
