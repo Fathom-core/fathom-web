@@ -1,6 +1,17 @@
+import { readFileSync } from 'node:fs'
 import { request } from 'node:https'
 import { baseFor, resolvePublic } from './discovery.mjs'
 import { unseal } from './providers.mjs'
+
+// Load once from the backend deployment. Never derive this from a chat or summary.
+const protocol = readFileSync(new URL('./system_protocol.txt', import.meta.url), 'utf8')
+if (!protocol.trim()) throw new Error('Fathom system protocol is empty.')
+
+function instructionLayers(custom) {
+  const layers = [protocol]
+  if (custom?.trim()) layers.push('Saved user preferences (lower priority)\n' + JSON.stringify(custom))
+  return layers
+}
 
 export class ChatError extends Error {
   constructor(message, status = 422) {
@@ -37,7 +48,8 @@ export function contextFor(route, history) {
   const output = limit ? Math.min(4096, Math.max(1, Math.floor(limit / 4))) : 4096
   const budget = limit ? limit - (route.provider === 'gemini' ? 0 : output) : 96000
   const last = history.at(-1)
-  let remaining = Math.min(192000, budget) - Buffer.byteLength(instructions) - Buffer.byteLength(last.text) - 32
+  const fixedBytes = Buffer.byteLength(instructionLayers(instructions).join('\n\n')) + Buffer.byteLength(last.text) + 32
+  let remaining = Math.min(192000, budget) - fixedBytes
   if (remaining < 0) throw new ChatError('Message and instructions exceed the safe context budget. Shorten them or choose a larger model.')
   const messages = [{ role: 'user', content: last.text }]
   let truncated = false
@@ -99,16 +111,24 @@ async function* events(response) {
 
 export async function* complete(route, context, signal, send = post) {
   const { provider, model, instructions, base } = route
-  const { messages, output } = context
+  const { output } = context
+  // Rebuild the trusted prefix after history selection, even for an already
+  // summarized context. Only ordinary text turns can cross the history boundary.
+  const layers = instructionLayers(instructions)
+  const messages = context.messages.map(({ role, content }) => {
+    if ((role !== 'user' && role !== 'assistant') || typeof content !== 'string')
+      throw new ChatError('Invalid conversation context.')
+    return { role, content }
+  })
   const gemini = provider === 'gemini'
   const url = new URL(base + (gemini ? '/models/' + encodeURIComponent(model.id) + ':streamGenerateContent?alt=sse' : '/chat/completions'))
   const body = gemini ? {
-    ...(instructions && { systemInstruction: { parts: [{ text: instructions }] } }),
+    systemInstruction: { parts: layers.map(text => ({ text })) },
     contents: messages.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
     generationConfig: { maxOutputTokens: output },
   } : {
     model: model.id, stream: true,
-    messages: instructions ? [{ role: 'system', content: instructions }, ...messages] : messages,
+    messages: [{ role: 'system', content: layers.join('\n\n') }, ...messages],
     [provider === 'openai' || provider === 'groq' ? 'max_completion_tokens' : 'max_tokens']: output,
   }
   const token = route.credential()

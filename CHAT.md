@@ -30,7 +30,15 @@ The response is newline-delimited JSON with an initial saved conversation, text 
 
 Discovery does not guarantee inference entitlement. Known non-text capabilities are rejected before submission. Provider responses determine support when capabilities are missing. Errors are mapped to safe messages. Raw upstream error bodies and credentials are never included in chat documents.
 
-Only saved account instructions, recent completed pairs and the current prompt enter context. Incomplete pairs are skipped. The budget uses a conservative UTF-8 byte estimate, reported context limits where available and a 96,000-byte fallback. Older omitted turns are identified in the UI. Output requests are capped at 4,096 tokens. Providers can impose lower limits. Requests also have the existing 48 KB JSON body limit, a 32,000-character prompt limit and bounded per-chat storage. Start a new conversation when the storage limit is reached.
+## System instructions
+
+Render loads [system_protocol.txt](server/system_protocol.txt) at startup. Include this file in the backend deployment and restart after edits. An empty or missing file prevents startup. No database migration or environment variable is needed for protocol changes.
+
+The backend reserves space for the full protocol, optional saved preferences and current prompt before selecting older turns. If these cannot fit, the request fails before inference. Gemini receives separate systemInstruction parts. Chat Completions receives a single system message with the protocol first and an optional labeled, JSON-quoted preferences section. Provider restrictions still apply.
+
+The protocol is assembled at request time for every turn, including retries and model changes. It is never inserted into the conversation document. History and any future summaries remain ordinary context. There is no automatic summarization in Phase 3.
+
+Recent completed pairs and the current prompt enter conversation context. Incomplete pairs are skipped. The budget uses a conservative UTF-8 byte estimate, reported context limits where available and a 96,000-byte fallback. Older omitted turns are identified in the UI. Output requests are capped at 4,096 tokens. Providers can impose lower limits. Requests also have the existing 48 KB JSON body limit, a 32,000-character prompt limit and bounded per-chat storage. Start a new conversation when the storage limit is reached.
 
 ## Verification
 
