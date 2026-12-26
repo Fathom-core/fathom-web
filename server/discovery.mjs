@@ -41,7 +41,8 @@ export async function resolvePublic(host, resolve = lookup) {
 }
 
 // Pin the checked address for this socket. TLS verification and Host still use
-// the original hostname. No pooling, redirects, proxy forwarding or error bodies.
+// the original hostname. No pooling, redirects or proxy forwarding. Only
+// EvoMap auth failures get a bounded, privately parsed error body.
 async function request(url, headers, signal) {
   const { address, family } = await resolvePublic(url.hostname)
   return new Promise((resolve, reject) => {
@@ -51,8 +52,29 @@ async function request(url, headers, signal) {
     }, res => {
       res.on('error', reject)
       if (res.statusCode !== 200) {
-        resolve({ status: res.statusCode })
-        res.destroy()
+        const status = res.statusCode
+        if (url.hostname !== 'tokenhub.evomap.ai' || ![400, 401, 403].includes(status)) {
+          resolve({ status })
+          res.destroy()
+          return
+        }
+        if (res.headers['cf-mitigated'] === 'challenge') {
+          resolve({ status, body: { cloudflare_error: true } })
+          res.destroy()
+          return
+        }
+        // Read only a small denial response. Never log or return its raw text.
+        const parts = []
+        let bytes = 0
+        res.on('data', chunk => {
+          bytes += chunk.length
+          if (bytes > 16384) { resolve({ status }); res.destroy() }
+          else parts.push(chunk)
+        })
+        res.on('end', () => {
+          try { resolve({ status, body: JSON.parse(Buffer.concat(parts).toString()) }) }
+          catch { resolve({ status }) }
+        })
         return
       }
       const chunks = []
@@ -112,7 +134,25 @@ export async function discover(provider, endpoint, key, send = request) {
     const models = new Map()
     for (let page = 0; page < 20; page++) {
       const { status, body } = await call(key)
-      if ([400, 401, 403].includes(status)) throw new ProviderError('Access denied. Check the key, provider and model-list permissions.')
+      if ([400, 401, 403].includes(status)) {
+        if (provider === 'evomap') {
+          const type = body?.error?.type
+          if (status === 403 && (body?.cloudflare_error === true || body?.error_code === 1010 || body?.error_name === 'browser_signature_banned'))
+            throw new ProviderError('EvoMap blocked the server request (HTTP 403). Contact EvoMap support to allow server API access.')
+          if (status === 401)
+            throw new ProviderError('EvoMap rejected this API key (HTTP 401). Check whether the key is valid, active and unexpired in TokenHub.')
+          if (type === 'budget_exceeded')
+            throw new ProviderError('EvoMap budget limit reached. Check your TokenHub wallet balance and key budget cap.')
+          if (type === 'key_model_access_denied')
+            throw new ProviderError('EvoMap denied model access. Enable Model requests and allow the intended models in TokenHub.')
+          if (type === 'model_delisted')
+            throw new ProviderError('EvoMap reports a delisted model. Update the permitted models in TokenHub.')
+          if (status === 403)
+            throw new ProviderError('EvoMap denied server model access (HTTP 403). Check the key permissions or contact EvoMap support.')
+          throw new ProviderError('EvoMap rejected the model-list request (HTTP 400). Check the key permissions, balance and budget cap.')
+        }
+        throw new ProviderError('Access denied. Check the key, provider and model-list permissions.')
+      }
       if (status === 429) throw new ProviderError('Provider rate limit reached. Retry later.')
       const items = gemini ? body?.models : body?.data
       if (status !== 200 || !Array.isArray(items) || body.error) throw new ProviderError('Could not retrieve an authenticated model list.')

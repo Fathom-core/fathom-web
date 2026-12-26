@@ -137,3 +137,21 @@ it('rejects unsafe destinations, public catalogs, redirects and reflected keys',
     status: 200, body: { data: [{ id: first }] },
   }))).rejects.toThrow('Invalid provider metadata')
 })
+
+it('gives safe, specific EvoMap failures without trying another endpoint or leaking keys', async () => {
+  const token = 'sk-evomap-' + randomUUID()
+  const cases = [
+    [403, { cloudflare_error: true, error_code: 1010 }, 'blocked the server request'],
+    [401, { error: { type: 'token_not_found_in_db' } }, 'rejected this API key'],
+    [400, { error: { type: 'budget_exceeded' } }, 'budget limit reached'],
+    [403, { error: { type: 'key_model_access_denied' } }, 'Enable Model requests'],
+    [403, { error: { type: 'model_delisted' } }, 'delisted model'],
+    [403, {}, 'denied server model access'],
+  ]
+  for (const [status, body, message] of cases) {
+    const send = vi.fn(async () => ({ status, body: { ...body, message: token } }))
+    await expect(discover('evomap', '', token, send)).rejects.toThrow(message)
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send.mock.lastCall[0].href).toBe('https://tokenhub.evomap.ai/v1/models')
+  }
+})
