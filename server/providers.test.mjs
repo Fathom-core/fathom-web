@@ -1,0 +1,139 @@
+import { afterAll, beforeAll, expect, it, vi } from 'vitest'
+import express from 'express'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { PGlite } from '@electric-sql/pglite'
+import { providerRouter } from './providers.mjs'
+import { baseFor, discover, resolvePublic } from './discovery.mjs'
+import { identify } from '../shared/providers.mjs'
+
+const alice = randomUUID(), bob = randomUUID()
+const first = randomUUID(), second = randomUUID()
+const db = new PGlite()
+const upstream = vi.fn(async (_url, headers) =>
+  [first, second].includes(headers.Authorization?.slice(7))
+    ? { status: 200, body: { data: [{ id: 'shared' }, { id: 'off', active: false }] } }
+    : { status: 401, body: { error: headers.Authorization } })
+let server
+beforeAll(async () => {
+  vi.stubEnv('PROVIDER_ENCRYPTION_KEY', randomBytes(32).toString('base64'))
+  await db.exec('create schema neon_auth; create table neon_auth."user" (id uuid primary key)')
+  await db.query('insert into neon_auth."user" values ($1), ($2)', [alice, bob])
+  for (const file of ['001-account-preferences', '002-provider-engine'])
+    await db.exec(await readFile('migrations/' + file + '.sql', 'utf8'))
+  const sql = async (strings, ...args) => (await db.query(
+    strings.reduce((s, v, i) => s + '$' + i + v), args)).rows
+  const app = express()
+  app.use(express.json(), (req, _res, next) => { req.accountId = req.headers.user; next() })
+  app.use(providerRouter(sql, (p, url, key) => discover(p, url, key, upstream)))
+  await new Promise(resolve => { server = app.listen(0, '127.0.0.1', resolve) })
+}, 30000)
+afterAll(async () => { server?.close(); await db.close(); vi.unstubAllEnvs() })
+
+async function api(user, command, status = 200) {
+  const response = await fetch('http://127.0.0.1:' + server.address().port, {
+    headers: { user, 'Content-Type': 'application/json' },
+    method: command ? 'POST' : 'GET', body: JSON.stringify(command),
+  })
+  const text = await response.text()
+  expect(text).not.toContain(first)
+  expect(text).not.toContain(second)
+  expect(text).not.toContain('"secret"')
+  expect(response.status, text).toBe(status)
+  return status === 401 ? null : JSON.parse(text)
+}
+
+it('requires an account and explicit routing for ambiguous keys, without probing', async () => {
+  await api('', undefined, 401)
+  expect(identify('sk-' + first)).toBe('')
+  expect(identify('AIza' + first)).toBe('')
+  expect(identify('sk-or-v1-' + first)).toBe('openrouter')
+  expect(identify('sk-evomap-' + second)).toBe('evomap')
+  expect(identify('gsk_' + 'a'.repeat(52))).toBe('groq')
+  await api(alice, { action: 'connect', key: first }, 422)
+  await api(alice, { action: 'connect', provider: 'groq', key: 'sk-or-v1-' + first }, 422)
+  expect(upstream).not.toHaveBeenCalled()
+})
+
+it('authenticates, encrypts, reloads and isolates catalogs, preferences and key changes', async () => {
+  const connect = { action: 'connect', provider: 'groq', key: first }
+  const invalid = randomUUID()
+  expect(JSON.stringify(await api(alice, { ...connect, key: invalid }, 422))).not.toContain(invalid)
+  expect((await api(alice)).connections).toEqual([])
+  const { connections: [c] } = await api(alice, connect)
+  expect(c.mask).toBe('••••' + first.slice(-4))
+  expect(c.models).toHaveLength(1)
+  const { connections: [, other] } = await api(alice, { ...connect, provider: 'openrouter', key: second })
+  const model = c.models[0].ref
+  expect(other.models[0].ref).not.toBe(model)
+  const stored = async () => JSON.stringify((await db.query('select registry from fathom_app.provider_accounts')).rows)
+  expect(await stored()).not.toContain(first)
+  expect(await stored()).not.toContain(second)
+  const favorite = { action: 'favorite', model, enabled: true }
+  const select = { action: 'default', model }
+  await api(alice, favorite)
+  await api(alice, select)
+  expect(await api(alice)).toMatchObject({ defaultModel: model, favoriteModels: [model] })
+  const replace = { action: 'replace', id: c.id, key: second }
+  const reconnect = { action: 'reconnect', id: c.id }
+  const remove = { action: 'remove', id: c.id }
+  const calls = upstream.mock.calls.length
+  for (const cmd of [favorite, select, replace, reconnect, remove]) await api(bob, cmd, 422)
+  expect(upstream).toHaveBeenCalledTimes(calls)
+  expect(await api(bob)).toEqual({ connections: [], favoriteModels: [], defaultModel: '' })
+  await api(alice, { ...replace, key: invalid }, 422)
+  await api(alice, reconnect)
+  expect(upstream.mock.lastCall[1].Authorization).toBe('Bearer ' + first)
+  await api(alice, replace)
+  await api(alice, reconnect)
+  expect(upstream.mock.lastCall[1].Authorization).toBe('Bearer ' + second)
+  expect((await api(alice)).defaultModel).toBe(model)
+  expect(await api(alice, remove)).toEqual({ connections: [other], defaultModel: '', favoriteModels: [] })
+  await api(alice, reconnect, 422)
+  expect(await stored()).not.toContain(c.id)
+})
+
+it('uses documented catalogs, preserves IDs and only reports returned capabilities', async () => {
+  const endpoints = {
+    evomap: 'tokenhub.evomap.ai/v1/models', groq: 'api.groq.com/openai/v1/models',
+    openai: 'api.openai.com/v1/models', openrouter: 'openrouter.ai/api/v1/models/user',
+    freeai: 'www.freeai.com/api/v1/models', agentrouter: 'agentrouter.org/v1/models',
+  }
+  for (const [provider, endpoint] of Object.entries(endpoints)) {
+    const models = await discover(provider, '', first, upstream)
+    expect(upstream.mock.lastCall[0].href).toBe('https://' + endpoint)
+    expect(models[0].capabilities).toEqual([])
+  }
+  const models = await discover('gemini', '', first, async (url, headers) => {
+    expect(url.origin + url.pathname).toBe('https://generativelanguage.googleapis.com/v1beta/models')
+    expect(headers['x-goog-api-key']).toBe(first)
+    return { status: 200, body: url.search ? { models: [{ name: 'models/two' }] } : {
+      models: [{ name: 'models/one', displayName: 'One', supportedGenerationMethods: ['embedContent'] }],
+      nextPageToken: 'more',
+    } }
+  })
+  expect(models).toMatchObject([{ id: 'one', name: 'One', capabilities: ['embedContent'] }, { id: 'two' }])
+  const data = [{ id: 'a/b', architecture: { input_modalities: ['image'] }, supported_parameters: ['tools'] }]
+  expect((await discover('openrouter', '', first, async () => ({ status: 200, body: { data } })))[0]
+    .capabilities).toEqual(['Input: image', 'tools'])
+})
+
+it('rejects unsafe destinations, public catalogs, redirects and reflected keys', async () => {
+  for (const url of ['http://example.com', 'https://localhost', 'https://127.1', 'https://[::1]',
+    'https://host.test:8080', 'https://a@host.test', 'https://a.test/?secret', 'https://a.test/../v1'])
+    expect(() => baseFor('custom', url)).toThrow()
+  for (const address of ['10.1.0.1', '169.254.169.254', '::ffff:127.0.0.1', 'fc00::1', '::1'])
+    await expect(resolvePublic('a.test', async () => [{ address: '8.8.8.8' }, { address }])).rejects.toThrow()
+  const base = 'https://example.com/api/v1/'
+  expect(await discover('custom', base, first, upstream)).toHaveLength(1)
+  expect(upstream.mock.lastCall[0].href).toBe(base + 'models')
+  for (const status of [200, 302]) {
+    const send = vi.fn(async () => ({ status }))
+    await expect(discover('custom', base, first, send)).rejects.toThrow()
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send.mock.calls[0][1].Authorization).not.toContain(first)
+  }
+  await expect(discover('groq', '', first, async () => ({
+    status: 200, body: { data: [{ id: first }] },
+  }))).rejects.toThrow('Invalid provider metadata')
+})

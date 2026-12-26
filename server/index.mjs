@@ -1,3 +1,4 @@
+import { providerRouter } from './providers.mjs';
 import express from 'express';
 import { neon } from '@neondatabase/serverless';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
@@ -45,11 +46,12 @@ async function requireAccount(req, res, next) {
     return res.status(401).json({ error: 'Session expired or invalid. Sign in again.' });
   }
 }
-app.get('/api/config', (_req, res) => res.json({ authUrl: authUrl.href, authEnabled: true, phase: 1 }));
+app.get('/api/config', (_req, res) => res.json({ authUrl: authUrl.href, authEnabled: true, phase: 2 }));
 app.get('/api/health', async (_req, res) => {
-  try { await sql`select 1 from fathom_app.user_preferences limit 1`; res.json({ status: 'ok', database: true, phase: 1 }); }
+  try { await sql`select 1 from fathom_app.user_preferences limit 1`; res.json({ status: 'ok', database: true, phase: 2 }); }
   catch { res.status(503).json({ status: 'unavailable', database: false }); }
 });
+app.use('/api/providers', requireAccount, providerRouter(sql));
 app.get('/api/account', requireAccount, async (req, res) => {
   const rows = await sql`select preferences, updated_at from fathom_app.user_preferences where user_id = ${req.accountId}`;
   res.json({ userId: req.accountId, preferences: rows[0]?.preferences ?? null, updatedAt: rows[0]?.updated_at ?? null });

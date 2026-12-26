@@ -1,0 +1,21 @@
+.fc-providers { overflow-wrap:anywhere; min-width:0 }
+.fc-providers form, .fc-providers label, .fc-providers article {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:10px; margin-bottom:14px;
+}
+.fc-providers label, .fc-providers small, .fc-providers form span {
+  color:var(--fc-muted); font-size:13px;
+}
+.fc-providers input, .fc-providers select, .fc-setting-line select {
+  max-width:100%; min-width:0; box-sizing:border-box;
+}
+.fc-providers input, .fc-providers select {
+  width:100%; padding:12px; font-size:16px; border:1px solid var(--fc-line);
+  background:var(--fc-bg); color:var(--fc-text); border-radius:10px;
+}
+.fc-providers article { border-top:1px solid var(--fc-line); padding-top:16px; gap:6px }
+.fc-providers .fc-inline-actions { display:flex; flex-wrap:wrap; gap:8px }
+.fc-providers .fc-inline-actions button { min-height:44px; padding:8px 12px; border-radius:10px; margin:0 }
+.fc-providers article button:hover { background:var(--fc-raised) }
+.fc-providers [role=alert] button { text-decoration:underline }
+.fc-model-dropdown .fc-option span { overflow-wrap:anywhere }
+.fc-model-dropdown .fc-option strong { white-space:normal }

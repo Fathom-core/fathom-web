@@ -1,0 +1,33 @@
+# Phase 2 provider engine
+
+## Enable on Render
+
+1. Apply [002-provider-engine.sql](migrations/002-provider-engine.sql) to the Phase 1 Neon database after migration 001. Use the backend role or give that role SELECT, INSERT and UPDATE access. Keep the fathom_app schema private.
+2. Generate 32 random bytes once with `openssl rand -base64 32` in a trusted terminal. Save the single-line result as **PROVIDER_ENCRYPTION_KEY** in the Render web service's secret environment settings. Keep a protected backup. Changing this key without re-encrypting existing records requires users to replace their keys. Never put this value in Vercel, source control or a VITE_ variable.
+3. Deploy the backend and frontend from the same revision. Existing Neon Auth variables and Vercel forwarding stay unchanged. The health endpoint checks the Phase 1 database only. Provider setup errors leave sign-in and account settings usable.
+4. Sign in, open Settings → Providers & connections, paste a key and confirm its destination. Reconnect refreshes the last verified catalog. Replace validates a new key before overwriting the old one. Remove deletes the stored connection and prunes its preferences. Revoke the credential at the issuing service if needed.
+
+## Catalog contracts
+
+| Provider | Documented API | Keyless check |
+| --- | --- | --- |
+| Google Gemini | [Models](https://ai.google.dev/api/models) and [key header](https://ai.google.dev/gemini-api/docs/api-key), GET generativelanguage.googleapis.com/v1beta/models with x-goog-api-key and page tokens | 403 |
+| Groq | [Active models](https://console.groq.com/docs/models), GET api.groq.com/openai/v1/models | 401 |
+| OpenRouter | [User catalog](https://openrouter.ai/docs/api_reference/models), GET openrouter.ai/api/v1/models/user | 401 |
+| EvoMap | [TokenHub list models](https://tokenhub.evomap.ai/docs/list-models), GET tokenhub.evomap.ai/v1/models | 401 |
+| AgentRouter | [OpenAI-compatible base](https://github.com/agentrouter-org/docs/blob/main/en/kilocode.md), GET agentrouter.org/v1/models using the OpenAI contract | 401 unauthorized client. Client eligibility and authenticated discovery remain unverified. |
+| Free AI | [FreeAI.com](https://www.freeai.com/docs), GET www.freeai.com/api/v1/models | 401 |
+| OpenAI | [List models](https://developers.openai.com/api/reference/resources/models/methods/list), GET api.openai.com/v1/models | 401 |
+| Custom | Same OpenAI bearer and data[].id contract at a user-specified public HTTPS base plus /models. Must reject an invalid token with 401 or 403. | Simulated only |
+
+All except Gemini use bearer authentication. AgentRouter documents the compatible base but does not explicitly guarantee model listing for every client. FreeAI here means www.freeai.com. Never use credentials issued by another similarly named site. Only distinctive Groq, OpenRouter, EvoMap and OpenAI project/service signatures auto-select. Generic sk- and Google Cloud keys require a choice. No key is sent while typing or tried across providers.
+
+Model names fall back to exact IDs. Only provider-supplied methods, modalities, parameters, capabilities and token limits are shown. A listed model may serve a different task or need additional permissions or credit. Discovery never executes inference. Failed refreshes leave the last successful snapshot intact. The picker and settings persist favorites and defaults automatically using per-connection references. The Phase 1 preference fields are ignored for model selection.
+
+## Storage and checks
+
+The existing account middleware authenticates GET and POST /api/providers. Neon stores one revision-checked JSONB snapshot per account. AES-256-GCM binds each secret to its owner, connection, provider and endpoint with a fresh 96-bit nonce. Responses contain masked suffixes and selected metadata. Disable request body capture in proxies and monitoring. The custom destination must be trusted by the user. The backend rejects private and special-use addresses, pins DNS results, checks TLS, refuses redirects and bounds response sizes. Limits are 20 connections, 5,000 models per connection, 100 favorites and 3 MB per account.
+
+Run `npm ci`, `npm test`, `npm run build` and `node --check server/index.mjs` on Node 24. Vitest runs migrations in local PGlite, exercises the HTTP router with simulated account identities, and uses synthetic keys and provider responses. UI tests use simulated sessions. A separate Chromium check used simulated API responses at 320, 360, 390 and 430 CSS pixels.
+
+The HTTP results above are unauthenticated probes only. No live valid credentials were available. Before enabling a provider in production, verify a disposable valid key and an invalid key from Render, compare IDs against the issuer's catalog, reload after favoriting and selecting a default, check a second account, rotate the key and delete the connection. Do not share keys in issues or CI output.

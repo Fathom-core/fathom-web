@@ -12,10 +12,14 @@ const guest: Account = { client: null, user: null, preferences: null }
 const AccountContext = createContext<Account>(guest)
 export const useAccount = () => useContext(AccountContext)
 
-async function accountRequest(client: Client, path: string, options?: RequestInit) {
+export async function accountRequest(client: Client, path: string, options?: RequestInit) {
   const { data, error } = await client.token()
   if (error || !data?.token) throw new Error('Your session expired. Sign in again.')
   const response = await fetch(path, { ...options, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + data.token }, cache: 'no-store' })
+  if (path === '/api/providers' && [409, 422, 503].includes(response.status)) {
+    const body = await response.json().catch(() => null)
+    throw new Error(body?.error || 'Provider service unavailable.')
+  }
   if (!response.ok) throw new Error(response.status === 401 ? 'Your session expired. Sign in again.' : 'Account service unavailable. Please retry.')
   return response.json()
 }

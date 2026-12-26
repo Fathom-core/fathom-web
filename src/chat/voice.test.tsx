@@ -13,7 +13,10 @@ const stream = (audio: ReturnType<typeof track>) => ({ getTracks: () => [audio],
 const microphone = (handler = vi.fn()) => Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: handler } })
 const button = (name: string) => screen.getByRole('button', { name })
 const context: VoiceContext = { conversationId: 'existing', model: 'fathom-preview', attachments: [], messages: [] }
-const props = () => ({ context, close: vi.fn(), selectModel: vi.fn(), favorites: [], reducedMotion: true, outputVolume: 70, online: true, addFiles: vi.fn(() => ''), removeFile: vi.fn() })
+const props = () => ({ models: [
+  { id: 'fathom-preview', name: 'Fathom Preview', provider: 'Test', category: 'test', available: true, capabilities: [], context: '' },
+  { id: 'disabled', name: 'Open model concept', provider: 'Test', category: 'test', available: false, capabilities: [], context: '' },
+], context, close: vi.fn(), selectModel: vi.fn(), favorites: [], reducedMotion: true, outputVolume: 70, online: true, addFiles: vi.fn(() => ''), removeFile: vi.fn() })
 
 beforeEach(() => {
   localStorage.clear()

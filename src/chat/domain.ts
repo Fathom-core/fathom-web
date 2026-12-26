@@ -8,11 +8,6 @@ export type MemoryEntry = { id: string; content: string; created: number }
 export type GeneratedImage = { id: string; prompt: string; url: string; created: number }
 export type Preferences = { appearance: 'dark' | 'light' | 'system'; reducedMotion: boolean; sendKey: 'enter' | 'ctrl'; defaultModel: string; reasoning: Conversation['reasoning']; instructions: string; name: string; voice: string; volume: number; notifications: boolean; favoriteModels: string[] }
 export type State = { version: 1; conversations: Conversation[]; projects: Project[]; artifacts: Artifact[]; memories: MemoryEntry[]; generatedImages: GeneratedImage[]; settings: Preferences }
-export const models = [
-  { id: 'fathom-preview', name: 'Fathom Preview', provider: 'Fathom', category: 'Featured', capabilities: ['Vision', 'Tools', 'Reasoning'], context: 'Demo', available: true },
-  { id: 'open-model', name: 'Open model concept', provider: 'Local / BYO', category: 'Open models', capabilities: ['Vision', 'Reasoning'], context: 'Not connected', available: false },
-  { id: 'custom-endpoint', name: 'Custom endpoint', provider: 'Your provider', category: 'Custom', capabilities: ['Tools'], context: 'Not connected', available: false },
-] as const
 export const capabilities = [
   ['Web search', 'Find current sources after a search service is connected.'], ['Deep research', 'Plan and review a longer investigation.'],
   ['Image generation', 'Create or edit images when a media service is connected.'], ['Data analysis', 'Explore uploaded tables and documents.'],
@@ -21,7 +16,7 @@ export const capabilities = [
   ['Connected apps / MCP', 'Choose external connections with explicit access.'],
 ] as const
 export const id = () => crypto.randomUUID()
-export const defaults: Preferences = { appearance: 'dark', reducedMotion: false, sendKey: 'enter', defaultModel: 'fathom-preview', reasoning: 'Balanced', instructions: '', name: '', voice: 'Browser default', volume: 75, notifications: false, favoriteModels: [] }
+export const defaults: Preferences = { appearance: 'dark', reducedMotion: false, sendKey: 'enter', defaultModel: '', reasoning: 'Balanced', instructions: '', name: '', voice: 'Browser default', volume: 75, notifications: false, favoriteModels: [] }
 export const initialState = (): State => ({ version: 1, conversations: [], projects: [], memories: [], generatedImages: [], artifacts: [
   { id: 'sample-plan', title: 'A beginning, in three steps', kind: 'markdown', content: '# An idea worth exploring\n\n1. Write down the question.\n2. Gather what you already know.\n3. Make the next small experiment.\n\n*Local example artifact · no model generated this.*', version: 1, saved: true },
   { id: 'sample-data', title: 'Sample data', kind: 'data', content: '{\n  "product": "Fathom",\n  "mode": "local demo",\n  "connected": false\n}', version: 1, saved: true },

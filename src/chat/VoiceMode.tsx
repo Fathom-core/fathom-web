@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent, RefObject } from 'react'
 import { AudioLines, Camera, Check, ChevronDown, FileText, Image, Mic, MicOff, PhoneOff, Plus, Volume2, VolumeX, X } from 'lucide-react'
-import { models } from './domain'
+import type { ModelOption } from './Providers'
 import type { Attachment } from './domain'
 import VoiceCamera from './VoiceCamera'
 import { voiceAttachmentSource } from './voice-attachments'
@@ -11,6 +11,7 @@ import { useVoiceMicrophone } from './useVoiceMicrophone'
 import './voice.css'
 
 type Props = {
+  models: ModelOption[]
   close(): void
   context: VoiceContext
   selectModel(model: string): void
@@ -47,7 +48,7 @@ function Preview({ file, close }: { file: Attachment; close: () => void }) {
   </div>
 }
 
-export default function VoiceMode({ close, context, selectModel, favorites, reducedMotion, outputVolume, online, addFiles, removeFile, transport, onTurn }: Props) {
+export default function VoiceMode({ models, close, context, selectModel, favorites, reducedMotion, outputVolume, online, addFiles, removeFile, transport, onTurn }: Props) {
   const [open, setOpen] = useState<'attach' | 'model' | null>(null)
   const [query, setQuery] = useState('')
   const [camera, setCamera] = useState(false)
@@ -72,7 +73,7 @@ export default function VoiceMode({ close, context, selectModel, favorites, redu
   const selected = models.find(m => m.id === context.model)
   const options = useMemo(() => models
     .filter(m => `${m.name} ${m.provider} ${m.category}`.toLowerCase().includes(query.trim().toLowerCase()))
-    .sort((a, b) => Number(favorites.includes(b.id)) - Number(favorites.includes(a.id))), [favorites, query])
+    .sort((a, b) => Number(favorites.includes(b.id)) - Number(favorites.includes(a.id))), [models, favorites, query])
 
   const playOutput = () => {
     if (audio.current?.srcObject) void audio.current.play().then(() => setPlayBlocked(false), () => setPlayBlocked(true))
