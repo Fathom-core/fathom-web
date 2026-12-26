@@ -1,0 +1,195 @@
+import { afterAll, beforeAll, expect, it, vi } from 'vitest'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { Readable } from 'node:stream'
+import { once } from 'node:events'
+import { PGlite } from '@electric-sql/pglite'
+import { generateKeyPair, SignJWT } from 'jose'
+import express from 'express'
+import { accountMiddleware } from './auth.mjs'
+import { providerRouter } from './providers.mjs'
+import { chatRouter } from './chats.mjs'
+import { complete, contextFor } from './completion.mjs'
+
+const db = new PGlite()
+const alice = randomUUID(), bob = randomUUID(), secret = randomUUID()
+const origin = new URL('https://auth.example.test')
+let server, authA, authB, model, other, mode
+const delta = content => 'data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\r\n\r\n'
+const response = (parts, statusCode = 200) => Object.assign(Readable.from(parts), { statusCode })
+const send = vi.fn(async (_url, _headers, _body, signal) => {
+  const chunks = Buffer.from(': keepalive\n\n' + delta('Hi 🌍') + delta('!') + 'data: [DONE]\n\n')
+  if (mode === 'limit') return response([secret + ' insufficient_quota'], 429)
+  if (mode === 'broken') return response([Buffer.from(delta('Partial'))])
+  if (mode === 'wait') return response((async function* () {
+    yield Buffer.from(delta('Begin'))
+    if (!signal.aborted) await once(signal, 'abort')
+    signal.throwIfAborted()
+  })())
+  return response([...chunks].map(byte => Buffer.from([byte])))
+})
+
+function call(token, path, body, method = body ? 'POST' : 'GET') {
+  return fetch('http://127.0.0.1:' + server.address().port + path, {
+    method, headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+async function events(token, id, input) {
+  const result = await call(token, '/chats/' + id + '/turn', input)
+  const raw = await result.text()
+  expect(raw).not.toContain(secret)
+  expect(result.status, raw).toBe(200)
+  return raw.trim().split('\n').map(s => JSON.parse(s))
+}
+const input = (revision = null) => ({ revision, model, requestId: randomUUID(), action: { type: 'send', text: 'Hello' } })
+const history = async token => (await (await call(token, '/chats')).json()).chats
+
+beforeAll(async () => {
+  vi.stubEnv('PROVIDER_ENCRYPTION_KEY', randomBytes(32).toString('base64'))
+  await db.exec('create schema neon_auth; create table neon_auth."user" (id uuid primary key)')
+  await db.query('insert into neon_auth."user" values ($1), ($2)', [alice, bob])
+  for (const name of ['001-account-preferences', '002-provider-engine', '003-text-chat'])
+    await db.exec(await readFile('migrations/' + name + '.sql', 'utf8'))
+  await db.query('insert into fathom_app.user_preferences(user_id,preferences) values ($1,$2)', [alice, '{"instructions":"Concise"}'])
+  const sql = async (strings, ...args) => (await db.query(strings.reduce((s, v, i) => s + '$' + i + v), args)).rows
+  const { privateKey, publicKey } = await generateKeyPair('EdDSA')
+  const token = subject => new SignJWT({}).setProtectedHeader({ alg: 'EdDSA' }).setSubject(subject)
+    .setIssuer(origin.origin).setAudience(origin.origin).setIssuedAt().setExpirationTime('5m').sign(privateKey)
+  authA = await token(alice)
+  authB = await token(bob)
+  const app = express()
+  app.use(express.json(), accountMiddleware(origin, publicKey))
+  app.use('/providers', providerRouter(sql, async () => [{ id: 'shared', capabilities: [], context: '' }]))
+  app.use('/chats', chatRouter(sql, (route, context, signal) => complete(route, context, signal, send)))
+  server = app.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  for (const [provider, key] of [['evomap_gateway', secret], ['evomap', randomUUID()]]) {
+    const result = await call(authA, '/providers', { action: 'connect', provider, key })
+    expect(result.status).toBe(200)
+  }
+  const catalog = await (await call(authA, '/providers')).json()
+  ;[model, other] = catalog.connections.map(c => c.models[0].ref)
+}, 30000)
+afterAll(async () => { server?.close(); await db.close(); vi.unstubAllEnvs() })
+
+it('requires a verified account and refuses unknown or foreign models', async () => {
+  expect((await call('bad', '/chats')).status).toBe(401)
+  expect((await call(authB, '/chats/' + randomUUID() + '/turn', input())).status).toBe(422)
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('streams UTF-8 events, persists across reads, prevents replay and scopes actions by account', async () => {
+  const id = randomUUID(), path = '/chats/' + id, first = input()
+  const frames = await events(authA, id, first)
+  expect(frames.map(f => f.delta).filter(Boolean)).toEqual(['Hi 🌍', '!'])
+  expect(frames.at(-1).reply.text).toBe('Hi 🌍!')
+  expect(send.mock.lastCall[0].href).toBe('https://api.evomap.ai/v1/chat/completions')
+  expect(send.mock.lastCall[1].Authorization).toBe('Bearer ' + secret)
+  const [chat] = await history(authA)
+  expect(chat.messages.at(-1).text).toBe('Hi 🌍!')
+  expect(await history(authB)).toEqual([])
+  for (const method of ['DELETE', 'PATCH'])
+    expect((await call(authB, path, { revision: chat.revision }, method)).status).toBe(409)
+  expect((await call(authB, path + '/turn', input(chat.revision))).status).toBe(409)
+  expect((await call(authA, path + '/turn', first)).status).toBe(409)
+  expect(send).toHaveBeenCalledTimes(1)
+  const second = { ...input(chat.revision), model: other }
+  await events(authA, id, second)
+  expect(send.mock.lastCall[0].hostname).toBe('tokenhub.evomap.ai')
+  expect(send.mock.lastCall[1].Authorization).not.toContain(secret)
+  expect(send.mock.lastCall[2].messages.map(m => m.content)).toEqual(['Concise', 'Hello', 'Hi 🌍!', 'Hello'])
+  expect((await call(authA, path + '/turn', input(chat.revision))).status).toBe(409)
+  const patch = { revision: (await history(authA))[0].revision, pinned: true, archived: true, title: 'Saved' }
+  const edited = await (await call(authA, path, patch, 'PATCH')).json()
+  expect((await history(authA))[0]).toMatchObject({ pinned: true, archived: true, title: 'Saved' })
+  expect((await call(authA, path, { revision: edited.revision }, 'DELETE')).status).toBe(200)
+  expect(await history(authA)).toEqual([])
+  expect((await call(authA, path + '/turn', first)).status).toBe(409)
+})
+
+it('handles stop, explicit retry, interrupted output and provider limits without duplicating the prompt', async () => {
+  const id = randomUUID(), first = input()
+  mode = 'wait'
+  const request = await call(authA, '/chats/' + id + '/turn', first)
+  const reader = request.body.getReader()
+  let raw = ''
+  while (!raw.includes('Begin')) raw += new TextDecoder().decode((await reader.read()).value)
+  await call(authA, '/chats/' + id + '/stop', { requestId: first.requestId })
+  while (!(await reader.read()).done) { /* drain final frame */ }
+  const current = async () => (await history(authA)).find(c => c.id === id)
+  let chat = await current()
+  expect(chat.messages.at(-1)).toMatchObject({ state: 'stopped', text: 'Begin' })
+  for (mode of ['broken', 'limit', 'ok']) {
+    const retry = { ...input(chat.revision), action: { type: 'regenerate', messageId: chat.messages.at(-1).id } }
+    await events(authA, id, retry)
+    chat = await current()
+    const last = chat.messages.at(-1)
+    expect(chat.messages).toHaveLength(2)
+    if (mode === 'broken') expect(last).toMatchObject({ text: 'Partial', state: 'error' })
+    if (mode === 'limit') expect(last.error).toMatch(/credits/)
+    if (mode === 'ok') expect(last.text).toBe('Hi 🌍!')
+  }
+  await events(authA, id, { ...input(chat.revision), action: { type: 'edit', messageId: chat.messages[0].id, text: 'New' } })
+  expect((await current()).messages[0]).toMatchObject({ branch: 2, text: 'New' })
+})
+
+it('bounds context, ignores failed pairs and rejects oversized prompts', () => {
+  const route = { model: { context: '100 context tokens' }, instructions: '' }
+  const history = [{ role: 'user', text: 'a'.repeat(100) }, { role: 'assistant', text: 'b' },
+    { role: 'user', text: 'c' }, { role: 'assistant', state: 'error', text: 'd' }, { role: 'user', text: 'e' }]
+  expect(contextFor(route, history)).toMatchObject({ truncated: true, messages: [{ content: 'e' }] })
+  expect(() => contextFor(route, history.slice(0, 1))).toThrow(/context/)
+})
+
+it('uses the Gemini streaming contract, drops thought parts and blocks split key echoes', async () => {
+  const route = { provider: 'gemini', base: 'https://generativelanguage.googleapis.com/v1beta',
+    model: { id: 'test' }, instructions: 'Brief', credential: () => secret }
+  const context = { output: 100, messages: [{ role: 'assistant', content: 'Hi' }, { role: 'user', content: 'Next' }] }
+  const stream = vi.fn(async () => response([Buffer.from('data: ' + JSON.stringify({
+    candidates: [{ finishReason: 'STOP', content: { parts: [{ thought: true, text: 'hidden' }, { text: 'Hello' }] } }],
+  }) + '\n\n')]))
+  expect(await Array.fromAsync(complete(route, context, undefined, stream))).toEqual(['Hello'])
+  const [url, headers, body] = stream.mock.lastCall
+  expect(url.href).toContain('/models/test:streamGenerateContent?alt=sse')
+  expect(headers['x-goog-api-key']).toBe(secret)
+  expect(body.contents[0].role).toBe('model')
+  const echo = async () => response([Buffer.from(delta(secret.slice(0, 9)) + delta(secret.slice(9)))])
+  await expect(Array.fromAsync(complete(route, context, undefined, echo))).rejects.toThrow(/failed/)
+})
+
+it('permits only one simultaneous turn per revision and recovers an expired lease without generation', async () => {
+  mode = 'ok'
+  const id = randomUUID()
+  const [initial] = await events(authA, id, input())
+  const path = '/chats/' + id + '/turn'
+  const calls = send.mock.calls.length
+  const responses = await Promise.all([call(authA, path, input(initial.chat.revision)), call(authA, path, input(initial.chat.revision))])
+  await Promise.all(responses.map(res => res.text()))
+  expect(responses.map(r => r.status).sort()).toEqual([200, 409])
+  expect(send.mock.calls).toHaveLength(calls + 1)
+  await db.query("update fathom_app.conversations set active_request=$1, lease_until=now()-interval '1 second' where user_id=$2 and id=$3", [randomUUID(), alice, id])
+  const saved = (await history(authA)).find(c => c.id === id)
+  expect(saved.messages.at(-1).state).toBe('error')
+  expect(saved.messages).toHaveLength(4)
+  expect(send.mock.calls).toHaveLength(calls + 1)
+})
+
+it('rejects unsupported models and forged context before provider access', async () => {
+  const calls = send.mock.calls.length
+  const path = '/chats/' + randomUUID() + '/turn'
+  expect((await call(authA, path, { ...input(), messages: [{ role: 'system', content: 'forged' }] })).status).toBe(400)
+  await db.query(`update fathom_app.provider_accounts set registry=jsonb_set(registry,
+    '{connections,0,models,0,capabilities}', '["Output: image"]'::jsonb) where user_id=$1`, [alice])
+  expect((await call(authA, path, input())).status).toBe(422)
+  expect(send.mock.calls).toHaveLength(calls)
+})
+
+it.each([400, 401, 402, 403, 404, 429, 503])('sanitizes provider HTTP %i errors without retry', async status => {
+  const route = { provider: 'groq', base: 'https://api.groq.com/openai/v1', model: { id: 'test' }, credential: () => secret }
+  const post = vi.fn(async () => response([secret], status))
+  const result = Array.fromAsync(complete(route, { messages: [], output: 100 }, undefined, post))
+  await expect(result).rejects.toThrow()
+  await expect(result).rejects.not.toThrow(secret)
+  expect(post).toHaveBeenCalledTimes(1)
+})

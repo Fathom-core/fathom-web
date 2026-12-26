@@ -1,7 +1,7 @@
 export type Attachment = { id: string; name: string; type: string; size: number; url?: string; status?: 'ready' | 'missing' }
 export type Citation = { title: string; url: string }
-export type Message = { id: string; role: 'user' | 'assistant'; text: string; at: number; attachments?: Attachment[]; citations?: Citation[]; state?: 'streaming' | 'stopped' | 'error'; feedback?: 'up' | 'down'; branch?: number; artifactId?: string }
-export type Conversation = { id: string; title: string; messages: Message[]; updated: number; pinned?: boolean; archived?: boolean; projectId?: string; model: string; reasoning: 'Fast' | 'Balanced' | 'Deep'; tools: string[]; temporary?: boolean }
+export type Message = { error?: string; truncated?: boolean; model?: string; id: string; role: 'user' | 'assistant'; text: string; at: number; attachments?: Attachment[]; citations?: Citation[]; state?: 'streaming' | 'stopped' | 'error'; feedback?: 'up' | 'down'; branch?: number; artifactId?: string }
+export type Conversation = { revision?: string; id: string; title: string; messages: Message[]; updated: number; pinned?: boolean; archived?: boolean; projectId?: string; model: string; reasoning: 'Fast' | 'Balanced' | 'Deep'; tools: string[]; temporary?: boolean }
 export type Project = { id: string; name: string; description: string; instructions: string; memory: boolean; files: Attachment[] }
 export type Artifact = { id: string; title: string; kind: 'markdown' | 'code' | 'html' | 'data' | 'table' | 'chart' | 'diagram'; content: string; version: number; saved: boolean; revisions?: { version: number; content: string; at: number }[] }
 export type MemoryEntry = { id: string; content: string; created: number }

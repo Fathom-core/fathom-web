@@ -1,7 +1,9 @@
+import { accountMiddleware } from './auth.mjs';
+import { chatRouter } from './chats.mjs';
 import { providerRouter } from './providers.mjs';
 import express from 'express';
 import { neon } from '@neondatabase/serverless';
-import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { createRemoteJWKSet } from 'jose';
 import { z } from 'zod';
 import { resolve } from 'node:path';
 
@@ -34,23 +36,13 @@ const preferences = z.strictObject({
   notifications: z.boolean(),
   favoriteModels: z.array(z.string().max(160)).max(100),
 });
-async function requireAccount(req, res, next) {
-  const token = req.headers.authorization?.match(/^Bearer ([A-Za-z0-9_.-]+)$/i)?.[1];
-  if (!token || token.length > 8192) return res.status(401).json({ error: 'Sign in required.' });
-  try {
-    const { payload } = await jwtVerify(token, jwks, { algorithms: ['EdDSA'], issuer: authUrl.origin, audience: authUrl.origin, requiredClaims: ['sub', 'exp', 'iat'], maxTokenAge: '16m' });
-    if (!z.uuid().safeParse(payload.sub).success) return res.status(401).json({ error: 'Invalid account.' });
-    req.accountId = payload.sub;
-    next();
-  } catch {
-    return res.status(401).json({ error: 'Session expired or invalid. Sign in again.' });
-  }
-}
-app.get('/api/config', (_req, res) => res.json({ authUrl: authUrl.href, authEnabled: true, phase: 2 }));
+const requireAccount = accountMiddleware(authUrl, jwks);
+app.get('/api/config', (_req, res) => res.json({ authUrl: authUrl.href, authEnabled: true, phase: 3 }));
 app.get('/api/health', async (_req, res) => {
-  try { await sql`select 1 from fathom_app.user_preferences limit 1`; res.json({ status: 'ok', database: true, phase: 2 }); }
+  try { await sql`select 1 from fathom_app.user_preferences limit 1`; res.json({ status: 'ok', database: true, phase: 3 }); }
   catch { res.status(503).json({ status: 'unavailable', database: false }); }
 });
+app.use('/api/chats', requireAccount, chatRouter(sql));
 app.use('/api/providers', requireAccount, providerRouter(sql));
 app.get('/api/account', requireAccount, async (req, res) => {
   const rows = await sql`select preferences, updated_at from fathom_app.user_preferences where user_id = ${req.accountId}`;

@@ -3,20 +3,20 @@
 
 # Fathom Web
 
-**Fathom interface and Phase 1 account foundation.**
+**Fathom web, authenticated providers and streaming text chat.**
 
 [![Open live site](https://img.shields.io/badge/Open%20live%20site-5C8DBF?style=for-the-badge&logo=vercel&logoColor=121212)](https://fathom-core.vercel.app/)
 
 </div>
 
-Fathom’s public showcase, browser-local chat interface and Cloud workspace preview.
+Fathom’s public showcase, account-based text chat and Cloud workspace preview.
 
 ## At a glance
 
 | Explore | What it does |
 | --- | --- |
 | **Showcase** | Explore the Fathom ecosystem and its interactive visuals. |
-| **Chat** | Try the browser-local conversation interface preview. |
+| **Chat** | Choose a connected model and resume saved text conversations. |
 | **Cloud** | Open the chat-first workspace and toggle its inspector. |
 
 ## Run locally
@@ -30,13 +30,11 @@ Open http://127.0.0.1:5173. `npm run build` checks TypeScript and creates the
 production bundle. `npm run preview` serves that bundle on port 4173;
 `npm run preview -- --port 5173` selects a different port.
 
-Open `/app` for the chat interface. Its conversations, projects, saved artifacts
-are stored in this browser; signed-in account preferences can be saved to Neon when the Node backend is configured. File bytes and previews are available
-only during the current session; reattach a file after reloading to preview it.
-Responses are explicitly simulated by `src/chat/mock.ts`; no message is sent to
-an AI service. The typed data and local persistence boundary are in
-`src/chat/domain.ts`; screens and interactions are in `src/chat/ChatApp.tsx` and
-`src/chat/Media.tsx`. No provider credentials are collected or stored.
+The development server previews the UI. For real chat, configure the Node server
+as described in [Providers](PROVIDERS.md) and [Phase 3](CHAT.md). Sign in at
+`/app`, connect a provider in Settings and choose a text model. Conversations
+sync through Neon. Projects and explicitly saved local notes stay on the device.
+Attachments remain preview-only.
 
 `/login` and `/signup` connect to managed Neon Auth when served by the configured Node backend. The Vite-only preview remains available without sign-in. See [Phase 1 foundation](FOUNDATION.md) for environment variables, real-server startup and Render deployment.
 
@@ -53,7 +51,7 @@ and `BACKEND_INTEGRATION.md` for proposed future API contracts.
 - An agent-workflow illustration, selectable ecosystem map, and accessible FAQ.
 - Responsive mobile navigation and native account-information dialogs.
 
-This is not yet a working AI inference service. Product previews are explicitly illustrative. Inference, cloud execution, desktop downloads and CLI releases remain in development. The configured Phase 1 Node backend provides real accounts and preference persistence.
+The landing page shows illustrative product previews. Live text chat requires the configured backend and a supported provider.
 
 ## Sculpture assets
 

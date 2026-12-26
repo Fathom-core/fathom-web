@@ -5,6 +5,7 @@ import ChatApp from './ChatApp'
 import AuthPage from './AuthPage'
 import * as accountModule from './account'
 import { ArtifactPanel } from './Media'
+import type { Conversation, Message } from './domain'
 import { initialState, loadState, saveState } from './domain'
 
 beforeEach(() => {
@@ -16,7 +17,55 @@ beforeEach(() => {
   HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', '') }
   HTMLDialogElement.prototype.close = function () { this.removeAttribute('open') }
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+// The UI exercises the HTTP boundary. The server suite separately checks signed
+// tokens, real SQL, provider routing and the raw upstream stream parser.
+async function signedInChat(pause = false) {
+  const client = { token: async () => ({ data: { token: 'test' } }) }
+  vi.spyOn(accountModule, 'useAccount').mockReturnValue({
+    client: client as unknown as ReturnType<typeof accountModule.useAccount>['client'],
+    user: { id: 'account', name: 'Tester', email: 'qa@example.test' }, preferences: null,
+  })
+  const model = { id: 'test', ref: 'connected', name: 'Test model', capabilities: [] }
+  let chat: Conversation | undefined
+  const fetcher = vi.fn(async (url: string, options: RequestInit) => {
+    if (url === '/api/providers') return Response.json({ defaultModel: model.ref, favoriteModels: [],
+      connections: [{ id: 'provider', provider: 'groq', mask: '••••test', models: [model] }] })
+    if (url === '/api/chats') return Response.json({ chats: chat ? [chat] : [] })
+    const body = JSON.parse(String(options.body))
+    if (options.method === 'PATCH') {
+      chat = { ...chat!, ...body }
+      return Response.json(chat)
+    }
+    if (url.endsWith('/stop')) return Response.json({ stopped: true })
+    const reply: Message = { id: body.requestId, text: '', role: 'assistant', state: 'streaming', at: 1 }
+    chat = { id: url.split('/')[3], title: 'Saved chat', updated: 1, reasoning: 'Fast', tools: [],
+      model: body.model, revision: 'rev', projectId: body.projectId,
+      messages: [{ id: 'user', text: body.action.text, role: 'user', at: 1, branch: body.action.type === 'edit' ? 2 : 1 }, reply] }
+    const first = JSON.stringify({ chat }) + '\n'
+    const stream = new ReadableStream({
+      start(controller) {
+        const emit = (s: string) => controller.enqueue(new TextEncoder().encode(s))
+        emit(first)
+        emit(JSON.stringify({ delta: 'Partial' }) + '\n')
+        if (pause) {
+          pause = false
+          options.signal?.addEventListener('abort', () => controller.error(new Error('Stopped')))
+        } else {
+          Object.assign(reply, { text: 'Actual **result**', state: undefined })
+          emit(JSON.stringify({ done: true, reply }) + '\n')
+          controller.close()
+        }
+      },
+    })
+    return new Response(stream, { headers: { 'Content-Type': 'application/x-ndjson' } })
+  })
+  vi.stubGlobal('fetch', fetcher)
+  render(<ChatApp />)
+  await screen.findByText('Test model')
+  return { current: () => chat, fetcher }
+}
 
 describe('local chat workspace', () => {
   it('shows a short personalized greeting and opens account settings from the profile', () => {
@@ -35,18 +84,31 @@ describe('local chat workspace', () => {
     expect(screen.getByRole('button', { name: /Sign out · no active session/ }).hasAttribute('disabled')).toBe(true)
   })
 
-  it('creates a chat, streams the explicitly labeled demo reply and reloads the conversation', async () => {
+  it('keeps guest drafts unsent and never generates demo replies', () => {
     render(<ChatApp />)
-    fireEvent.change(screen.getByRole('textbox', { name: 'Message Fathom' }), { target: { value: 'Plan a garden' } })
+    fireEvent.change(screen.getByLabelText('Message Fathom'), { target: { value: 'Draft' } })
     fireEvent.click(screen.getByTitle('Send'))
+    expect(screen.getByRole('status').textContent).toContain('Sign in')
+    expect(loadState().conversations).toHaveLength(0)
+  })
+
+  it('sends once, renders Markdown and reloads account history without a local transcript', async () => {
+    const api = await signedInChat()
+    const input = screen.getByLabelText('Message Fathom')
+    fireEvent.change(input, { target: { value: 'Plan a garden' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect((await screen.findByText('result')).tagName).toBe('STRONG')
+    expect(api.fetcher.mock.calls.filter(([path]) => path.endsWith('/turn'))).toHaveLength(1)
     expect(location.pathname).toMatch(/^\/app\/chat\//)
-    expect(screen.getAllByText('Plan a garden').length).toBeGreaterThan(0)
-    await waitFor(() => expect(screen.getByText(/it has not been sent to an AI model/i)).toBeTruthy(), { timeout: 5000 })
-    expect(loadState().conversations).toHaveLength(1)
+    expect(JSON.stringify(localStorage)).not.toContain('Plan a garden')
+    cleanup()
+    render(<ChatApp />)
+    expect(await screen.findByText('Plan a garden')).toBeTruthy()
   })
 
   it('creates a project and associates a new conversation with it', async () => {
-    render(<ChatApp />)
+    const api = await signedInChat()
     fireEvent.click(screen.getByRole('button', { name: 'Create project' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Garden' } })
     fireEvent.click(screen.getByRole('dialog').querySelector('.fc-button')!)
@@ -54,7 +116,7 @@ describe('local chat workspace', () => {
     fireEvent.click(screen.getByRole('button', { name: 'New project chat' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Message Fathom' }), { target: { value: 'First steps' } })
     fireEvent.click(screen.getByTitle('Send'))
-    await waitFor(() => expect(loadState().conversations[0]?.projectId).toBe(loadState().projects[0]?.id))
+    await waitFor(() => expect(api.current()?.projectId).toBe(loadState().projects[0]?.id))
   })
 
   it('removes ephemeral file URLs and excludes temporary chats from persistence', () => {
@@ -68,15 +130,16 @@ describe('local chat workspace', () => {
   })
 
   it('stops a reply and preserves an editable user branch', async () => {
-    render(<ChatApp />)
+    await signedInChat(true)
     fireEvent.change(screen.getByRole('textbox', { name: 'Message Fathom' }), { target: { value: 'First idea' } })
     fireEvent.click(screen.getByTitle('Send'))
+    await screen.findByText('Partial')
     fireEvent.click(screen.getByTitle('Stop response'))
     await waitFor(() => expect(screen.getByText('Stopped')).toBeTruthy())
     fireEvent.click(screen.getByTitle('Edit and branch'))
     fireEvent.change(screen.getByRole('textbox', { name: 'Message Fathom' }), { target: { value: 'Revised idea' } })
     fireEvent.click(screen.getByTitle('Save edit and branch'))
-    expect(screen.getByText('Revised idea')).toBeTruthy()
+    expect(await screen.findByText('Revised idea')).toBeTruthy()
     expect(screen.getByText(/branch 2/)).toBeTruthy()
   })
 
@@ -108,23 +171,23 @@ describe('local chat workspace', () => {
   })
 
   it('opens top-right actions and organizes an active conversation', async () => {
-    render(<ChatApp />)
+    const api = await signedInChat()
     fireEvent.click(screen.getByRole('button', { name: 'Conversation actions' }))
     expect(screen.getByText(/Start a conversation to manage its sharing/)).toBeTruthy()
     expect(screen.queryByRole('menuitem', { name: 'History' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Conversation actions' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Message Fathom' }), { target: { value: 'An idea to find' } })
     fireEvent.click(screen.getByTitle('Send'))
-    await waitFor(() => expect(loadState().conversations).toHaveLength(1))
+    await screen.findByText('result')
     fireEvent.click(screen.getByRole('button', { name: 'Conversation actions' }))
     expect(screen.getByRole('menuitem', { name: 'Share or export' })).toBeTruthy()
     fireEvent.click(screen.getByRole('menuitem', { name: 'Pin' }))
-    expect(loadState().conversations[0].pinned).toBe(true)
+    await waitFor(() => expect(api.current()?.pinned).toBe(true))
     fireEvent.click(screen.getByRole('button', { name: 'Conversation actions' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Conversation title' }), { target: { value: 'A renamed idea' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save name' }))
-    expect(loadState().conversations[0].title).toBe('A renamed idea')
+    await waitFor(() => expect(api.current()?.title).toBe('A renamed idea'))
     fireEvent.click(screen.getByRole('button', { name: 'Conversation actions' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Find in chat' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Find in chat' }), { target: { value: 'idea' } })

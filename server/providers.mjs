@@ -36,7 +36,7 @@ function seal(user, c, token) {
   return Buffer.concat([iv, cipher.getAuthTag(), data]).toString('base64')
 }
 
-function unseal(user, c) {
+export function unseal(user, c) {
   const data = Buffer.from(c.secret, 'base64')
   const cipher = createDecipheriv('aes-256-gcm', encryptionKey(), data.subarray(0, 12))
   cipher.setAAD(binding(user, c))

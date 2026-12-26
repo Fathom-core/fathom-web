@@ -1,0 +1,198 @@
+import { Router } from 'express'
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import { ChatError, complete, contextFor, routeModel } from './completion.mjs'
+
+const uuid = z.uuid()
+const ref = z.string().regex(/^[\w-]{43}$/)
+const text = z.string().trim().min(1).max(32000).refine(v => !v.includes('\0') && v.isWellFormed())
+const turn = z.strictObject({
+  requestId: uuid, revision: uuid.nullable(), model: ref, projectId: uuid.optional(),
+  action: z.discriminatedUnion('type', [
+    z.strictObject({ type: z.literal('send'), text }),
+    z.strictObject({ type: z.literal('edit'), messageId: uuid, text }),
+    z.strictObject({ type: z.literal('regenerate'), messageId: uuid }),
+  ]),
+})
+const patch = z.strictObject({
+  revision: uuid, title: z.string().trim().min(1).max(160).regex(/^[^\x00]+$/).optional(),
+  pinned: z.boolean().optional(), archived: z.boolean().optional(),
+  projectId: uuid.nullable().optional(), model: ref.optional(), clear: z.literal(true).optional(),
+})
+const conflict = () => new ChatError('Conversation changed or generation already submitted. Reload before retrying.', 409)
+const expired = 'The stream was interrupted. Retry manually to request a new reply.'
+function read(input, schema) {
+  const result = schema.safeParse(input)
+  if (!result.success) throw new ChatError('Invalid chat request. Check the message length and model.', 400)
+  return result.data
+}
+function serialize(chat) {
+  const data = JSON.stringify(chat)
+  if (Buffer.byteLength(data) > 900000) throw new ChatError('Conversation storage limit reached. Start a new chat.')
+  return data
+}
+function prepare(chat, input) {
+  const { action, requestId, model } = input
+  if (action.type === 'regenerate') {
+    const last = chat.messages.at(-1)
+    if (last?.role !== 'assistant' || last.id !== action.messageId) throw conflict()
+    chat.messages.pop()
+  } else {
+    let branch
+    if (action.type === 'edit') {
+      const index = chat.messages.findIndex(m => m.id === action.messageId && m.role === 'user')
+      if (index < 0) throw conflict()
+      branch = (chat.messages[index].branch || 1) + 1
+      chat.messages.splice(index)
+    }
+    chat.messages.push({ id: randomUUID(), role: 'user', text: action.text, branch, at: Date.now() })
+  }
+  chat.updated = Date.now()
+  chat.model = model
+  chat.revision = randomUUID()
+  const reply = { id: requestId, role: 'assistant', model, text: '', at: chat.updated, state: 'streaming' }
+  chat.messages.push(reply)
+  return reply
+}
+
+// A receipt and a revision-checked reservation precede any paid call.
+// A losing concurrent attempt may consume its UUID, but cannot reach the provider.
+async function reserve(sql, user, chat, input) {
+  const data = serialize(chat)
+  if (Buffer.byteLength(data) > 680000) throw new ChatError('Start a new chat to leave room for the next response.')
+  const receipt = await sql`INSERT INTO fathom_app.generation_receipts(user_id, request_id)
+    VALUES (${user}, ${input.requestId}) ON CONFLICT DO NOTHING RETURNING request_id`
+  if (!receipt.length) throw conflict()
+  const written = input.revision
+    ? await sql`UPDATE fathom_app.conversations SET document=${data}::jsonb, revision=${chat.revision},
+        active_request=${input.requestId}, lease_until=now()+interval '150 seconds'
+        WHERE user_id=${user} AND id=${chat.id} AND revision=${input.revision} AND active_request IS NULL RETURNING id`
+    : await sql`INSERT INTO fathom_app.conversations(user_id,id,document,revision,active_request,lease_until)
+        VALUES (${user},${chat.id},${data}::jsonb,${chat.revision},${input.requestId},now()+interval '150 seconds')
+        ON CONFLICT DO NOTHING RETURNING id`
+  if (!written.length) throw conflict()
+}
+
+export function chatRouter(sql, generate = complete) {
+  const router = Router()
+  const active = new Map()
+  router.use((req, res, next) => req.accountId ? next() : res.sendStatus(401))
+  router.get('/', async (req, res) => {
+    const user = req.accountId
+    const after = read(req.query.after, uuid.optional())
+    // Repair abandoned requests after a backend restart without replaying them.
+    if (!after) await sql`UPDATE fathom_app.conversations SET active_request=NULL, lease_until=NULL,
+      document=jsonb_set(jsonb_set(document,'{messages,-1,state}','"error"'),'{messages,-1,error}',to_jsonb(${expired}::text))
+      WHERE user_id=${user} AND lease_until < now()`
+    // Bound both the number and uncompressed size of rows sent through Neon.
+    const rows = await sql`WITH page AS (
+        SELECT id, document FROM fathom_app.conversations
+        WHERE user_id=${user} AND (${after ?? null}::uuid IS NULL OR id > ${after ?? null}::uuid)
+        ORDER BY id LIMIT 50
+      ), sized AS (
+        SELECT id, document, sum(octet_length(document::text)) OVER (ORDER BY id) AS bytes, count(*) OVER () AS total FROM page
+      ) SELECT document, total FROM sized WHERE bytes <= 3000000 ORDER BY id`
+    const chats = rows.map(row => row.document)
+    res.json({ chats, after: rows.length === 50 || Number(rows[0]?.total) > rows.length ? chats.at(-1).id : null })
+  })
+  router.param('id', (_req, _res, next, value) => {
+    next(uuid.safeParse(value).success ? undefined : new ChatError('Invalid chat ID.', 400))
+  })
+  router.delete('/:id', async (req, res) => {
+    const revision = read(req.body, z.strictObject({ revision: uuid })).revision
+    const rows = await sql`DELETE FROM fathom_app.conversations WHERE user_id=${req.accountId}
+      AND id=${req.params.id} AND revision=${revision} AND active_request IS NULL RETURNING id`
+    if (!rows.length) throw conflict()
+    res.json({ deleted: true })
+  })
+  async function current(req, revision) {
+    const [row] = await sql`SELECT document FROM fathom_app.conversations WHERE user_id=${req.accountId}
+      AND id=${req.params.id} AND revision=${revision} AND active_request IS NULL`
+    if (!row) throw conflict()
+    return row.document
+  }
+  router.patch('/:id', async (req, res) => {
+    const { revision, clear, ...values } = read(req.body, patch)
+    const chat = await current(req, revision)
+    if (values.model) await routeModel(sql, req.accountId, values.model)
+    Object.assign(chat, values, { revision: randomUUID() })
+    if (clear) chat.messages = []
+    if (chat.projectId === null) delete chat.projectId
+    const rows = await sql`UPDATE fathom_app.conversations SET document=${serialize(chat)}::jsonb,revision=${chat.revision}
+      WHERE user_id=${req.accountId} AND id=${req.params.id} AND revision=${revision} AND active_request IS NULL RETURNING id`
+    if (!rows.length) throw conflict()
+    res.json(chat)
+  })
+  router.post('/:id/stop', async (req, res) => {
+    const { requestId } = read(req.body, z.strictObject({ requestId: uuid }))
+    const user = req.accountId, id = req.params.id
+    const live = active.get([user, id, requestId].join(':'))
+    if (live) live.abort()
+    else await sql`UPDATE fathom_app.conversations SET active_request=NULL,lease_until=NULL,
+      document=jsonb_set(document,'{messages,-1,state}','"stopped"')
+      WHERE user_id=${user} AND id=${id} AND active_request=${requestId}`
+    res.json({ stopped: true })
+  })
+  router.post('/:id/turn', async (req, res) => {
+    const input = read(req.body, turn)
+    const user = req.accountId, id = req.params.id
+    if (!input.revision && input.action.type !== 'send') throw conflict()
+    const chat = input.revision ? await current(req, input.revision) : {
+      id, title: [...input.action.text].slice(0, 55).join(''), messages: [], projectId: input.projectId,
+      reasoning: 'Balanced', tools: [], pinned: false, archived: false,
+    }
+    const route = await routeModel(sql, user, input.model)
+    const reply = prepare(chat, input)
+    const context = contextFor(route, chat.messages.slice(0, -1))
+    if (context.truncated) reply.truncated = true
+    const key = [user, id, input.requestId].join(':')
+    const controller = new AbortController()
+    res.once('close', () => controller.abort())
+    if (res.destroyed) return
+    await reserve(sql, user, chat, input)
+    active.set(key, controller)
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120000)])
+    const emit = event => {
+      if (!res.destroyed) res.write(JSON.stringify(event) + '\n')
+    }
+    res.set({ 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' })
+    emit({ chat })
+    let checkpoint = Date.now(), outputBytes = 0
+    const heartbeat = setInterval(() => emit({ ping: true }), 8000)
+    try {
+      signal.throwIfAborted()
+      for await (const delta of generate(route, context, signal)) {
+        signal.throwIfAborted()
+        outputBytes += Buffer.byteLength(JSON.stringify(delta)) - 2
+        if (outputBytes > 210000)
+          throw new ChatError('Response reached the text size limit.')
+        reply.text += delta
+        emit({ delta })
+        if (Date.now() - checkpoint > 2000) {
+          const rows = await sql`UPDATE fathom_app.conversations SET document=${serialize(chat)}::jsonb
+            WHERE user_id=${user} AND id=${id} AND active_request=${reply.id} RETURNING id`
+          if (!rows.length) { controller.abort(); break }
+          checkpoint = Date.now()
+        }
+      }
+      signal.throwIfAborted()
+      delete reply.state
+    } catch (error) {
+      reply.state = controller.signal.aborted ? 'stopped' : 'error'
+      if (reply.state === 'error') reply.error = signal.aborted ? 'The provider timed out. Retry manually.' : error instanceof ChatError ? error.message : expired
+    } finally {
+      clearInterval(heartbeat)
+      active.delete(key)
+    }
+    const saved = await sql`UPDATE fathom_app.conversations SET document=${serialize(chat)}::jsonb,
+      active_request=NULL,lease_until=NULL WHERE user_id=${user} AND id=${id} AND active_request=${reply.id} RETURNING id`
+    if (saved.length) emit({ done: true, reply })
+    res.end()
+  })
+  router.use((error, _req, res, _next) => {
+    if (res.headersSent) return res.end()
+    if (error instanceof ChatError) return res.status(error.status).json({ error: error.message })
+    res.status(503).json({ error: 'Chat service unavailable. Reload history before retrying.' })
+  })
+  return router
+}

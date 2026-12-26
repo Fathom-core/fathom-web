@@ -1,0 +1,153 @@
+import { request } from 'node:https'
+import { baseFor, resolvePublic } from './discovery.mjs'
+import { unseal } from './providers.mjs'
+
+export class ChatError extends Error {
+  constructor(message, status = 422) {
+    super(message)
+    this.status = status
+  }
+}
+
+export async function routeModel(sql, user, ref) {
+  const [row] = await sql`SELECT p.registry, u.preferences->>'instructions' AS instructions
+    FROM fathom_app.provider_accounts p LEFT JOIN fathom_app.user_preferences u ON u.user_id = p.user_id
+    WHERE p.user_id = ${user}`
+  for (const connection of row?.registry.connections ?? []) {
+    const model = connection.models.find(m => m.ref === ref)
+    if (!model) continue
+    const { provider, endpoint } = connection
+    const caps = model.capabilities
+    const missing = (prefix, required) => caps.some(c => c.startsWith(prefix)) && !caps.includes(prefix + required)
+    if ((provider === 'gemini' && (!/^[\w.-]+$/.test(model.id) || !caps.includes('generateContent'))) ||
+        missing('Input: ', 'text') || missing('Output: ', 'text') ||
+        /(?:^|[/_-])(embedding[s]?|whisper|tts|moderation|rerank|imagen|veo)(?:$|[-_])/i.test(model.id))
+      throw new ChatError('This model does not support text chat. Choose a text model.')
+    return { provider, base: baseFor(provider, endpoint), model, instructions: row.instructions || '',
+      credential: () => unseal(user, connection) }
+  }
+  throw new ChatError('Model unavailable. Check your provider connection and select a model.')
+}
+
+// Keep complete pairs in chronological order. UTF-8 bytes are a conservative
+// estimate, not a tokenizer. The provider remains authoritative for limits.
+export function contextFor(route, history) {
+  const { model, instructions } = route
+  const limit = parseInt(model.context, 10) || 0
+  const output = limit ? Math.min(4096, Math.max(1, Math.floor(limit / 4))) : 4096
+  const budget = limit ? limit - (route.provider === 'gemini' ? 0 : output) : 96000
+  const last = history.at(-1)
+  let remaining = Math.min(192000, budget) - Buffer.byteLength(instructions) - Buffer.byteLength(last.text) - 32
+  if (remaining < 0) throw new ChatError('Message and instructions exceed the safe context budget. Shorten them or choose a larger model.')
+  const messages = [{ role: 'user', content: last.text }]
+  let truncated = false
+  for (let i = history.length - 2; i > 0; i -= 2) {
+    const reply = history[i], prompt = history[i - 1]
+    if (reply.state || reply.role !== 'assistant' || prompt.role !== 'user') continue
+    remaining -= Buffer.byteLength(prompt.text) + Buffer.byteLength(reply.text) + 24
+    if (remaining < 0) { truncated = true; break }
+    messages.unshift({ role: 'user', content: prompt.text }, { role: 'assistant', content: reply.text })
+  }
+  return { messages, output, truncated }
+}
+
+async function post(url, headers, body, signal) {
+  const { address, family } = await resolvePublic(url.hostname)
+  signal.throwIfAborted()
+  return new Promise((resolve, reject) => {
+    const req = request(url, {
+      method: 'POST', headers: { ...headers, Accept: 'text/event-stream', 'Content-Type': 'application/json' },
+      agent: false, family, autoSelectFamily: false, signal,
+      lookup: (_name, _options, done) => done(null, address, family),
+    }, resolve)
+    req.on('error', reject)
+    req.end(JSON.stringify(body))
+  })
+}
+
+function failure(status, detail = '') {
+  if (status === 402 || /insufficient_quota|credits?|budget_exceeded|billing|balance/i.test(detail))
+    return new ChatError('Provider quota or credits exhausted. Check your account balance and limits.')
+  if (status === 429) return new ChatError('Provider rate limit reached. Wait before retrying.')
+  if (status === 401 || status === 403) return new ChatError('Provider denied access. Check the connection and model permissions.')
+  if (status === 413 || /context.length|context.window|tokens?|too long/i.test(detail))
+    return new ChatError('Provider token limit exceeded. Shorten the prompt or start a new chat.')
+  if (status === 404 || /model.not.found|unsupported.model/i.test(detail))
+    return new ChatError('Model or chat endpoint unavailable. Refresh the connection or select another model.')
+  if (status === 400 || status === 422) return new ChatError('Provider rejected this chat request. Check model and streaming support.')
+  return new ChatError('Provider stream failed. Check your connection and retry manually.')
+}
+
+async function* events(response) {
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  let pending = '', size = 0
+  for await (const bytes of response) {
+    size += bytes.length
+    if (size > 12_000_000) throw new ChatError('Provider stream exceeded the size limit.')
+    pending += decoder.decode(bytes, { stream: true })
+    let match
+    while ((match = /\r?\n\r?\n/.exec(pending))) {
+      const block = pending.slice(0, match.index)
+      pending = pending.slice(match.index + match[0].length)
+      const data = block.split(/\r?\n/).filter(s => s.startsWith('data:')).map(s => s.slice(5).trimStart()).join('\n')
+      if (data) yield data
+    }
+    if (pending.length > 512000) throw failure()
+  }
+  if (pending.trim()) throw failure()
+}
+
+export async function* complete(route, context, signal, send = post) {
+  const { provider, model, instructions, base } = route
+  const { messages, output } = context
+  const gemini = provider === 'gemini'
+  const url = new URL(base + (gemini ? '/models/' + encodeURIComponent(model.id) + ':streamGenerateContent?alt=sse' : '/chat/completions'))
+  const body = gemini ? {
+    ...(instructions && { systemInstruction: { parts: [{ text: instructions }] } }),
+    contents: messages.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+    generationConfig: { maxOutputTokens: output },
+  } : {
+    model: model.id, stream: true,
+    messages: instructions ? [{ role: 'system', content: instructions }, ...messages] : messages,
+    [provider === 'openai' || provider === 'groq' ? 'max_completion_tokens' : 'max_tokens']: output,
+  }
+  const token = route.credential()
+  const response = await send(url, gemini ? { 'x-goog-api-key': token } : { Authorization: 'Bearer ' + token }, body, signal)
+  if (response.statusCode !== 200) {
+    let detail = ''
+    for await (const chunk of response) {
+      detail += chunk.toString()
+      if (detail.length > 8192) break
+    }
+    throw failure(response.statusCode, detail)
+  }
+  let finish, emitted = false, buffer = ''
+  // Hold back any prefix of the secret, including across SSE boundaries.
+  for await (const data of events(response)) {
+    if (data.trim() === '[DONE]') { finish ??= 'stop'; break }
+    const event = JSON.parse(data)
+    if (event.error) throw failure(Number(event.error.code), JSON.stringify(event.error))
+    if (event.promptFeedback?.blockReason) throw new ChatError('Provider blocked this prompt.')
+    const choice = gemini ? event.candidates?.[0] : event.choices?.[0]
+    if (!choice) continue
+    if (choice.error) throw failure(Number(choice.error.code), JSON.stringify(choice.error))
+    finish = choice.finishReason || choice.finish_reason || finish
+    const text = gemini ? choice.content?.parts?.filter(p => !p.thought).map(p => p.text || '').join('') : choice.delta?.content
+    if (typeof text !== 'string' || !text) continue
+    if (text.includes('\0')) throw failure()
+    buffer += text
+    if (buffer.includes(token)) throw failure()
+    let hold = Math.min(buffer.length, token.length - 1)
+    while (hold && !buffer.endsWith(token.slice(0, hold))) hold--
+    if (hold < buffer.length) {
+      emitted = true
+      yield buffer.slice(0, buffer.length - hold)
+      buffer = buffer.slice(buffer.length - hold)
+    }
+  }
+  if (!finish) throw failure()
+  if (buffer) { emitted = true; yield buffer }
+  if (['MAX_TOKENS', 'length'].includes(finish)) throw new ChatError('Response stopped at the provider token limit.')
+  if (!['STOP', 'stop'].includes(finish)) throw new ChatError('Provider stopped the reply due to filtering, an error or unsupported output.')
+  if (!emitted) throw new ChatError('Model returned no text. Select a text chat model.')
+}
