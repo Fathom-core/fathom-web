@@ -1,10 +1,10 @@
 import { Readable } from 'node:stream'
 import { EventEmitter } from 'node:events'
 import { expect, it, vi } from 'vitest'
-import { get } from 'node:https'
-import { readPublic } from './web.mjs'
+import { get, request } from 'node:https'
+import { readPublic, searchTavily } from './web.mjs'
 
-vi.mock('node:https', async original => ({ ...await original(), get: vi.fn() }))
+vi.mock('node:https', async original => ({ ...await original(), get: vi.fn(), request: vi.fn() }))
 const url = new URL('https://pages.example.org/news')
 const address = async () => ({ address: '8.8.8.8', family: 4 })
 const read = () => readPublic(url, new AbortController().signal, 'text/plain', address)
@@ -36,4 +36,47 @@ it('never follows redirects or processes binaries or oversized streams', async (
     await expect(read()).rejects.toThrow()
   }
   expect(get.mock.calls.length - before).toBe(3)
+})
+
+
+it('posts basic search to the fixed Tavily host without redirects or exposing credentials', async () => {
+  const key = 'tvly-test-fake-key'
+  const end = vi.fn()
+  request.mockImplementationOnce((_url, _opts, callback) => {
+    const req = new EventEmitter()
+    req.end = body => {
+      end(body)
+      callback(Object.assign(Readable.from([Buffer.from('{"results":[]}')]), {
+        statusCode: 200, headers: { 'content-type': 'application/json' },
+      }))
+    }
+    return req
+  })
+  await expect(searchTavily('public query', new AbortController().signal, key, address))
+    .resolves.toMatchObject({ body: '{"results":[]}' })
+  const [target, options] = request.mock.lastCall
+  expect(target.href).toBe('https://api.tavily.com/search')
+  expect(options.method).toBe('POST')
+  expect(options.headers.Authorization).toBe('Bearer ' + key)
+  expect(JSON.parse(end.mock.lastCall[0])).toEqual({ query: 'public query', search_depth: 'basic',
+    auto_parameters: false, max_results: 4, include_answer: false, include_raw_content: false })
+  expect(end.mock.lastCall[0]).not.toContain(key)
+  const lookup = vi.fn()
+  options.lookup('api.tavily.com', {}, lookup)
+  expect(lookup).toHaveBeenCalledWith(null, '8.8.8.8', 4)
+})
+
+it('does not retry or redirect a failed Tavily search', async () => {
+  for (const statusCode of [302, 429, 401]) {
+    request.mockImplementationOnce((_url, _opts, callback) => {
+      const req = new EventEmitter()
+      req.end = () => callback(Object.assign(Readable.from(['{}']), {
+        statusCode, headers: { 'content-type': 'application/json', location: 'https://evil.example.org/' },
+      }))
+      return req
+    })
+    const before = request.mock.calls.length
+    await expect(searchTavily('public query', new AbortController().signal, 'tvly-fake', address)).rejects.toThrow()
+    expect(request.mock.calls.length).toBe(before + 1)
+  }
 })

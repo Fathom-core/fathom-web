@@ -1,5 +1,6 @@
 import { accountMiddleware } from './auth.mjs';
 import { chatRouter } from './chats.mjs';
+import { searchEndpoint } from './web.mjs';
 import { providerRouter } from './providers.mjs';
 import express from 'express';
 import { neon } from '@neondatabase/serverless';
@@ -37,9 +38,9 @@ const preferences = z.strictObject({
   favoriteModels: z.array(z.string().max(160)).max(100),
 });
 const requireAccount = accountMiddleware(authUrl, jwks);
-app.get('/api/config', (_req, res) => res.json({ authUrl: authUrl.href, authEnabled: true, phase: 4, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true }));
+app.get('/api/config', (_req, res) => res.json({ authUrl: authUrl.href, authEnabled: true, phase: 4, webAvailable: !!searchEndpoint(), chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true }));
 app.get('/api/health', async (_req, res) => {
-  try { await sql`select 1 from fathom_app.user_preferences limit 1`; res.json({ status: 'ok', database: true, phase: 4, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true }); }
+  try { await sql`select 1 from fathom_app.user_preferences limit 1`; res.json({ status: 'ok', database: true, phase: 4, webAvailable: !!searchEndpoint(), chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true }); }
   catch { res.status(503).json({ status: 'unavailable', database: false }); }
 });
 app.use('/api/chats', requireAccount, express.json({ limit: '512kb' }), chatRouter(sql));

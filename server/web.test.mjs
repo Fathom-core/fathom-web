@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { webInstructions } from './native-tools.mjs'
 import { complete, contextFor } from './completion.mjs'
-import { createWeb, publicUrl, readPublic } from './web.mjs'
+import { createWeb, publicUrl, readPublic, searchEndpoint } from './web.mjs'
 import { toolSupport } from '../shared/chat-models.mjs'
 
 const key = randomUUID()
@@ -203,4 +203,35 @@ it.each(['gemini', 'openrouter'])('rebuilds the complete native protocol on ever
   }
   const evidence = gemini ? seen[1].contents.at(-1) : seen[1].messages.at(-1)
   expect(JSON.stringify(evidence)).toContain(injection)
+})
+
+
+it('uses Tavily when configured, and never forwards its key to the model or page reader', async () => {
+  const searchKey = 'tvly-local-test-fake-key'
+  vi.stubEnv('TAVILY_API_KEY', searchKey)
+  vi.stubEnv('SEARXNG_URL', 'https://search.example.org/search')
+  try {
+    expect(searchEndpoint().href).toBe('https://api.tavily.com/search')
+    const tavily = vi.fn(async () => ({ body: JSON.stringify({ results: [
+      { url, title: 'Release', content: 'Tuesday' },
+    ] }) }))
+    const read = reader()
+    const r = { ...route(read), web: createWeb(prompt, { read, resolve, tavily }) }
+    const send = vi.fn().mockResolvedValueOnce(request(search)).mockResolvedValueOnce(request(readPage,'call-2')).mockResolvedValueOnce(answer())
+    const events = await run(r, send)
+    expect(events.at(-1)).toBe('Tuesday [1]')
+    expect(tavily).toHaveBeenCalledOnce()
+    expect(tavily.mock.calls[0][0]).toBe('release date')
+    expect(tavily.mock.calls[0][2]).toBe(searchKey)
+    expect(read).toHaveBeenCalledOnce()
+    expect(JSON.stringify(read.mock.calls)).not.toContain(searchKey)
+    expect(JSON.stringify(send.mock.calls)).not.toContain(searchKey)
+    expect(JSON.stringify(events)).not.toContain(searchKey)
+
+    tavily.mockResolvedValueOnce({ body: JSON.stringify({ results: [{ url, title: searchKey }] }) })
+    const bad = vi.fn().mockResolvedValueOnce(request(search)).mockResolvedValueOnce(answer())
+    const denied = await run({ ...route(read), web: createWeb(prompt, { read, resolve, tavily }) }, bad)
+    expect(denied[1].activity[0].status).toBe('failed')
+    expect(JSON.stringify(denied)).not.toContain(searchKey)
+  } finally { vi.unstubAllEnvs() }
 })

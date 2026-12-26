@@ -1,4 +1,4 @@
-import { get } from 'node:https'
+import { get, request } from 'node:https'
 import { isIP } from 'node:net'
 import { parse } from 'parse5'
 import { z } from 'zod'
@@ -17,7 +17,14 @@ export function publicUrl(raw) {
   return url
 }
 
+const tavilyEndpoint = 'https://api.tavily.com/search'
+const tavilyKey = () => {
+  const key = process.env.TAVILY_API_KEY?.trim()
+  return key && /^tvly-[A-Za-z0-9_-]+$/.test(key) ? key : null
+}
+
 export function searchEndpoint() {
+  if (tavilyKey()) return new URL(tavilyEndpoint)
   try {
     const url = publicUrl(process.env.SEARXNG_URL)
     if (!url.search && url.pathname.endsWith('/search')) return url
@@ -56,6 +63,10 @@ export async function readPublic(url, signal, accept, resolve = resolvePublic) {
       lookup: (_host, _options, done) => done(null, address, family),
     }, ok).on('error', fail)
   })
+  return boundedBody(response, accept)
+}
+
+async function boundedBody(response, accept) {
   const type = response.headers['content-type']?.split(';')[0].trim().toLowerCase()
   if (response.statusCode !== 200 || !accept.split(', ').includes(type) ||
       Number(response.headers['content-length']) > 512000 || !['identity', undefined].includes(response.headers['content-encoding'])) {
@@ -66,10 +77,32 @@ export async function readPublic(url, signal, accept, resolve = resolvePublic) {
   let bytes = 0
   for await (const chunk of response) {
     bytes += chunk.length
-    if (bytes > 512000) throw new Error('Page too large')
+    if (bytes > 512000) { response.destroy(); throw new Error('Page too large') }
     parts.push(chunk)
   }
   return { type, body: Buffer.concat(parts).toString('utf8') }
+}
+
+// The API credential is only sent to Tavily's fixed HTTPS origin. It is
+// never included in ordinary page reads, model prompts or persisted activity.
+export async function searchTavily(query, signal, key, resolve = resolvePublic) {
+  const url = new URL(tavilyEndpoint)
+  const { address, family } = await checkedAddress(url, signal, resolve)
+  signal.throwIfAborted()
+  const body = JSON.stringify({ query, search_depth: 'basic', auto_parameters: false,
+    max_results: 4, include_answer: false, include_raw_content: false })
+  const response = await new Promise((ok, fail) => {
+    const req = request(url, { method: 'POST', agent: false, signal, family, autoSelectFamily: false,
+      headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(body), Accept: 'application/json', 'Accept-Encoding': 'identity' },
+      lookup: (_host, _options, done) => done(null, address, family),
+    }, ok)
+    req.on('error', fail)
+    req.end(body)
+  })
+  const result = await boundedBody(response, 'application/json')
+  if (result.body.includes(key)) throw new Error('Invalid search response')
+  return result
 }
 
 const clean = (s, n) => typeof s === 'string'
@@ -98,7 +131,8 @@ const schemas = {
 
 // One instance per authorized turn. No shared cache, inherited permissions or
 // URLs from model text, page content, other conversations or previous accounts.
-export function createWeb(prompt, { endpoint = searchEndpoint(), read = readPublic, resolve = resolvePublic } = {}) {
+export function createWeb(prompt, { endpoint = searchEndpoint(), read = readPublic, resolve = resolvePublic, tavily = searchTavily } = {}) {
+  const searchKey = endpoint?.href === tavilyEndpoint ? tavilyKey() : null
   const allowed = new Set()
   const sources = [], activity = [], seen = new Set()
   for (const match of prompt.matchAll(/https:\/\/[^\s<>"'`]+/gi)) {
@@ -116,9 +150,17 @@ export function createWeb(prompt, { endpoint = searchEndpoint(), read = readPubl
   async function search(query, signal) {
     if (!endpoint) throw new Error('Not configured')
     const url = new URL(endpoint)
-    url.searchParams.set('format', 'json')
-    url.searchParams.set('q', query)
-    const { body } = await read(url, signal, 'application/json', resolve)
+    let response
+    if (url.href === tavilyEndpoint) {
+      if (!searchKey) throw new Error('Not configured')
+      response = await tavily(query, signal, searchKey, resolve)
+      if (response.body.includes(searchKey)) throw new Error('Invalid search response')
+    } else {
+      url.searchParams.set('format', 'json')
+      url.searchParams.set('q', query)
+      response = await read(url, signal, 'application/json', resolve)
+    }
+    const { body } = response
     const rows = JSON.parse(body).results
     if (!Array.isArray(rows)) throw new Error('Invalid catalog')
     const results = []
@@ -144,7 +186,7 @@ export function createWeb(prompt, { endpoint = searchEndpoint(), read = readPubl
     try {
       const params = schemas[call.name].parse(JSON.parse(call.arguments))
       const target = params.query || publicUrl(params.url).href
-      if (target.includes(secret) || /(?:sk-[\w-]{14,}|gsk_\w+|AIza[\w-]{20,}|Bearer\s|https?:\/\/.*@)/i.test(target) ||
+      if (target.includes(secret) || (searchKey && target.includes(searchKey)) || /(?:tvly-[\w-]{10,}|sk-[\w-]{14,}|gsk_\w+|AIza[\w-]{20,}|Bearer\s|https?:\/\/.*@)/i.test(target) ||
           (params.url && !allowed.has(target)) || seen.has(target)) throw new Error('Rejected target')
       seen.add(target)
       entry.target = target
