@@ -10,6 +10,7 @@ import { accountMiddleware } from './auth.mjs'
 import { providerRouter } from './providers.mjs'
 import { chatRouter } from './chats.mjs'
 import { complete, contextFor } from './completion.mjs'
+import { visionSupport } from '../shared/chat-models.mjs'
 
 const protocol = await readFile('server/system_protocol.txt', 'utf8')
 const db = new PGlite()
@@ -267,7 +268,13 @@ it('validates image attachments, persists pixels per account and forwards them i
   const saved = (await history(authA)).find(chat => chat.id === id)
   expect(saved.messages[0].attachments).toEqual([image])
   expect((await history(authB)).find(chat => chat.id === id)).toBeUndefined()
-  await events(authA, id, { ...input(saved.revision), model: other })
+  const blank = { ...input(saved.revision), model: other, action: { type: 'send', text: '' } }
+  expect((await call(authA, '/chats/' + id + '/turn', blank)).status).toBe(400)
+  const imageOnly = await events(authA, id, { ...blank, action: { ...blank.action, images: [image] } })
+  const onlyChat = imageOnly[0].chat
+  expect(onlyChat.messages.at(-2)).toMatchObject({ text: '', attachments: [image] })
+  expect(send.mock.lastCall[2].messages.at(-1).content).toEqual([{ type:'text',text:'Describe the attached image briefly.' }, { type:'image_url',image_url:{url:image.url} }])
+  await events(authA, id, { ...input(onlyChat.revision), model: other })
   expect(send.mock.lastCall[2].messages[1].content[1].image_url.url).toBe(image.url)
   expect((await call(authA, '/chats/' + id, { revision: (await history(authA)).find(chat => chat.id === id).revision }, 'DELETE')).status).toBe(200)
 })
@@ -281,4 +288,14 @@ it('uses native Gemini inline data and rejects images on explicitly text-only mo
   await Array.fromAsync(complete(route, contextFor(route, history), undefined, wire))
   expect(wire.mock.lastCall[2].contents[0].parts).toEqual([{text:'Image?'}, {inlineData:{mimeType:'image/jpeg',data:'/9j/2Q=='}}])
   expect(() => contextFor({...route, provider:'openrouter', model:{id:'test', capabilities:['Input: text','Output: text']}}, history)).toThrow(/vision-capable/)
+})
+
+it('identifies GLM-5.1 gateway aliases as text-only, despite missing modality metadata', () => {
+  for (const id of ['glm-5.1','evomap-glm-5.1','z-ai/glm-5.1']) {
+    expect(visionSupport({ id, capabilities: [] }, 'evomap_gateway')).toBe('no')
+    expect(() => contextFor({ provider: 'evomap_gateway', model: { id, capabilities: [] } },
+      [{ role: 'user', text: '', attachments: [{ url: 'data:image/jpeg;base64,/9j/2Q==' }] }])).toThrow(/vision-capable/)
+  }
+  expect(visionSupport({id:'evomap-glm-5.4',capabilities:[]}, 'evomap_gateway')).toBe('yes')
+  expect(visionSupport({id:'unknown',capabilities:[]}, 'custom')).toBe('unknown')
 })

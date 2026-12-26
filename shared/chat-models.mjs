@@ -9,8 +9,15 @@ export function canChat(model, provider) {
 }
 export function visionSupport(model, provider) {
   const caps = model.capabilities || []
+  const names = [model.category || model.id || '', model.name || ''].map(s => s.toLowerCase().replace(/_/g, '-'))
+  // GLM-5.1 is text-in/text-out even when an aggregator omits modalities.
+  // https://docs.z.ai/guides/llm/glm-5.1
+  if (names.some(s => /(?:^|[\s/-])glm[\s-]*5[.-]1(?=$|[\s:/-])/.test(s))) return 'no'
   if (caps.includes('Input: image') || caps.some(c => /^(vision|image input|multimodal)$/i.test(c))) return 'yes'
   if (caps.some(c => c.startsWith('Input: '))) return 'no'
+  // Documented vision variants can be advertised through aggregator aliases.
+  // https://docs.z.ai/devpack/latest-model
+  if (names.some(s => /(?:^|[\s/-])glm[\s-]*(?:5[.-]4|5[.-]3[\s-]+flash)(?=$|[\s:/-])/.test(s))) return 'yes'
   // Gemini's text-generating models ordinarily accept inline images; unknown
   // OpenAI-compatible catalogs may omit modalities. Let the provider decide.
   if (provider === 'gemini' && caps.includes('generateContent')) return 'yes'

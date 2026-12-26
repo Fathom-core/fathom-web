@@ -23,13 +23,13 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 // The UI exercises the HTTP boundary. The server suite separately checks signed
 // tokens, real SQL, provider routing and the raw upstream stream parser.
-async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = false, options: { noDefault?: boolean; initial?: Conversation } = {}) {
+async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = false, options: { noDefault?: boolean; initial?: Conversation; modelId?: string } = {}) {
   const client = { token: async () => ({ data: { token: 'test' } }) }
   vi.spyOn(accountModule, 'useAccount').mockReturnValue({
     client: client as unknown as ReturnType<typeof accountModule.useAccount>['client'],
     user: { id: 'account', name: 'Tester', email: 'qa@example.test' }, preferences: null,
   })
-  const model = { id: 'test', ref: 'connected', name: 'Test model', capabilities: [] }
+  const model = { id: options.modelId || 'test', ref: 'connected', name: 'Test model', capabilities: [] }
   let chat: Conversation | undefined = options.initial
   const noDefault = options.noDefault
   const fetcher = vi.fn(async (url: string, options: RequestInit) => {
@@ -184,7 +184,7 @@ describe('local chat workspace', () => {
     expect(screen.getByText('Message number 120')).toBeTruthy()
   })
 
-  it('sends prepared image bytes and keeps a persisted preview', async () => {
+  it('sends image-only messages with an empty caption and keeps a persisted preview', async () => {
     const {fetcher} = await signedInChat(false, undefined, false, {noDefault:true})
     const url = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAACAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDzqiiivjj+kT//2Q=='
     vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 2, height: 2, close: vi.fn() })))
@@ -194,13 +194,24 @@ describe('local chat workspace', () => {
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
     const image = new File(['fixture'], 'reference.png', { type:'image/png' })
     fireEvent.change(document.querySelector('input[type=file]')!, { target: { files:[image] } })
-    fireEvent.change(screen.getByLabelText('Message Fathom'), { target:{value:'Describe this'} })
     fireEvent.keyDown(screen.getByLabelText('Message Fathom'), {key:'Enter'})
     await screen.findByText('result')
     const request = fetcher.mock.calls.find(([path]) => path.endsWith('/turn'))!
+    expect(JSON.parse(String(request[1].body)).action.text).toBe('')
+    expect(screen.queryByText('Describe the attached image.')).toBeNull()
     expect(JSON.parse(String(request[1].body)).action.images[0]).toMatchObject({name:'reference.png',url,type:'image/jpeg',size:634})
     expect(screen.getByAltText('reference.png').getAttribute('src')).toBe(url)
     expect((screen.getByLabelText('Message Fathom') as HTMLTextAreaElement).value).toBe('')
+  })
+
+  it('warns about GLM-5.1 before sending an image and identifies it in the model picker', async () => {
+    const { fetcher } = await signedInChat(false, undefined, false, { modelId:'evomap-glm-5.1' })
+    fireEvent.change(document.querySelector('input[type=file]')!, { target:{files:[new File(['image'], 'reference.png', {type:'image/png'})]} })
+    expect(screen.getByText(/Selected model is text-only/)).toBeTruthy()
+    fireEvent.click(screen.getByTitle('Send'))
+    expect(screen.getByText('Text only', {exact:true})).toBeTruthy()
+    expect(screen.getByText(/This model does not accept images/)).toBeTruthy()
+    expect(fetcher.mock.calls.some(([url]) => url.endsWith('/turn'))).toBe(false)
   })
 
   it('creates a project and associates a new conversation with it', async () => {

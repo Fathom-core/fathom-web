@@ -5,7 +5,7 @@ import { ChatError, complete, contextFor, routeModel } from './completion.mjs'
 
 const uuid = z.uuid()
 const ref = z.string().regex(/^[\w-]{43}$/)
-const text = z.string().trim().min(1).max(32000).refine(v => !v.includes('\0') && v.isWellFormed())
+const text = z.string().trim().max(32000).refine(v => !v.includes('\0') && v.isWellFormed())
 const image = z.strictObject({
   id: uuid, name: z.string().min(1).max(180).refine(v => !v.includes('\0') && v.isWellFormed()),
   type: z.literal('image/jpeg'), size: z.number().int().min(4).max(108000),
@@ -57,6 +57,7 @@ function prepare(chat, input) {
       attachments ??= chat.messages[index].attachments
       chat.messages.splice(index)
     }
+    if (!action.text && !attachments?.length) throw new ChatError('Enter a message or attach an image.', 400)
     chat.messages.push({ id: randomUUID(), role: 'user', text: action.text, ...(attachments?.length ? { attachments } : {}), branch, at: Date.now() })
   }
   chat.updated = Date.now()
@@ -150,7 +151,7 @@ export function chatRouter(sql, generate = complete) {
     const user = req.accountId, id = req.params.id
     if (!input.revision && input.action.type !== 'send') throw conflict()
     const chat = input.revision ? await current(req, input.revision) : {
-      id, title: [...input.action.text].slice(0, 55).join(''), messages: [], projectId: input.projectId,
+      id, title: [...input.action.text].slice(0, 55).join('') || 'Image attachment', messages: [], projectId: input.projectId,
       reasoning: 'Balanced', tools: [], pinned: false, archived: false,
     }
     const route = await routeModel(sql, user, input.model)

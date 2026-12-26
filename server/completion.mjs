@@ -48,9 +48,14 @@ export function contextFor(route, history) {
   const vision = visionSupport(model, route.provider)
   if (last.attachments?.length && vision === 'no') throw new ChatError('This model does not accept images. Choose a vision-capable model.')
   const imageCost = m => vision !== 'no' ? (m.attachments?.length || 0) * 2048 : 0
-  const turnContent = m => ({ role: m.role, content: m.text,
+  // An image-only message remains empty in the user's saved transcript.
+  // Supply a neutral instruction only when forming a provider request.
+  const turnText = m => m.text || (m.role === 'user' && m.attachments?.length
+    ? vision === 'no' ? '[Image attachment omitted because the selected model accepts text only.]' : 'Describe the attached image briefly.'
+    : '')
+  const turnContent = m => ({ role: m.role, content: turnText(m),
     ...(vision !== 'no' && m.attachments?.length ? { images: m.attachments.map(a => a.url) } : {}) })
-  const fixedBytes = Buffer.byteLength(instructionLayers(instructions).join('\n\n')) + Buffer.byteLength(last.text) + 32 + imageCost(last)
+  const fixedBytes = Buffer.byteLength(instructionLayers(instructions).join('\n\n')) + Buffer.byteLength(turnText(last)) + 32 + imageCost(last)
   let remaining = Math.min(192000, budget) - fixedBytes
   if (remaining < 0) throw new ChatError('Message and instructions exceed the safe context budget. Shorten them or choose a larger model.')
   const messages = [turnContent(last)]
@@ -58,7 +63,7 @@ export function contextFor(route, history) {
   for (let i = history.length - 2; i > 0; i -= 2) {
     const reply = history[i], prompt = history[i - 1]
     if (reply.state || reply.role !== 'assistant' || prompt.role !== 'user') continue
-    remaining -= Buffer.byteLength(prompt.text) + Buffer.byteLength(reply.text) + 24 + imageCost(prompt)
+    remaining -= Buffer.byteLength(turnText(prompt)) + Buffer.byteLength(turnText(reply)) + 24 + imageCost(prompt)
     if (remaining < 0) { truncated = true; break }
     if (vision === 'no' && prompt.attachments?.length) truncated = true
     messages.unshift(turnContent(prompt), turnContent(reply))
