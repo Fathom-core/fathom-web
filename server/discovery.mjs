@@ -4,6 +4,7 @@ import { get } from 'node:https'
 import { randomUUID } from 'node:crypto'
 import ipaddr from 'ipaddr.js'
 import { identify } from '../shared/providers.mjs'
+import { focusFromMetadata } from '../shared/chat-models.mjs'
 
 const bases = {
   gemini: 'https://generativelanguage.googleapis.com/v1beta',
@@ -101,21 +102,49 @@ function normalize(item, gemini, key) {
   const caps = new Set()
   const add = (values, prefix = '') => {
     if (Array.isArray(values)) for (const value of values) {
-      if (typeof value === 'string' && value.length <= 64 && caps.size < 32) caps.add(prefix + value)
+      // Some catalogs publish typed modality objects rather than strings.
+      const label = prefix && value && typeof value === 'object' ? value.type : value
+      if (typeof label === 'string' && label.length <= 64 && caps.size < 32) caps.add(prefix + (prefix ? label.toLowerCase() : label))
     }
   }
+  const inputs = item.architecture?.input_modalities ?? item.input_modalities
+  const outputs = item.architecture?.output_modalities ?? item.output_modalities
+  add(inputs, 'Input: ')
+  add(outputs, 'Output: ')
+  // Older OpenRouter-style schemas also publish modality as text+image->text.
+  if (typeof item.architecture?.modality === 'string') {
+    const [input, output] = item.architecture.modality.toLowerCase().split('->')
+    if (!Array.isArray(inputs) && input && output) add(input.split('+').map(s => s.trim()), 'Input: ')
+    if (!Array.isArray(outputs) && output) add(output.split('+').map(s => s.trim()), 'Output: ')
+  }
+  // Normalize common vendor feature flags without assuming every provider
+  // follows one schema; published input/output modality lists remain primary.
+  const feature = name => {
+    const value = item.capabilities?.[name]
+    return typeof value === 'boolean' ? value : typeof value?.supported === 'boolean' ? value.supported : undefined
+  }
+  if (feature('image_input') === true || feature('vision') === true || item.supports_image_input === true) caps.add('Vision')
+  if (feature('image_input') === false || feature('vision') === false || item.supports_image_input === false) caps.add('No image input')
+  if (feature('image_generation') === true || feature('image_output') === true) caps.add('Image generation')
+  if (feature('image_generation') === false || feature('image_output') === false) caps.add('No image generation')
+  if (feature('reasoning') === true || feature('thinking') === true) caps.add('Reasoning')
+  if (feature('tool_calling') === true || feature('tools') === true) caps.add('Tool use')
+  if (item.supports_vision === true) caps.add('Vision')
+  if (item.supports_vision === false) caps.add('No image input')
+  if (item.supports_image_generation === true) caps.add('Image generation')
+  if (item.supports_image_generation === false) caps.add('No image generation')
   if (gemini) {
     add(item.supportedGenerationMethods)
     if (item.thinking === true) caps.add('Thinking')
   } else {
-    add(item.architecture?.input_modalities ?? item.input_modalities, 'Input: ')
-    add(item.architecture?.output_modalities ?? item.output_modalities, 'Output: ')
     add(item.supported_parameters)
     add(item.capabilities)
   }
   if ([id, name, ...caps].some(s => typeof s !== 'string' || !s.trim() || s.length > 300 ||
       /[\x00-\x1f\x7f]/.test(s) || s.includes(key))) throw new ProviderError('Invalid provider metadata.')
-  return { id, name, capabilities: [...caps], context: Number.isSafeInteger(limit) && limit > 0
+  const description = typeof item.description === 'string' && !item.description.includes(key) ? item.description : ''
+  const focus = focusFromMetadata(description, Array.isArray(item.tags) ? item.tags : [], [...caps])
+  return { id, name, capabilities: [...caps], ...(focus.length ? { focus } : {}), context: Number.isSafeInteger(limit) && limit > 0
     ? limit + (gemini ? ' input tokens' : ' context tokens') : '' }
 }
 
@@ -126,6 +155,7 @@ export async function discover(provider, endpoint, key, send = request) {
   if (base.includes(key)) throw new ProviderError(invalidUrl)
   const gemini = provider === 'gemini'
   const url = new URL(base + (provider === 'openrouter' ? '/models/user' : '/models'))
+  if (provider === 'openrouter') url.searchParams.set('output_modalities', 'all')
   const signal = AbortSignal.timeout(15000)
   const call = token => send(url, gemini ? { 'x-goog-api-key': token } : { Authorization: 'Bearer ' + token }, signal)
   try {

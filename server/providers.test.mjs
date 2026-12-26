@@ -101,7 +101,7 @@ it('uses documented catalogs, preserves IDs and only reports returned capabiliti
   }
   for (const [provider, endpoint] of Object.entries(endpoints)) {
     const models = await discover(provider, '', first, upstream)
-    expect(upstream.mock.lastCall[0].href).toBe('https://' + endpoint)
+    expect(upstream.mock.lastCall[0].href).toBe('https://' + endpoint + (provider === 'openrouter' ? '?output_modalities=all' : ''))
     expect(models[0].capabilities).toEqual([])
   }
   const models = await discover('gemini', '', first, async (url, headers) => {
@@ -168,4 +168,17 @@ it('routes EvoMap gateway keys only to the explicitly chosen issuer', async () =
   expect(send.mock.lastCall[0].href).toBe('https://tokenhub.evomap.ai/v1/models')
   await expect(discover('openai', '', key, send)).rejects.toThrow('signature')
   expect(send).toHaveBeenCalledTimes(2)
+})
+
+it('normalizes typed modalities and derives useful focus labels from arbitrary provider metadata', async () => {
+  const models = await discover('agentrouter', '', first, async () => ({status:200,body:{data:[
+    {id:'new-coder',name:'New Coder',input_modalities:[{type:'text'},{type:'image'}],output_modalities:[{type:'text'}],description:'Optimized for programming and writing. Low latency.',capabilities:{reasoning:{supported:true}}},
+    {id:'new-generator',architecture:{modality:'text->image'},description:'Image generation'},
+    {id:'new-unknown',description:'Private model'}
+  ]}}))
+  expect(models[0]).toMatchObject({capabilities:expect.arrayContaining(['Input: text','Input: image','Output: text','Reasoning']),focus:expect.arrayContaining(['Coding','Writing','Fast responses','Reasoning'])})
+  expect(models[1]).toMatchObject({capabilities:['Input: text','Output: image'],focus:['Image creation']})
+  expect(models[2].focus).toBeUndefined()
+  const raw=JSON.stringify(models)
+  expect(raw).not.toContain('Optimized for programming')
 })

@@ -23,7 +23,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 // The UI exercises the HTTP boundary. The server suite separately checks signed
 // tokens, real SQL, provider routing and the raw upstream stream parser.
-async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = false, options: { noDefault?: boolean; initial?: Conversation; modelId?: string } = {}) {
+async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = false, options: { noDefault?: boolean; initial?: Conversation; modelId?: string; catalog?: object } = {}) {
   const client = { token: async () => ({ data: { token: 'test' } }) }
   vi.spyOn(accountModule, 'useAccount').mockReturnValue({
     client: client as unknown as ReturnType<typeof accountModule.useAccount>['client'],
@@ -32,8 +32,9 @@ async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = f
   const model = { id: options.modelId || 'test', ref: 'connected', name: 'Test model', capabilities: [] }
   let chat: Conversation | undefined = options.initial
   const noDefault = options.noDefault
+  const customCatalog = options.catalog
   const fetcher = vi.fn(async (url: string, options: RequestInit) => {
-    if (url === '/api/providers') return Response.json({ defaultModel: noDefault ? '' : model.ref, favoriteModels: [],
+    if (url === '/api/providers') return Response.json(customCatalog ?? { defaultModel: noDefault ? '' : model.ref, favoriteModels: [],
       connections: [{ id: 'provider', provider: 'groq', mask: '••••test', models: [model] }] })
     if (url === '/api/chats') return Response.json({ chats: chat ? [chat] : [] })
     const body = JSON.parse(String(options.body))
@@ -212,6 +213,30 @@ describe('local chat workspace', () => {
     expect(screen.getByText('Text only', {exact:true})).toBeTruthy()
     expect(screen.getByText(/This model does not accept images/)).toBeTruthy()
     expect(fetcher.mock.calls.some(([url]) => url.endsWith('/turn'))).toBe(false)
+  })
+
+  it('shows a useful catalog for unfamiliar models, search, vision and image generation separately', async () => {
+    await signedInChat(false,undefined,false,{catalog:{defaultModel:'connected',favoriteModels:[],connections:[
+      {id:'test',provider:'agentrouter',mask:'••••test',models:[
+        {id:'new-model',ref:'connected',name:'Test model',capabilities:['Input: text','Input: image','Output: text'],focus:['Coding','Writing']},
+        {id:'new-creator',ref:'image',name:'New Creator',capabilities:['Input: text','Output: image']},
+        {id:'mystery',ref:'unknown',name:'Mystery 9000',capabilities:[]}
+      ]}]}})
+    fireEvent.click(screen.getByRole('button',{name:'Choose model'}))
+    const catalog = screen.getByLabelText('Available models')
+    expect(within(catalog).getAllByText('AgentRouter').length).toBe(3)
+    expect(catalog.textContent).not.toContain('••••test')
+    expect(within(catalog).getByText('Coding · Writing · Image analysis')).toBeTruthy()
+    expect(within(catalog).getByText('Image creation not available in Fathom yet')).toBeTruthy()
+    expect((within(catalog).getByRole('button',{name:/New Creator, AgentRouter/}) as HTMLButtonElement).disabled).toBe(true)
+    expect(within(catalog).getByText('Image generation: Yes')).toBeTruthy()
+    expect(within(catalog).getByText('Image generation: Unknown')).toBeTruthy()
+    fireEvent.change(within(catalog).getByLabelText('Search models or skills'),{target:{value:'coding'}})
+    expect(within(catalog).queryByText('New Creator')).toBeNull()
+    fireEvent.change(within(catalog).getByLabelText('Search models or skills'),{target:{value:''}})
+    fireEvent.click(within(catalog).getByRole('button',{name:'Image creation'}))
+    expect(within(catalog).getByText('New Creator')).toBeTruthy()
+    expect(within(catalog).queryByText('Mystery 9000')).toBeNull()
   })
 
   it('creates a project and associates a new conversation with it', async () => {

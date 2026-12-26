@@ -1,4 +1,9 @@
-type Model = { id: string; category?: string; name?: string; capabilities: string[] }
+type Model = { id: string; category?: string; name?: string; capabilities: string[]; focus?: string[]; available?: boolean }
+type Support = 'yes' | 'no' | 'unknown'
+export type ModelProfile = { available: boolean; vision: Support; imageGeneration: Support; focus: string[]; specialtiesReported: boolean }
 export function canChat(model: Model, provider: string): boolean
-export function visionSupport(model: Model, provider: string): 'yes' | 'no' | 'unknown'
+export function visionSupport(model: Model, provider: string): Support
+export function imageGenerationSupport(model: Model): Support
+export function focusFromMetadata(...values: unknown[]): string[]
+export function describeModel(model: Model, provider: string): ModelProfile
 export function chooseDefault<T extends Model>(models: T[], preferred: string, favorites?: string[]): string

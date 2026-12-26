@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { canChat, chooseDefault } from '../../shared/chat-models.mjs'
+import { describeModel, chooseDefault } from '../../shared/chat-models.mjs'
 import { identify, providers } from '../../shared/providers.mjs'
 import { accountRequest, useAccount } from './account'
 import './providers.css'
 
-type Model = { id: string; ref: string; name: string; capabilities: string[]; context: string }
+type Model = { id: string; ref: string; name: string; capabilities: string[]; context: string; focus?: string[] }
 type Connection = { id: string; provider: string; mask: string; endpoint: string; models: Model[]; checkedAt: string }
 type Catalog = { connections: Connection[]; favoriteModels: string[]; defaultModel: string }
 const empty: Catalog = { connections: [], favoriteModels: [], defaultModel: '' }
@@ -39,15 +39,19 @@ export function useProviders() {
     void run()
     return () => { current.current++ }
   }, [run])
-  const models = useMemo(() => catalog.connections.flatMap(c => c.models.filter(m => canChat(m, c.provider)).map(m => ({
-    id: m.ref, name: m.name, provider: providers[c.provider] + ' ' + c.mask,
-    category: m.id, providerId: c.provider, capabilities: m.capabilities, context: m.context, available: true,
+  const catalogModels = useMemo(() => catalog.connections.flatMap(c => c.models.map(m => ({
+    id: m.ref, name: m.name, provider: (providers[c.provider] || c.provider) + ' ' + c.mask,
+    providerLabel: ({gemini:'Google',evomap:'EvoMap',evomap_gateway:'EvoMap',freeai:'FreeAI',custom:'Custom API'} as Record<string,string>)[c.provider] || providers[c.provider] || c.provider,
+    category: m.id, providerId: c.provider, capabilities: m.capabilities, context: m.context,
+    ...describeModel(m, c.provider),
   }))), [catalog])
-  return { ...catalog, defaultModel: chooseDefault(models, catalog.defaultModel, catalog.favoriteModels), models, run, error, busy, signedIn: !!user }
+  const models = useMemo(() => catalogModels.filter(m => m.available), [catalogModels])
+  return { ...catalog, defaultModel: chooseDefault(models, catalog.defaultModel, catalog.favoriteModels), models, catalogModels, run, error, busy, signedIn: !!user }
 }
 
 type Engine = ReturnType<typeof useProviders>
-export type ModelOption = Engine['models'][number]
+export type CatalogModel = Engine['catalogModels'][number]
+export type ModelOption = Pick<CatalogModel, 'id' | 'name' | 'provider' | 'providerId' | 'category' | 'capabilities' | 'context' | 'available'>
 
 export function ProviderSettings({ engine }: { engine: Engine }) {
   const { connections, run, busy, error, signedIn } = engine
