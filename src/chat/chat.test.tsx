@@ -21,7 +21,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 // The UI exercises the HTTP boundary. The server suite separately checks signed
 // tokens, real SQL, provider routing and the raw upstream stream parser.
-async function signedInChat(pause = false) {
+async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = false) {
   const client = { token: async () => ({ data: { token: 'test' } }) }
   vi.spyOn(accountModule, 'useAccount').mockReturnValue({
     client: client as unknown as ReturnType<typeof accountModule.useAccount>['client'],
@@ -39,6 +39,8 @@ async function signedInChat(pause = false) {
       return Response.json(chat)
     }
     if (url.endsWith('/stop')) return Response.json({ stopped: true })
+    if (beforeAck) await beforeAck
+    if (reject) return Response.json({ error: 'Model rejected this request.' }, { status: 422 })
     const reply: Message = { id: body.requestId, text: '', role: 'assistant', state: 'streaming', at: 1 }
     chat = { id: url.split('/')[3], title: 'Saved chat', updated: 1, reasoning: 'Fast', tools: [],
       model: body.model, revision: 'rev', projectId: body.projectId,
@@ -64,6 +66,7 @@ async function signedInChat(pause = false) {
   vi.stubGlobal('fetch', fetcher)
   render(<ChatApp />)
   await screen.findByText('Test model')
+  await waitFor(() => expect(screen.queryByText('Loading conversations…')).toBeNull())
   return { current: () => chat, fetcher }
 }
 
@@ -105,6 +108,39 @@ describe('local chat workspace', () => {
     cleanup()
     render(<ChatApp />)
     expect(await screen.findByText('Plan a garden')).toBeTruthy()
+  })
+
+  it('clears Enter submissions immediately and renders one animated placeholder while awaiting acknowledgement', async () => {
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const api = await signedInChat(false, gate)
+    const input = screen.getByLabelText('Message Fathom') as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: 'Please make a plan' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(input.value).toBe('')
+    expect(screen.getByText('Please make a plan')).toBeTruthy()
+    expect(screen.getAllByLabelText('Waiting for response')).toHaveLength(1)
+    expect(screen.queryByText(/Preparing response/)).toBeNull()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    release()
+    await screen.findByText('result')
+    expect(screen.queryByLabelText('Waiting for response')).toBeNull()
+    expect(api.fetcher.mock.calls.filter(([url]) => url.endsWith('/turn'))).toHaveLength(1)
+  })
+
+  it('restores the draft if the server rejects it before acknowledgement', async () => {
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    await signedInChat(false, gate, true)
+    const input = screen.getByLabelText('Message Fathom') as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: 'Preserve my draft' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(input.value).toBe('')
+    expect(screen.getAllByLabelText('Waiting for response')).toHaveLength(1)
+    release()
+    await screen.findByText('Model rejected this request.')
+    expect(input.value).toBe('Preserve my draft')
+    expect(screen.queryByLabelText('Waiting for response')).toBeNull()
   })
 
   it('creates a project and associates a new conversation with it', async () => {

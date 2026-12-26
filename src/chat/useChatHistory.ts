@@ -120,7 +120,7 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
     })
   }
 
-  async function submit(chat: Conversation | undefined, model: string, action: Action, projectId: string | undefined, accepted: (cid: string) => void) {
+  async function submit(chat: Conversation | undefined, model: string, action: Action, projectId: string | undefined, callbacks: { begin: (cid: string, requestId: string) => void; accepted: (cid: string) => void; rejected: () => void }) {
     if (task.current) return
     if (uncertain.current) { setProblem(interrupted); return }
     if (saving.current || loading) { setProblem('Wait for history to finish syncing.'); return }
@@ -132,6 +132,7 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
     sequence.current++
     setWorking(true)
     setProblem('')
+    callbacks.begin(chatId, requestId)
     const updateReply = (fn: (m: Message) => Message) => setState(s => ({ ...s,
       conversations: s.conversations.map(c => c.id !== chatId ? c : { ...c,
         messages: c.messages.map(m => m.id === requestId ? fn(m) : m),
@@ -145,7 +146,7 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
         if (event.chat && !started) {
           started = true
           replace(event.chat)
-          accepted(chatId)
+          callbacks.accepted(chatId)
         } else if (started && event.delta) {
           updateReply(m => ({ ...m, text: m.text + event.delta }))
         } else if (started && event.done && event.reply?.id === requestId) {
@@ -163,6 +164,7 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
         if (uncertain.current) setProblem(stopped ? 'Stopped before confirmation. Reload history before resending.' : interrupted)
       }
     } finally {
+      if (!started) callbacks.rejected()
       task.current = null
       setWorking(false)
     }
