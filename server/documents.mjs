@@ -10,6 +10,7 @@ const key = (account, id) => 'documents/' + account + '/' + id
 const worker = fileURLToPath(new URL('./extract.py', import.meta.url))
 let busy = 0
 let uploadsBusy = 0
+let sweeping = false
 
 export async function extract(name, body) {
   if (!Buffer.isBuffer(body) || !body.length || body.length > 4194304) throw new ChatError('Choose a nonempty file up to 4 MiB.', 413)
@@ -33,12 +34,25 @@ export async function extract(name, body) {
 }
 
 export async function sweepDocuments(sql, storage = imageStore) {
-  await sql`DELETE FROM fathom_app.documents WHERE chat_id IS NULL AND created_at < now()-interval '24 hours'`
-  const rows = await sql`SELECT * FROM fathom_app.document_deletions LIMIT 50`
-  for (const row of rows) {
-    await storage()('DELETE', key(row.user_id, row.id), AbortSignal.timeout(10000))
-    await sql`DELETE FROM fathom_app.document_deletions WHERE user_id=${row.user_id} AND id=${row.id}`
-  }
+  if (sweeping) return
+  sweeping = true
+  try {
+    await sql`DELETE FROM fathom_app.documents WHERE chat_id IS NULL AND created_at < now()-interval '24 hours'`
+    const rows = await sql`SELECT * FROM fathom_app.document_deletions LIMIT 50`
+    if (!rows.length) return
+    const store = storage()
+    let failed = false
+    for (const row of rows) {
+      try {
+        await store('DELETE', key(row.user_id, row.id), AbortSignal.timeout(10000))
+        await sql`DELETE FROM fathom_app.document_deletions WHERE user_id=${row.user_id} AND id=${row.id}`
+      } catch {
+        // The failed object stays queued for retry; other users' files still get cleaned up.
+        failed = true
+      }
+    }
+    if (failed) throw new Error('Document cleanup pending.')
+  } finally { sweeping = false }
 }
 
 export function documentRouter(sql, storage = imageStore) {
