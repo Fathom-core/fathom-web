@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { VoiceConnection, VoiceContext, VoiceEvent, VoiceTransport, VoiceTurn } from './voice-transport'
 import { voiceAttachmentSource } from './voice-attachments'
 
-type Phase = 'connecting' | 'listening' | 'transcribing' | 'processing' | 'speaking' | 'error' | 'offline' | 'unavailable'
+type Phase = 'connecting' | 'listening' | 'transcribing' | 'processing' | 'speaking' | 'playback-blocked' | 'error' | 'offline' | 'unavailable'
 
 export default function useVoiceConnection(transport: VoiceTransport | undefined, microphone: MediaStream | null, online: boolean, context: VoiceContext, onTurn?: (turn: VoiceTurn) => void, nativeEnabled = false, nativeStarted = nativeEnabled) {
   const [phase, setPhase] = useState<Phase>('unavailable')
