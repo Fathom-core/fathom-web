@@ -70,6 +70,7 @@ export function ProviderSettings({ engine }: { engine: Engine }) {
   const [replace, setReplace] = useState<Connection>()
   const [remove, setRemove] = useState('')
   const [notice, setNotice] = useState('')
+  const [keyClearedAfterFailure, setKeyClearedAfterFailure] = useState(false)
   const evoChoice = !replace && detected === 'evomap'
   const provider = replace?.provider || (evoChoice ? chosen : detected || chosen)
   function clearKey() {
@@ -88,12 +89,15 @@ export function ProviderSettings({ engine }: { engine: Engine }) {
         const endpoint = new FormData(event.currentTarget).get('endpoint')
         clearKey()
         setNotice('')
+        setKeyClearedAfterFailure(false)
         const ok = await run(replace ? { action: 'replace', id: replace.id, key }
           : { action: 'connect', provider, key, ...(endpoint ? { endpoint: String(endpoint).trim() } : {}) })
         if (ok) {
           setNotice(provider === 'kitani' ? 'Catalog loaded. Kitani validates the key on your first chat request.' : replace ? 'Key replaced and models refreshed.' : 'Provider connected.')
           setReplace(undefined)
           choose('')
+        } else {
+          setKeyClearedAfterFailure(true)
         }
       }}>
         <label>{replace ? 'Replacement API key' : 'API key'}
@@ -103,6 +107,7 @@ export function ProviderSettings({ engine }: { engine: Engine }) {
               const value = event.target.value.trim()
               detect(identify(value))
               setHasKey(!!value)
+              setKeyClearedAfterFailure(false)
               choose('')
               setNotice('')
             }} />
@@ -134,7 +139,7 @@ export function ProviderSettings({ engine }: { engine: Engine }) {
           {replace && <button type="button" disabled={busy} onClick={() => { clearKey(); setReplace(undefined) }}>Cancel</button>}
         </div>
       </form>
-      {error ? <p role="alert">{error} <button disabled={busy} onClick={() => { setNotice(''); void run() }}>Reload connections</button></p>
+      {error ? <p role="alert">{error}{keyClearedAfterFailure && ' Your key was cleared for security. Paste it again, verify the selected provider, and retry.'} <button disabled={busy} onClick={() => { setNotice(''); setKeyClearedAfterFailure(false); void run() }}>Reload connections</button></p>
         : notice && <p role="status">{notice}</p>}
       {connections.map(c => <article key={c.id}>
         <strong>{providers[c.provider]} · {c.mask}</strong>
