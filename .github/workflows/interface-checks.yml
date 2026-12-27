@@ -17,3 +17,14 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: node --check server/index.mjs
+  document-runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build production Docker runtime
+        run: docker build --tag fathom-document-test .
+      - name: Run OCR with free-tier ceilings and no network
+        run: >-
+          docker run --rm --memory=512m --cpus=0.5 --network=none
+          --mount type=bind,source="${GITHUB_WORKSPACE}"/scripts/document-runtime-smoke.mjs,target=/app/runtime-smoke.mjs,readonly
+          --entrypoint node fathom-document-test /app/runtime-smoke.mjs

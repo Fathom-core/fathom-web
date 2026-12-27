@@ -13,6 +13,7 @@ const endpoint = '/api/documents/'
 export function useDocuments(key: string) {
   const {client} = useAccount()
   const cache = useRef(new Map<string,Draft[]>())
+  const queue = useRef<Promise<void>>(Promise.resolve())
   const [, refresh] = useState(0)
   const [selected, select] = useState<Preview>()
   const drafts = cache.current.get(key) || []
@@ -37,18 +38,30 @@ export function useDocuments(key: string) {
         item.status = event.loaded >= item.file.size ? 'Processing…' : 'Uploading '+Math.floor(100*event.loaded/item.file.size)+'%'
         refresh(v=>v+1)
       }
-      request.onloadend = () => {
-        if (request.status === 200 && request.response?.id) {
-          item.saved = request.response
-          item.status = 'Ready'
-        } else item.error = request.response?.error || 'Upload interrupted.'
-        refresh(v=>v+1)
-      }
-      request.send(item.file)
+      await new Promise<void>(resolve => {
+        request.onloadend = () => {
+          if (request.status === 200 && request.response?.id) {
+            item.saved = request.response
+            item.status = 'Ready'
+          } else item.error = request.response?.error || 'Upload interrupted.'
+          refresh(v=>v+1)
+          resolve()
+        }
+        request.send(item.file)
+      })
     } catch (e) {
       item.error = e instanceof Error ? e.message : 'Upload failed.'
       refresh(v=>v+1)
     }
+  }
+
+  function schedule(item: Draft) {
+    item.error = undefined
+    item.status = 'Waiting…'
+    refresh(v=>v+1)
+    queue.current = queue.current.catch(()=>{}).then(async()=> {
+      if (cache.current.get(key)?.includes(item)) await upload(item)
+    })
   }
 
   function add(files:File[]) {
@@ -60,7 +73,7 @@ export function useDocuments(key: string) {
       const item = {token:crypto.randomUUID(),file,status:'Waiting…'}
       next.push(item)
       update(next)
-      void upload(item)
+      schedule(item)
     }
     return ''
   }
@@ -72,7 +85,7 @@ export function useDocuments(key: string) {
   function cards(busy:boolean) {
     return drafts.length ? <div className="fc-docs">{drafts.map(d=><div key={d.token} className="fc-doc">
       <button disabled={!d.saved} onClick={()=>select(d.saved)}><FileText size={16}/><span>{d.file.name}<small role="status">{d.error || d.status}</small></span></button>
-      {d.error && <button disabled={busy} onClick={()=>void upload(d)}>Retry</button>}
+      {d.error && <button disabled={busy} onClick={()=>schedule(d)}>Retry</button>}
       <button disabled={busy} aria-label={'Remove '+d.file.name} onClick={()=>remove(d)}><X size={14}/></button>
     </div>)}</div> : null
   }

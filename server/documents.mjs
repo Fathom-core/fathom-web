@@ -9,10 +9,11 @@ import { imageStore } from './images.mjs'
 const key = (account, id) => 'documents/' + account + '/' + id
 const worker = fileURLToPath(new URL('./extract.py', import.meta.url))
 let busy = 0
+let uploadsBusy = 0
 
 export async function extract(name, body) {
   if (!Buffer.isBuffer(body) || !body.length || body.length > 4194304) throw new ChatError('Choose a nonempty file up to 4 MiB.', 413)
-  if (busy >= 6) throw new ChatError('Document processors busy. Retry shortly.', 429)
+  if (busy >= 1) throw new ChatError('Document processors busy. Retry shortly.', 429)
   busy++
   try {
     const result = await new Promise((resolve, reject) => {
@@ -43,7 +44,15 @@ export async function sweepDocuments(sql, storage = imageStore) {
 export function documentRouter(sql, storage = imageStore) {
   const router = express.Router()
   router.use((req,res,next) => req.accountId ? next() : res.sendStatus(401))
-  router.post('/', express.raw({ type:'application/octet-stream', limit:'4mb', inflate:false }), async (req,res) => {
+  router.post('/', (_req,res,next) => {
+    if (uploadsBusy >= 1) return next(new ChatError('Document processors busy. Retry shortly.', 429))
+    uploadsBusy++
+    let released = false
+    const release = () => { if (!released) { released = true; uploadsBusy-- } }
+    res.once('finish', release)
+    res.once('close', release)
+    next()
+  }, express.raw({ type:'application/octet-stream', limit:'4mb', inflate:false }), async (req,res) => {
     const user = req.accountId, id = randomUUID(), name = req.query.name
     if (typeof name !== 'string' || !/^[^\/\\\x00-\x1f]{1,145}\.[a-z0-9]{1,10}$/i.test(name))
       throw new ChatError('Use a short filename with a supported extension.')

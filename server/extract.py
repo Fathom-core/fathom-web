@@ -11,7 +11,7 @@ import sys
 import xml.etree.ElementTree as ET
 import zipfile
 
-resource.setrlimit(resource.RLIMIT_AS, (512 << 20, 512 << 20))
+resource.setrlimit(resource.RLIMIT_AS, (192 << 20, 192 << 20))
 resource.setrlimit(resource.RLIMIT_CPU, (20, 21))
 resource.setrlimit(resource.RLIMIT_FSIZE, (16 << 20, 16 << 20))
 chunks = []

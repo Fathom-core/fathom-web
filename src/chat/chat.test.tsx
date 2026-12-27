@@ -513,3 +513,29 @@ it('retries file uploads, retains cards through navigation and opens only verifi
   fireEvent.click(ref)
   expect(await screen.findByText('Verified excerpt')).toBeTruthy()
 })
+
+
+it('queues multiple documents instead of exhausting concurrent workers',async()=>{
+  await signedInChat()
+  type Request = {complete:()=>void}
+  const requests: Request[] = []
+  vi.stubGlobal('XMLHttpRequest', class {
+    upload = {}
+    onloadend = () => {}
+    open() {}
+    setRequestHeader() {}
+    send() {
+      requests.push({complete:()=>{
+        Object.assign(this,{status:200,response:{id:'doc'+requests.length,name:'file.txt',bytes:1}})
+        this.onloadend()
+      }})
+    }
+  })
+  fireEvent.change(document.querySelector('input[type=file]')!, {target:{files:[new File(['a'],'first.txt'),new File(['b'],'second.txt')]}})
+  await waitFor(()=>expect(requests.length).toBe(1))
+  expect(screen.getByText('Waiting…')).toBeTruthy()
+  requests[0].complete()
+  await waitFor(()=>expect(requests.length).toBe(2))
+  requests[1].complete()
+  await waitFor(()=>expect(screen.getAllByText('Ready')).toHaveLength(2))
+})

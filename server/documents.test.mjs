@@ -91,3 +91,10 @@ it.skipIf(!existsSync('/usr/bin/tesseract') || !existsSync('/usr/bin/pdftotext')
   expect(result[1].label).toBe('Page 2 · OCR')
   expect(result[1].text).toMatch(/Hello World/i)
 },20000)
+
+it('admits only one extraction worker on a memory-limited runtime',async()=>{
+  const first = extract('first.txt',Buffer.from('one'))
+  await expect(extract('second.txt',Buffer.from('two'))).rejects.toThrow(/processors busy/)
+  expect((await first)[0].text).toBe('one')
+  expect((await extract('second.txt',Buffer.from('two')))[0].text).toBe('two')
+})

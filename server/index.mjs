@@ -1,4 +1,6 @@
 import { documentRouter, sweepDocuments } from './documents.mjs';
+import { imageStore } from './images.mjs';
+import { accessSync, constants } from 'node:fs';
 import { accountMiddleware } from './auth.mjs';
 import { chatRouter } from './chats.mjs';
 import { searchEndpoint } from './web.mjs';
@@ -39,9 +41,35 @@ const preferences = z.strictObject({
   favoriteModels: z.array(z.string().max(160)).max(100),
 });
 const requireAccount = accountMiddleware(authUrl, jwks);
+function documentToolsReady() {
+  try {
+    for (const path of ['/usr/bin/python3','/usr/bin/pdfinfo','/usr/bin/pdftotext','/usr/bin/pdftoppm','/usr/bin/tesseract'])
+      accessSync(path, constants.X_OK);
+    imageStore(); // configuration only; not a remote R2 proof
+    return true;
+  } catch { return false; }
+}
+async function documentReadiness() {
+  if (!documentToolsReady()) return false;
+  try {
+    const [check] = await sql`SELECT
+      has_table_privilege(current_user, to_regclass('fathom_app.documents'), 'SELECT') AND
+      has_table_privilege(current_user, to_regclass('fathom_app.documents'), 'INSERT') AND
+      has_table_privilege(current_user, to_regclass('fathom_app.documents'), 'UPDATE') AND
+      has_table_privilege(current_user, to_regclass('fathom_app.documents'), 'DELETE') AND
+      has_table_privilege(current_user, to_regclass('fathom_app.document_deletions'), 'SELECT') AND
+      has_table_privilege(current_user, to_regclass('fathom_app.document_deletions'), 'INSERT') AND
+      has_table_privilege(current_user, to_regclass('fathom_app.document_deletions'), 'DELETE') AS ready`;
+    return check?.ready === true;
+  } catch { return false; }
+}
 app.get('/api/config', (_req, res) => res.json({ authUrl: authUrl.href, authEnabled: true, phase: 6, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, malibuLatencyTuning: true, modelGroups: process.env.FATHOM_MODEL_GROUPS !== 'off' }));
 app.get('/api/health', async (_req, res) => {
-  try { await sql`select 1 from fathom_app.user_preferences limit 1`; res.json({ status: 'ok', database: true, phase: 6, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, malibuLatencyTuning: true, modelGroups: process.env.FATHOM_MODEL_GROUPS !== 'off' }); }
+  try {
+    await sql`select 1 from fathom_app.user_preferences limit 1`;
+    const documentsReady = await documentReadiness();
+    const ready = process.env.DOCUMENT_RUNTIME_REQUIRED !== '1' || documentsReady;
+    res.status(ready ? 200 : 503).json({ status: ready ? 'ok' : 'unavailable', database: true, documentsReady, phase: 6, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, malibuLatencyTuning: true, modelGroups: process.env.FATHOM_MODEL_GROUPS !== 'off' }); }
   catch { res.status(503).json({ status: 'unavailable', database: false }); }
 });
 app.use('/api/documents', requireAccount, documentRouter(sql));
