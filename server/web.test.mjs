@@ -235,3 +235,49 @@ it('uses Tavily when configured, and never forwards its key to the model or page
     expect(JSON.stringify(denied)).not.toContain(searchKey)
   } finally { vi.unstubAllEnvs() }
 })
+
+it('prefetches explicit current news for a gateway which ignores native calls', async () => {
+  const read = reader()
+  const r = { ...route(read), provider: 'custom', model: { id: 'opaque-gateway', capabilities: [] } }
+  const history = [{ role: 'user', text: 'private previous message' }, { role: 'assistant', text: 'Old answer' },
+    { role: 'user', text: 'current news with sources' }]
+  const send = vi.fn(async () => answer())
+  const result = await Array.fromAsync(complete(r, contextFor(r, history), new AbortController().signal, send))
+  expect(result.map(e => e.activity?.at(-1).status || e)).toEqual(['running','done','Tuesday [1]'])
+  expect(result[1].citations).toEqual([{url, title:'Release'}])
+  expect(read).toHaveBeenCalledOnce()
+  expect(read.mock.calls[0][0].searchParams.get('q')).toBe('current news with sources')
+  const outgoing = send.mock.lastCall[2]
+  expect(outgoing.tools).toBeUndefined()
+  expect(outgoing.messages.at(-1).content).toContain('Backend retrieval evidence')
+  expect(outgoing.messages.at(-1).content).toContain('Tuesday')
+  expect(outgoing.messages[0].content).not.toContain('Tuesday')
+  expect(JSON.stringify(result)).not.toContain('private previous message')
+  expect(send).toHaveBeenCalledOnce()
+})
+
+it('grounds explicit search in Gemini and leaves native tools available for refinement', async () => {
+  const read = reader()
+  const r = { ...route(read,'gemini'), model: {id:'gemini-2.5-flash', capabilities:['GenerateContent','tools']} }
+  const send = vi.fn(async () => sse({ candidates: [{ content: { parts:[{ text:'Tuesday [1]' }] }, finishReason:'STOP' }] }))
+  const context = contextFor(r, [{ role:'user', text:'latest news with sources' }])
+  const events = await Array.fromAsync(complete(r,context,new AbortController().signal,send))
+  expect(events.at(-1)).toBe('Tuesday [1]')
+  const body = send.mock.lastCall[2]
+  expect(body.tools[0].functionDeclarations).toHaveLength(2)
+  expect(body.contents.at(-1).parts.at(-1).text).toContain('Backend retrieval evidence')
+  expect(JSON.stringify(body.systemInstruction)).not.toContain('Tuesday')
+})
+
+it('does not prefetch when web is off, for an ordinary prompt, or for sensitive queries', async () => {
+  const { explicitSearch } = await import('./native-tools.mjs')
+  for (const t of ['Explain what news is', 'Search my private password', 'Search this email me@example.org',
+    'Do not search the web', 'Search https://example.org/?token=abc', 'Latest news\nprivate notes', 'Search ' + 'a'.repeat(205)]) expect(explicitSearch(t)).toBeNull()
+  const read = reader()
+  const r = route(read)
+  delete r.web
+  const send = vi.fn(async () => answer())
+  await Array.fromAsync(complete(r,contextFor(r,[{role:'user',text:'current news with sources'}]),new AbortController().signal,send))
+  expect(read).not.toHaveBeenCalled()
+  expect(send.mock.lastCall[2].tools).toBeUndefined()
+})
