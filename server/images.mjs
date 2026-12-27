@@ -60,6 +60,8 @@ export async function requestImage(route, prompt, source, signal, send = postByt
   const model = route.model.id
   const key = route.credential()
   const headers = google ? { 'x-goog-api-key': key } : { Authorization: 'Bearer ' + key }
+  const clod = route.provider === 'clod'
+  if (clod) headers['X-Clod-Strict'] = 'true'
   const path = google ? '/models/' + model + ':generateContent' : source ? '/images/edits' : '/images/generations'
   let body
   if (google) {
@@ -70,11 +72,16 @@ export async function requestImage(route, prompt, source, signal, send = postByt
     const form = new FormData()
     form.set('model', model)
     form.set('prompt', prompt)
+    if (clod) {
+      form.set('n','1')
+      form.set('size','1024x1024')
+      form.set('response_format','b64_json')
+    }
     form.set('image', new Blob([source.bytes], { type: source.mime }), 'reference.' + source.mime.split('/')[1])
     const encoded = new Response(form)
     headers['Content-Type'] = encoded.headers.get('content-type')
     body = Buffer.from(await encoded.arrayBuffer())
-  } else body = JSON.stringify({ model, prompt, n: 1 })
+  } else body = JSON.stringify({ model, prompt, n: 1, ...(clod ? {size:'1024x1024',response_format:'b64_json'} : {}) })
   headers['Content-Type'] ??= 'application/json'
   signal.throwIfAborted()
   const response = await send(new URL(route.base + path), headers, body, signal)
@@ -85,6 +92,10 @@ export async function requestImage(route, prompt, source, signal, send = postByt
       : [402, 429].includes(status) ? 'Image provider quota or rate limit reached.'
       : [404, 405].includes(status) ? 'Image endpoint unavailable on this connection.'
       : 'Image request failed (HTTP ' + status + '). Check model, prompt and reference.')
+  }
+  if (clod && response.headers?.['x-clod-fallback']) {
+    response.destroy()
+    throw new ChatError('CLōD reported a provider-side fallback. Disable project fallback routing before retrying.')
   }
   const raw = await bounded(response, 24 * 1024 * 1024)
   let result

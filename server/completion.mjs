@@ -66,12 +66,18 @@ function malibuMode(route) {
     : { effort: 'low', cap: 2048 }
 }
 
+const clodFree = route => route.provider === 'clod' && route.model?.billing === 'free_allowance'
 export function contextFor(route, history) {
   const { model } = route
   const limit = parseInt(model.context, 10) || 0
-  const cap = malibuMode(route)?.cap ?? 4096
+  const cap = Math.min(clodFree(route) ? 2000 : malibuMode(route)?.cap ?? 4096,
+    route.provider === 'clod' && Number.isSafeInteger(model.maxOutput) && model.maxOutput > 0 ? model.maxOutput : Infinity)
   const output = limit ? Math.min(cap, Math.max(1, Math.floor(limit / 4))) : cap
-  const budget = limit ? limit - (route.provider === 'gemini' ? 0 : output) : 96000
+  const contextBudget = limit ? limit - (route.provider === 'gemini' ? 0 : output) : 96000
+  // Free text routes have documented 8000 input / 2000 output limits.
+  // A conservative byte estimate leaves headroom; only provider-side sandbox
+  // keys guarantee a $0 bill, particularly for image/tool tokenization.
+  const budget = clodFree(route) ? Math.min(contextBudget, 6000) : contextBudget
   const last = history.at(-1)
   const vision = visionSupport(model, route.provider)
   if (last.attachments?.length && vision === 'no') throw new ChatError('This model does not accept images. Choose a vision-capable model.')
@@ -127,6 +133,11 @@ export async function postBytes(url, headers, body, signal) {
 }
 
 function failure(status, detail = '') {
+  if (/human_check_required/i.test(detail)) return new ChatError('CLōD requires a one-time human check in its dashboard. Complete it there and retry manually.')
+  if (/free_allowance_unavailable/i.test(detail)) return new ChatError('CLōD free allowance is unavailable for this team. No paid fallback was attempted.')
+  if (/free_requests_exhausted/i.test(detail)) return new ChatError('CLōD daily free allowance exhausted. Wait for the provider reset at 00:00 UTC.')
+  if (/model_not_allowed|insufficient_scope|apikey_budget_exceeded|project_budget_exceeded/i.test(detail))
+    return new ChatError('Provider model or key permission/budget denied. Check your provider settings.')
   if (status === 402 || /insufficient_quota|credits?|budget_exceeded|billing|balance/i.test(detail))
     return new ChatError('Provider quota or credits exhausted. Check your account balance and limits.')
   if (status === 429) return new ChatError('Provider rate limit reached. Wait before retrying.')
@@ -182,6 +193,7 @@ export async function* complete(route, context, signal, send = post) {
   }
   const token = route.credential()
   const headers = gemini ? { 'x-goog-api-key': token } : { Authorization: 'Bearer ' + token }
+  if (provider === 'clod') headers['x-clod-api-version'] = '2'
   const tuned = malibuMode(route)
   if (tuned) {
     body.reasoning_effort = tuned.effort
@@ -217,7 +229,16 @@ export async function* complete(route, context, signal, send = post) {
   }
   for (let round = 0; round <= 3; round++) {
     signal?.throwIfAborted()
-    const batch = yield* streamRound({ url, headers, body: withSystemInstruction(body, gemini, layers), signal, send, gemini, messages, token })
+    const wire = withSystemInstruction(body, gemini, layers)
+    if (clodFree(route)) {
+      // Native web tool rounds can grow after initial context selection. Count
+      // encoded text/schema plus a conservative image token estimate; refuse
+      // over-budget rather than send a larger billed request.
+      const estimate = JSON.stringify(wire).replace(/data:image\/jpeg;base64,[A-Za-z0-9+/=]+/g, () => ' '.repeat(2048))
+      if (Buffer.byteLength(estimate) > 7600) throw new ChatError('CLōD free request context limit reached. Shorten the prompt or use fewer tools/attachments.')
+      wire.max_tokens = Math.min(wire.max_tokens, 2000)
+    }
+    const batch = yield* streamRound({ url, headers, body: wire, signal, send, gemini, messages, token, provider })
     if (!batch) return
     if (!route.web || !body.tools || batch.calls.length > remaining || round === 3)
       throw new ChatError('Web tool limit reached. Narrow your request.')
@@ -243,7 +264,7 @@ export async function* complete(route, context, signal, send = post) {
   }
 }
 
-async function* streamRound({ url, headers, body, signal, send, gemini, messages, token }) {
+async function* streamRound({ url, headers, body, signal, send, gemini, messages, token, provider }) {
   const collector = collectCalls(gemini)
   const response = await send(url, headers, { ...body }, signal)
   if (response.statusCode !== 200) {
@@ -258,6 +279,10 @@ async function* streamRound({ url, headers, body, signal, send, gemini, messages
     if (body.tools && [400, 404, 422].includes(response.statusCode) && /tools?|function.call/i.test(detail))
       throw new ChatError('This provider rejected native tools for the selected model. Switch models or turn Web off.')
     throw failure(response.statusCode, detail)
+  }
+  if (provider === 'clod' && response.headers?.['x-clod-fallback']) {
+    response.destroy()
+    throw new ChatError('CLōD reported a provider-side fallback. Disable project fallback routing and use a $0 sandbox key for free-only testing.')
   }
   let finish, emitted = false, buffer = '', content = ''
   // Hold back any prefix of the secret, including across SSE boundaries.

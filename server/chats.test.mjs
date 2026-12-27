@@ -89,6 +89,9 @@ beforeAll(async () => {
   ] : provider === 'malibu' ? [
     { id: 'glm-5.3-flash-free', capabilities: ['Input: text'], context: '32768' },
     { id: 'glm-5.3-flash-uncensored', capabilities: [], context: '' },
+  ] : provider === 'clod' ? [
+    { id:'clod/free', name:'Free chat', capabilities:['Input: text','Output: text'], context:'256000', billing:'free_allowance' },
+    { id:'clod/paid', name:'Metered chat', capabilities:['Input: text','Output: text'], context:'32768', billing:'metered' },
   ] : [
     { id: 'shared', capabilities: [], context: '' },
     { id: 'creator', capabilities: ['Endpoint: /images/generations', 'Endpoint: /images/edits'], context: '' },
@@ -568,4 +571,47 @@ it('binds document evidence to its account and conversation, then queues deleted
   expect((await call(authA,path)).status).toBe(404)
   await sweepDocuments(database,()=>storage)
   expect(objects.size).toBe(0)
+})
+
+it('uses the selected CLōD key and model, caps free requests, and rejects foreign-account access', async () => {
+  const key = 'clod_' + randomUUID()
+  expect((await call(authA,'/providers',{action:'connect',provider:'clod',key})).status).toBe(200)
+  const catalog = await (await call(authA,'/providers')).json()
+  const c = catalog.connections.find(c=>c.provider==='clod')
+  const free = c.models.find(m=>m.billing==='free_allowance')
+  try {
+    expect(JSON.stringify(catalog)).not.toContain(key)
+    const start = send.mock.calls.length
+    expect((await call(authB,'/chats/'+randomUUID()+'/turn',{...input(),model:free.ref})).status).toBe(422)
+    expect((await call(authA,'/chats/'+randomUUID()+'/turn',{...input(),model:free.ref,action:{type:'send',text:'a'.repeat(10000)}})).status).toBe(422)
+    expect(send.mock.calls.length).toBe(start)
+    mode='ok'
+    const frames = await events(authA,randomUUID(),{...input(),model:free.ref})
+    expect(frames.at(-1).reply.text).toBe('Hi 🌍!')
+    expect(send.mock.lastCall[0].href).toBe('https://api.clod.io/v1/chat/completions')
+    expect(send.mock.lastCall[1]).toMatchObject({Authorization:'Bearer '+key,'x-clod-api-version':'2'})
+    expect(send.mock.lastCall[2]).toMatchObject({model:'clod/free',max_tokens:2000})
+    expect(JSON.stringify(send.mock.lastCall[2])).not.toContain('fallback')
+    expect(send.mock.calls.length-start).toBe(1)
+    mode='denied'
+    const failed = await events(authA,randomUUID(),{...input(),model:free.ref})
+    expect(failed.at(-1).reply.state).toBe('error')
+    expect(send.mock.calls.length-start).toBe(2)
+  } finally {
+    mode='ok'
+    await call(authA,'/providers',{action:'remove',id:c.id})
+  }
+})
+
+it('reports CLōD free allowance errors and provider-side fallbacks without reissuing inference', async () => {
+  const route = {provider:'clod',base:'https://api.clod.io/v1',
+    model:{id:'clod/free',billing:'free_allowance',capabilities:['Input: text','Output: text'],context:'32768'},
+    credential:()=> 'mock-clod-key'}
+  const context = contextFor(route,[{role:'user',text:'Hello'}])
+  const deny = vi.fn(async()=>response([Buffer.from(JSON.stringify({error:{code:'free_requests_exhausted'}}))],429))
+  await expect(Array.fromAsync(complete(route,context,undefined,deny))).rejects.toThrow('daily free allowance exhausted')
+  expect(deny).toHaveBeenCalledTimes(1)
+  const fallback = vi.fn(async()=>Object.assign(response([Buffer.from(delta('ok')+'data: [DONE]\n\n')]),{headers:{'x-clod-fallback':'paid'}}))
+  await expect(Array.fromAsync(complete(route,context,undefined,fallback))).rejects.toThrow('provider-side fallback')
+  expect(fallback).toHaveBeenCalledTimes(1)
 })
