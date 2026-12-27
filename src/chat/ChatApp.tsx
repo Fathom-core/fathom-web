@@ -166,7 +166,7 @@ export default function ChatApp() {
     if (!chat) return
     const next = fn(chat)
     const patch: Record<string, unknown> = {}
-    for (const key of ['title', 'pinned', 'archived', 'model', 'projectId'] as const) {
+    for (const key of ['title', 'pinned', 'archived', 'model', 'projectId', 'reasoning'] as const) {
       if (next[key] !== chat[key]) patch[key] = next[key] ?? null
     }
     if (next.messages !== chat.messages && !next.messages.length) patch.clear = true
@@ -226,6 +226,7 @@ export default function ChatApp() {
       : editing ? { type: 'edit' as const, messageId: editing, text, images }
       : { type: 'send' as const, text, images }
     void historyApi.submit(conversation, imageMode ? imageModel : activeModel, action, newProjectId, {
+      reasoning: conversation?.reasoning || state.settings.reasoning,
       web: !imageMode && webEnabled,
       begin(cid, requestId) {
         // The preview is transient: the database remains authoritative. Do
@@ -243,7 +244,7 @@ export default function ChatApp() {
         }
         messages.push({ id: requestId, imageOperation: imageMode ? operation : undefined, role: 'assistant', text: '', state: 'streaming', at })
         setPendingView({ route, chat: { id: cid, title: sentDraft.trim().slice(0, 55) || 'Image attachment', updated: at,
-          model: activeModel, reasoning: 'Balanced', tools: [], ...conversation, messages } })
+          model: activeModel, reasoning: state.settings.reasoning, tools: [], ...conversation, messages } })
         if (!regenerate) {
           setDraft('')
           setFiles([])

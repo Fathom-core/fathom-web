@@ -54,10 +54,19 @@ export async function routeModel(sql, user, ref, operation) {
 
 // Keep complete pairs in chronological order. UTF-8 bytes are a conservative
 // estimate, not a tokenizer. The provider remains authoritative for limits.
+const tunedMalibu = route => route.provider === 'malibu' && route.model?.id === 'glm-5.3-flash-uncensored'
+function malibuMode(route) {
+  if (!tunedMalibu(route)) return null
+  return route.reasoning === 'Fast' ? { effort: 'none', cap: 1024 }
+    : route.reasoning === 'Deep' ? { effort: 'high', cap: 4096 }
+    : { effort: 'low', cap: 2048 }
+}
+
 export function contextFor(route, history) {
   const { model } = route
   const limit = parseInt(model.context, 10) || 0
-  const output = limit ? Math.min(4096, Math.max(1, Math.floor(limit / 4))) : 4096
+  const cap = malibuMode(route)?.cap ?? 4096
+  const output = limit ? Math.min(cap, Math.max(1, Math.floor(limit / 4))) : cap
   const budget = limit ? limit - (route.provider === 'gemini' ? 0 : output) : 96000
   const last = history.at(-1)
   const vision = visionSupport(model, route.provider)
@@ -164,6 +173,13 @@ export async function* complete(route, context, signal, send = post) {
   }
   const token = route.credential()
   const headers = gemini ? { 'x-goog-api-key': token } : { Authorization: 'Bearer ' + token }
+  const tuned = malibuMode(route)
+  if (tuned) {
+    body.reasoning_effort = tuned.effort
+    body.max_tokens = Math.min(output, tuned.cap)
+    // Same user-selected model, not fallback to a paid model.
+    headers['X-Malibu-Sort'] = 'throughput'
+  }
   let remaining = 4
   let budget = context.webBudget - 2048
   if (route.web) {
