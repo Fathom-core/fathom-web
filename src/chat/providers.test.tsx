@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, expect, it, vi } from 'vitest'
 import * as account from './account'
 import { ProviderSettings, useProviders } from './Providers'
+import ModelCatalogDropdown from './ModelCatalogDropdown'
 
 function Settings() {
   return <ProviderSettings engine={useProviders()} />
@@ -51,4 +52,33 @@ it('requires a destination for ambiguous keys and clears the password input on s
   })
   expect(input.value).toBe('')
   expect(request).toHaveBeenCalledTimes(3)
+})
+
+it('shows a platform model as the default for an account that has no personal provider key', async () => {
+  const client = { token: async () => ({ data: { token: 'session' } }) }
+  vi.spyOn(account, 'useAccount').mockReturnValue({
+    user: { id: 'tester', name: 'Tester', email: 'qa@example.test' },
+    client: client as unknown as ReturnType<typeof account.useAccount>['client'], preferences: null,
+  })
+  const model = { id: 'fathom-platform/kitani', ref: 'shared-ref', name: 'Kitani AI',
+    capabilities: ['Input: text','Output: text','No tools','No image generation'], context: '16384 context tokens',
+    group: {members:['first','second','third']}, platform: { daily:5,sharedDaily:190 } }
+  const catalog = { connections: [], platformModels:[{provider:'kitani',model}], defaultModel: '', favoriteModels: [] }
+  const request = vi.fn(async (_path: string, _options: RequestInit) => Response.json(catalog))
+  vi.stubGlobal('fetch', request)
+  const selected = vi.fn()
+  function Picker() {
+    const engine = useProviders()
+    return <ModelCatalogDropdown models={engine.catalogModels} query="" setQuery={vi.fn()}
+      activeModel={engine.defaultModel} favorites={[]} busy={engine.busy} working={false}
+      hasImages={false} onSelect={selected} onFavorite={vi.fn()} onConnect={vi.fn()} />
+  }
+  render(<Picker />)
+  const option = await screen.findByRole('button',{name:/Kitani AI, Kitani/})
+  await waitFor(() => expect(option.getAttribute('aria-pressed')).toBe('true'))
+  expect(option.textContent).toContain('Fathom free')
+  expect(option.textContent).toContain('5 requests/day per account')
+  expect(option.textContent).toContain('3 shared models')
+  fireEvent.click(option)
+  expect(selected).toHaveBeenCalledWith(model.ref)
 })

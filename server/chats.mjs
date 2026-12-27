@@ -2,6 +2,7 @@ import { imageStore, prepareImageJob, requestImage, saveImage, readImage, object
 import { createWeb, searchEndpoint, webAllowance } from './web.mjs'
 import { citationIcons } from './source-icons.mjs'
 import { toolSupport } from '../shared/chat-models.mjs'
+import { platformModels, reservePlatformUsage } from './platform-models.mjs'
 import { Router } from 'express'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
@@ -96,7 +97,7 @@ async function reserve(sql, user, chat, input) {
   if (!written.length) throw conflict()
 }
 
-export function chatRouter(sql, generate = complete, webFactory = createWeb, iconsFor = citationIcons, storage = imageStore, render = requestImage) {
+export function chatRouter(sql, generate = complete, webFactory = createWeb, iconsFor = citationIcons, storage = imageStore, render = requestImage, platform = platformModels) {
   const router = Router()
   const active = new Map()
   router.use((req, res, next) => req.accountId ? next() : res.sendStatus(401))
@@ -163,7 +164,7 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
   router.patch('/:id', async (req, res) => {
     const { revision, clear, ...values } = read(req.body, patch)
     const chat = await current(req, revision)
-    if (values.model) await routeModel(sql, req.accountId, values.model)
+    if (values.model) await routeModel(sql, req.accountId, values.model, undefined, undefined, platform)
     Object.assign(chat, values, { revision: randomUUID() })
     const previous = chat.messages
     if (clear) chat.messages = []
@@ -202,7 +203,7 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
       : action.type === 'edit' ? chat.messages.find(m => m.id === action.messageId && m.role === 'user') : null
     const route = await routeModel(sql, user, input.model, input.operation, {
       images: !!(action.images ?? target?.attachments)?.length, web: input.web, requestId: input.requestId,
-    })
+    }, platform)
     route.reasoning = chat.reasoning
     const previous = action.type === 'edit' ? chat.messages.slice() : []
     const controller = new AbortController()
@@ -234,6 +235,8 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
     const heartbeat = setInterval(() => emit({ ping: true }), 8000)
     try {
       signal.throwIfAborted()
+      if (route.platform && !await reservePlatformUsage(sql, user, route.platform))
+        throw new ChatError('Fathom free usage limit reached. Try again later; no paid route was used.')
       if (route.web && !await webAllowance(sql, user)) throw new ChatError('Hourly web limit reached. Turn off Web or try again next hour.')
       signal.throwIfAborted()
       if (input.operation) {

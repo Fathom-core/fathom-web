@@ -69,3 +69,58 @@ depends on the account and provider, and Fathom does not promise that a displaye
 route has quota left. These personal groups do not share keys with other users.
 Set `FATHOM_MODEL_GROUPS=off` to hide and disable the groups. No new migration or
 shared credit pool is required.
+
+### Optional platform-managed free preview (disabled by default)
+
+This is separate from the personal encrypted connections. Signed-in users can
+access it without a personal API key when an operator explicitly enables it.
+No personal key is reused, copied or shared. The API lists only enabled free
+group entries; the group selects one eligible member per account, without
+retrying denials or following a paid alternative. Final replies record the
+actual provider model. Initial preview supports text and ordinary chat only
+(no image input/generation or Web tools); prompts are processed by external
+providers and users should avoid confidential content.
+
+**Before activation:** Apply `migrations/006-platform-models.sql` to Neon and
+grant the existing runtime role SELECT, INSERT and UPDATE on
+`fathom_app.platform_model_usage`. Obtain written provider authorization
+specifically for a public third-party application using a shared free allowance.
+Do not assume personal free-tier terms permit this. Independently confirm a
+dedicated provider account and API key has a provider-enforced hard zero-dollar
+spending limit, verified free-text eligibility, and no automatic credit or paid
+fallback. If such a guarantee cannot be obtained, leave the provider disabled.
+The authorization environment variable is an operator attestation, not a grant
+from the provider or a replacement for its enforceable billing controls.
+Use separate, dedicated keys in Render backend environment variables, never
+Vercel frontend variables or a personal key from Neon.
+
+- Global: `FATHOM_PLATFORM_MODELS=on` (omitted/off disables all shared models).
+- Kitani: `FATHOM_PLATFORM_KITANI_API_KEY` and
+  `FATHOM_PLATFORM_KITANI_AUTHORIZATION=approved-zero-spend`.
+- Malibu: `FATHOM_PLATFORM_MALIBU_API_KEY` and
+  `FATHOM_PLATFORM_MALIBU_AUTHORIZATION=approved-zero-spend`.
+
+[Kitani Free tier](https://kitani.ai/docs/free-tier) documents 200 requests per
+UTC day/account and 20 per minute. Kitani's shared route is restricted to the
+three agreed Qwen IDs while listed in its live public catalog; its regular IDs
+do not themselves prove price or key eligibility, so verified zero-spend
+provider controls are mandatory. Requests also set a zero output-price ceiling.
+[Malibu Daily FREE Models](https://malibu.tech/docs/getting-started/daily-free-models)
+documents 25 requests/day for verified Test Drive accounts and no paid fallback
+on strict `-free` routes. Malibu requires the exact `glm-5.3-flash-free` route
+and authenticated `free_access` metadata indicating Test Drive/verified account;
+missing metadata hides the alias. The paid-alternative route is never called.
+A catalog's eligibility indication is not proof that quota remains.
+
+Fathom reserves each upstream attempt under one atomic, durable provider counter
+before any inference. Kitani: 190/day and 10 per fixed minute shared, 5/day per
+signed-in Fathom account. Malibu: 20/day and 2/minute shared, 2/day/account.
+Daily limits reset at midnight UTC. A failed or cancelled attempt consumes its
+reservation conservatively; no automatic retry, quota bypass, or key rotation.
+Provider limits still apply independently. Limits intentionally leave headroom.
+The database stores only bounded per-provider counters and daily account counts,
+no keys/prompts. Removing the global/per-provider flags immediately hides the
+group on next catalog load and rejects future requests; existing chats and
+personal connections remain. Do not enable publicly until provider permission,
+billing control verification, migration, and explicit production smoke-test
+approval are obtained.

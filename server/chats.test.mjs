@@ -13,12 +13,16 @@ import sharp from 'sharp'
 import { chatRouter } from './chats.mjs'
 import { complete, contextFor } from './completion.mjs'
 import { visionSupport } from '../shared/chat-models.mjs'
+import { createPlatformModels, reservePlatformUsage } from './platform-models.mjs'
 
 const protocol = await readFile('server/system_protocol.txt', 'utf8')
 const db = new PGlite()
 const alice = randomUUID(), bob = randomUUID(), secret = randomUUID()
 const origin = new URL('https://auth.example.test')
-let server, authA, authB, model, other, mode
+let server, authA, authB, model, other, mode, sql
+const platformEnv = {}
+const platformKey = randomUUID(), malibuPlatformKey = randomUUID()
+const platform = createPlatformModels({ env: platformEnv, load: async (_provider, _key, allowed) => allowed })
 const objects = new Map()
 const storage = vi.fn(async (method, key, signal, bytes) => {
   signal.throwIfAborted()
@@ -67,10 +71,10 @@ beforeAll(async () => {
   vi.stubEnv('PROVIDER_ENCRYPTION_KEY', randomBytes(32).toString('base64'))
   await db.exec('create schema neon_auth; create table neon_auth."user" (id uuid primary key)')
   await db.query('insert into neon_auth."user" values ($1), ($2)', [alice, bob])
-  for (const name of ['001-account-preferences', '002-provider-engine', '003-text-chat', '004-web-tools', '005-images'])
+  for (const name of ['001-account-preferences', '002-provider-engine', '003-text-chat', '004-web-tools', '005-images', '006-platform-models'])
     await db.exec(await readFile('migrations/' + name + '.sql', 'utf8'))
   await db.query('insert into fathom_app.user_preferences(user_id,preferences) values ($1,$2)', [alice, '{"instructions":"Concise"}'])
-  const sql = async (strings, ...args) => (await db.query(strings.reduce((s, v, i) => s + '$' + i + v), args)).rows
+  sql = async (strings, ...args) => (await db.query(strings.reduce((s, v, i) => s + '$' + i + v), args)).rows
   const { privateKey, publicKey } = await generateKeyPair('EdDSA')
   const token = subject => new SignJWT({}).setProtectedHeader({ alg: 'EdDSA' }).setSubject(subject)
     .setIssuer(origin.origin).setAudience(origin.origin).setIssuedAt().setExpirationTime('5m').sign(privateKey)
@@ -89,12 +93,12 @@ beforeAll(async () => {
   ] : [
     { id: 'shared', capabilities: [], context: '' },
     { id: 'creator', capabilities: ['Endpoint: /images/generations', 'Endpoint: /images/edits'], context: '' },
-  ]))
+  ], platform))
   app.use('/chats', chatRouter(sql, (route, context, signal) => complete(route, context, signal, send),
     prompt => createWeb(prompt, {
       resolve: async () => ({ address: '8.8.8.8', family: 4 }),
       read: async () => ({ body: JSON.stringify({ results: [{ title: 'Weather', url: 'https://weather.example.org/', content: 'private transient snippet' }] }) }),
-    }), iconsFor, () => storage, render))
+    }), iconsFor, () => storage, render, platform))
   server = app.listen(0, '127.0.0.1')
   await once(server, 'listening')
   for (const [provider, key] of [['evomap_gateway', secret], ['evomap', randomUUID()]]) {
@@ -537,5 +541,80 @@ it('offers personal model groups, routes a single permitted member and never ret
     mode = 'ok'
     vi.stubEnv('FATHOM_MODEL_GROUPS', '')
     await call(authA, '/providers', { action: 'remove', id: m.id })
+  }
+})
+
+it('serves dedicated shared free models without personal keys and enforces global and account quotas', async () => {
+  expect((await (await call(authB, '/providers')).json()).platformModels).toBeUndefined()
+  const config = {
+    FATHOM_PLATFORM_MODELS: 'on',
+    FATHOM_PLATFORM_KITANI_AUTHORIZATION: 'approved-zero-spend',
+    FATHOM_PLATFORM_KITANI_API_KEY: platformKey,
+    FATHOM_PLATFORM_MALIBU_AUTHORIZATION: 'approved-zero-spend',
+    FATHOM_PLATFORM_MALIBU_API_KEY: malibuPlatformKey,
+  }
+  Object.assign(platformEnv, config)
+  try {
+    const catalog = await (await call(authB, '/providers')).json()
+    expect(catalog.connections).toEqual([])
+    expect(JSON.stringify(catalog)).not.toContain(platformKey)
+    expect(JSON.stringify(catalog)).not.toContain(malibuPlatformKey)
+    const [kg, mg] = catalog.platformModels.map(c => c.model)
+    expect(kg.name).toBe('Kitani AI')
+    expect(kg.group.members).toHaveLength(3)
+    expect(mg.group.members).toEqual(['glm-5.3-flash-free'])
+    expect((await call(authB, '/providers', { action:'default', model:kg.ref })).status).toBe(200)
+    expect((await call(authB, '/providers', { action:'favorite', model:mg.ref, enabled:true })).status).toBe(200)
+    expect((await (await call(authB, '/providers')).json()).defaultModel).toBe(kg.ref)
+
+    const start = send.mock.calls.length
+    expect((await call('bad','/chats/' + randomUUID() + '/turn', { ...input(), model:kg.ref })).status).toBe(401)
+    expect((await call(authB,'/chats/' + randomUUID() + '/turn', { ...input(), model:kg.ref, web:true })).status).toBe(422)
+    expect(send.mock.calls.length).toBe(start)
+    for (mode of ['ok','denied','ok']) {
+      const frames = await events(authB, randomUUID(), { ...input(), model:kg.ref })
+      const actual = send.mock.lastCall[2].model
+      expect(kg.group.members).toContain(actual)
+      expect(frames.at(-1).reply.resolvedModel).toBe(actual)
+      expect(send.mock.lastCall[1].Authorization).toBe('Bearer ' + platformKey)
+      expect(send.mock.lastCall[2].max_tokens).toBe(1024)
+      expect(send.mock.lastCall[2].kitani).toEqual({max_price_per_million_output_tokens:0})
+      expect(JSON.stringify(frames)).not.toContain(platformKey)
+    }
+    expect(send.mock.calls.length - start).toBe(3)
+    expect(new Set(send.mock.calls.slice(start).map(c => c[2].model)).size).toBe(1)
+    mode = 'ok'
+    for (let i=0;i<3;i++) {
+      const before = send.mock.calls.length
+      const frames = await events(authB, randomUUID(), { ...input(), model:mg.ref })
+      if (i<2) {
+        expect(send.mock.calls.length - before).toBe(1)
+        expect(frames.at(-1).reply.resolvedModel).toBe('glm-5.3-flash-free')
+        expect(send.mock.lastCall[1].Authorization).toBe('Bearer ' + malibuPlatformKey)
+      } else {
+        expect(send.mock.calls.length - before).toBe(0)
+        expect(frames.at(-1).reply.error).toMatch(/free usage limit/)
+      }
+    }
+    const sharedRows = await db.query('select provider,day_count,minute_count from fathom_app.platform_model_usage order by provider')
+    expect(sharedRows.rows).toEqual([
+      {provider:'kitani', day_count:3, minute_count:3},
+      {provider:'malibu', day_count:2, minute_count:2},
+    ])
+    // Global limit applies across different accounts, and rolls over minutes.
+    const pool = {provider:'kitani', daily:4, minute:10, perUser:5}
+    const accepted = await Promise.all([alice,bob].map(user => reservePlatformUsage(sql,user,pool)))
+    expect(accepted.filter(Boolean)).toHaveLength(1)
+    expect(await reservePlatformUsage(sql,randomUUID(),pool)).toBe(false)
+    await db.query("update fathom_app.platform_model_usage set day_key=day_key-1,minute_key=now()-interval '2 minutes' where provider='kitani'")
+    expect(await reservePlatformUsage(sql,bob,pool)).toBe(true)
+    const rows = (await db.query("select day_count,minute_count,users from fathom_app.platform_model_usage where provider='kitani'")).rows
+    expect(rows[0]).toEqual({day_count:1,minute_count:1,users:{[bob]:1}})
+    delete platformEnv.FATHOM_PLATFORM_MODELS
+    expect((await (await call(authB, '/providers')).json()).platformModels).toBeUndefined()
+    expect((await call(authB,'/chats/' + randomUUID() + '/turn', { ...input(), model:kg.ref })).status).toBe(422)
+  } finally {
+    for (const key of Object.keys(config)) delete platformEnv[key]
+    mode = 'ok'
   }
 })

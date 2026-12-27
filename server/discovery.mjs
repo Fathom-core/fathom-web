@@ -250,3 +250,22 @@ export async function discover(provider, endpoint, key, send = request) {
     throw new ProviderError('Provider unavailable or returned invalid data. Retry later.')
   }
 }
+
+// Read only the live, canonical catalogs. Kitani's documented free tier uses
+// ordinary slugs on a verified zero-credit account; the operator must confirm
+// provider-enforced zero spend separately. Malibu's strict free routes require
+// documented authenticated eligibility metadata; never follow paid_alternative.
+export async function discoverPlatformFreeModels(provider, key, allowlist, send = request) {
+  if (!['kitani','malibu'].includes(provider)) return []
+  const result = await send(new URL(baseFor(provider) + '/models'), {
+    Authorization: 'Bearer ' + key, Accept: 'application/json',
+  }, AbortSignal.timeout(8000))
+  if (result.status !== 200 || !Array.isArray(result.body?.data)) return []
+  return result.body.data.filter(item => item && allowlist.includes(item.id) &&
+    item.active !== false && item.available !== false && item.routed !== false &&
+    item.provider_count !== 0 && (!item.modality || item.modality === 'text') &&
+    (!Array.isArray(item.output_modalities) || item.output_modalities.includes('text')) &&
+    (provider === 'kitani' || (item.id.endsWith('-free') &&
+      item.free_access?.min_tier === 'test_drive' &&
+      item.free_access?.requires === 'verified_account'))).map(item => item.id)
+}
