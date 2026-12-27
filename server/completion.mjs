@@ -264,6 +264,28 @@ export async function* complete(route, context, signal, send = post) {
   }
 }
 
+// CLōD documents x-clod-fallback as the served model ID. Some responses
+// carry this header even when the selected model served the request. Accept
+// identity, not the mere presence of a header; never choose another model.
+export function clodResponseIdentity(headers, requested) {
+  const fail = () => new ChatError('CLōD reported an unverified provider-side fallback. Disable project fallback routing and use a $0 sandbox key for free-only testing.')
+  const raw = headers?.['x-clod-fallback']
+  if (raw != null && typeof raw !== 'string') throw fail()
+  const value = raw?.trim()
+  let verified = !value || value === requested
+  // False-like values are not documented as model IDs. Only accept them
+  // after independent explicit response model metadata matches the request.
+  if (!verified && !['false', '0', 'none', 'null'].includes(value.toLowerCase())) throw fail()
+  return {
+    check(model) {
+      if (model == null) return
+      if (typeof model !== 'string' || model !== requested) throw fail()
+      verified = true
+    },
+    requireVerified() { if (!verified) throw fail() },
+  }
+}
+
 async function* streamRound({ url, headers, body, signal, send, gemini, messages, token, provider }) {
   const collector = collectCalls(gemini)
   const response = await send(url, headers, { ...body }, signal)
@@ -280,9 +302,10 @@ async function* streamRound({ url, headers, body, signal, send, gemini, messages
       throw new ChatError('This provider rejected native tools for the selected model. Switch models or turn Web off.')
     throw failure(response.statusCode, detail)
   }
-  if (provider === 'clod' && response.headers?.['x-clod-fallback']) {
-    response.destroy()
-    throw new ChatError('CLōD reported a provider-side fallback. Disable project fallback routing and use a $0 sandbox key for free-only testing.')
+  let identity
+  if (provider === 'clod') {
+    try { identity = clodResponseIdentity(response.headers, body.model) }
+    catch (error) { response.destroy(); throw error }
   }
   let finish, emitted = false, buffer = '', content = ''
   // Hold back any prefix of the secret, including across SSE boundaries.
@@ -290,9 +313,11 @@ async function* streamRound({ url, headers, body, signal, send, gemini, messages
     if (data.trim() === '[DONE]') { finish ??= 'stop'; break }
     const event = JSON.parse(data)
     if (event.error) throw failure(Number(event.error.code), JSON.stringify(event.error))
+    identity?.check(event.model)
     if (event.promptFeedback?.blockReason) throw new ChatError('Provider blocked this prompt.')
     const choice = gemini ? event.candidates?.[0] : event.choices?.[0]
     if (!choice || (choice.index ?? 0) !== 0) continue
+    if (choice.delta?.content || choice.delta?.tool_calls?.length) identity?.requireVerified()
     if (body.tools) {
       try { collector.ingest(choice) }
       catch { throw new ChatError('Invalid or oversized native tool request.') }
@@ -313,6 +338,7 @@ async function* streamRound({ url, headers, body, signal, send, gemini, messages
       buffer = buffer.slice(buffer.length - hold)
     }
   }
+  identity?.requireVerified()
   if (!finish) throw failure()
   if (buffer) { emitted = true; yield buffer }
   if (['MAX_TOKENS', 'length'].includes(finish)) throw new ChatError('Response stopped at the provider token limit.')

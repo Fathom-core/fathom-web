@@ -38,6 +38,7 @@ const send = vi.fn(async (_url, _headers, _body, signal) => {
     return response([Buffer.from('data: ' + JSON.stringify({ choices: [{ delta: { tool_calls }, finish_reason: 'tool_calls' }] }) + '\n\n')])
   }
   const chunks = Buffer.from(': keepalive\n\n' + delta('Hi 🌍') + delta('!') + 'data: [DONE]\n\n')
+  if (mode === 'clod-same-model') return Object.assign(response([chunks]), {headers:{'x-clod-fallback':_body.model}})
   if (mode === 'denied') return response(['policy denied'], 403)
   if (mode === 'limit') return response([secret + ' insufficient_quota'], 429)
   if (mode === 'broken') return response([Buffer.from(delta('Partial'))])
@@ -585,7 +586,7 @@ it('uses the selected CLōD key and model, caps free requests, and rejects forei
     expect((await call(authB,'/chats/'+randomUUID()+'/turn',{...input(),model:free.ref})).status).toBe(422)
     expect((await call(authA,'/chats/'+randomUUID()+'/turn',{...input(),model:free.ref,action:{type:'send',text:'a'.repeat(10000)}})).status).toBe(422)
     expect(send.mock.calls.length).toBe(start)
-    mode='ok'
+    mode='clod-same-model'
     const frames = await events(authA,randomUUID(),{...input(),model:free.ref})
     expect(frames.at(-1).reply.text).toBe('Hi 🌍!')
     expect(send.mock.lastCall[0].href).toBe('https://api.clod.io/v1/chat/completions')
@@ -614,4 +615,26 @@ it('reports CLōD free allowance errors and provider-side fallbacks without reis
   const fallback = vi.fn(async()=>Object.assign(response([Buffer.from(delta('ok')+'data: [DONE]\n\n')]),{headers:{'x-clod-fallback':'paid'}}))
   await expect(Array.fromAsync(complete(route,context,undefined,fallback))).rejects.toThrow('provider-side fallback')
   expect(fallback).toHaveBeenCalledTimes(1)
+})
+
+
+it('accepts only CLōD response identity matching the selected model and never retries', async () => {
+  const route = {provider:'clod',base:'https://api.clod.io/v1',
+    model:{id:'clod/free',billing:'free_allowance',capabilities:['Input: text','Output: text'],context:'32768'},
+    credential:()=> 'mock-clod-key'}
+  const context = contextFor(route,[{role:'user',text:'Hello'}])
+  for (const [header, model, allowed] of [
+    ['clod/free',undefined,true], ['clod/free','clod/free',true],
+    ['false','clod/free',true], ['0','clod/free',true], ['none','clod/free',true],
+    ['false',undefined,false], ['false','clod/paid',false], ['clod/paid','clod/free',false],
+    ['unknown','clod/free',false], ['clod/free','clod/paid',false], [undefined,'clod/paid',false],
+    [undefined,'clod/free',true], [undefined,undefined,true],
+  ]) {
+    const event = 'data: '+JSON.stringify({model, choices:[{delta:{content:'ok'}}]})+'\n\n'
+    const send = vi.fn(async()=>Object.assign(response([Buffer.from(event+'data: [DONE]\n\n')]),{headers:{'x-clod-fallback':header}}))
+    const stream = complete(route,context,undefined,send)
+    if (allowed) expect(await Array.fromAsync(stream)).toEqual(['ok'])
+    else await expect(stream.next()).rejects.toThrow('provider-side fallback')
+    expect(send).toHaveBeenCalledTimes(1)
+  }
 })
