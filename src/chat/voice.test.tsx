@@ -311,3 +311,96 @@ it('native microphone mute during a spoken response preserves the transport and 
   await waitFor(()=>expect(connection.setMicrophoneEnabled).toHaveBeenLastCalledWith(true))
   expect(transport.connect).toHaveBeenCalledTimes(1)
 })
+
+it('replays the same paid-provider audio after autoplay denial without another request and revokes on finish',async()=>{
+  const {playback}=await import('./speech')
+  const fetcher=vi.fn(async()=>new Response(new Uint8Array([1,2,3]),{headers:{'content-type':'audio/mpeg'}}))
+  vi.stubGlobal('fetch',fetcher)
+  const audioInstances:any[]=[]
+  vi.stubGlobal('Audio',class {
+    onended=()=>{}
+    onerror=()=>{}
+    src=''
+    volume=1
+    play=vi.fn().mockRejectedValueOnce(new DOMException('Tap to play','NotAllowedError')).mockResolvedValue(undefined)
+    pause=vi.fn()
+    removeAttribute=vi.fn()
+    constructor(){audioInstances.push(this)}
+  })
+  const notify=vi.fn()
+  const client={token:async()=>({data:{token:'test-only'}})} as never
+  const job=playback('Test response.',{client,settings:{...initialState().settings,synthesis:'test:model'}},notify)
+  await waitFor(()=>expect(notify).toHaveBeenCalledWith(true))
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(URL.revokeObjectURL).not.toHaveBeenCalled()
+  job.pause(false)
+  await waitFor(()=>expect(notify).toHaveBeenLastCalledWith(false))
+  expect(audioInstances[0].play).toHaveBeenCalledTimes(2)
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  audioInstances[0].onended()
+  await job.done
+  expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1)
+})
+
+it('cancels audio blocked by autoplay and revokes its object URL without refetch',async()=>{
+  const {playback}=await import('./speech')
+  const fetcher=vi.fn(async()=>new Response(new Uint8Array([1]),{headers:{'content-type':'audio/mpeg'}}))
+  vi.stubGlobal('fetch',fetcher)
+  vi.stubGlobal('Audio',class {
+    play=vi.fn().mockRejectedValue(new DOMException('Tap to play','NotAllowedError'))
+    pause=vi.fn()
+    removeAttribute=vi.fn()
+  })
+  const notify=vi.fn()
+  const client={token:async()=>({data:{token:'test-only'}})} as never
+  const job=playback('Test response.',{client,settings:{...initialState().settings,synthesis:'test:model'}},notify)
+  await waitFor(()=>expect(notify).toHaveBeenCalledWith(true))
+  job.stop()
+  await expect(job.done).rejects.toThrow('Playback stopped')
+  expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1)
+  expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
+it('offers a specific manual playback action in voice mode without reconnecting',async()=>{
+  const connection={setContext:vi.fn(async()=>{}),setMicrophoneEnabled:vi.fn(),setSpeakerMuted:vi.fn(),interrupt:vi.fn(),close:vi.fn(),resumeOutput:vi.fn()}
+  let event!:(e:VoiceEvent)=>void
+  const transport:VoiceTransport={connect:vi.fn(async input=>{event=input.onEvent;return connection})}
+  render(<VoiceMode {...props()} nativeRecognition transport={transport}/>)
+  fireEvent.click(button('Enable microphone'))
+  await waitFor(()=>expect(connection.setMicrophoneEnabled).toHaveBeenCalledWith(true))
+  act(()=>event({type:'phase',phase:'playback-blocked'}))
+  expect(screen.getByText('Audio ready to play')).toBeTruthy()
+  fireEvent.click(button('Enable playback'))
+  expect(connection.resumeOutput).toHaveBeenCalledTimes(1)
+  expect(transport.connect).toHaveBeenCalledTimes(1)
+})
+
+it('read-aloud shows Enable playback for blocked audio and uses the same downloaded result',async()=>{
+  const {useReader}=await import('./SpeechControls')
+  const fetcher=vi.fn(async()=>new Response(new Uint8Array([1]),{headers:{'content-type':'audio/mpeg'}}))
+  vi.stubGlobal('fetch',fetcher)
+  let audio:any
+  vi.stubGlobal('Audio',class {
+    onended=()=>{}
+    play=vi.fn().mockRejectedValueOnce(new DOMException('Tap to play','NotAllowedError')).mockResolvedValue(undefined)
+    pause=vi.fn()
+    removeAttribute=vi.fn()
+    constructor(){audio=this}
+  })
+  const client={token:async()=>({data:{token:'test-only'}})} as never
+  const fail=vi.fn()
+  function Reader(){
+    const reader=useReader({client,settings:{...initialState().settings,synthesis:'test:model'}},'/app',fail)
+    return <>{reader.controls('message','A short response')}</>
+  }
+  render(<Reader/>)
+  fireEvent.click(button('Read aloud'))
+  await screen.findByRole('button',{name:'Enable playback'})
+  fireEvent.click(button('Enable playback'))
+  await screen.findByRole('button',{name:'Pause reading'})
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(audio.play).toHaveBeenCalledTimes(2)
+  fireEvent.click(button('Stop reading'))
+  expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1)
+  expect(fail).not.toHaveBeenCalled()
+})
