@@ -8,7 +8,7 @@ export type VoiceContext = {
 }
 export type VoiceTurn = { id: string; user: string; assistant: string; attachmentIds?: readonly string[] }
 export type VoiceEvent =
-  | { type: 'phase'; phase: 'listening' | 'transcribing' | 'processing' | 'speaking' }
+  | { type: 'phase'; phase: 'listening' | 'transcribing' | 'processing' | 'speaking' | 'playback-blocked' }
   | { type: 'output'; stream: MediaStream | null }
   | { type: 'turn'; turn: VoiceTurn }
   | { type: 'failure'; message: string }
@@ -18,6 +18,7 @@ export type VoiceConnection = {
   setContext(context: VoiceContext): Promise<void>
   setMicrophoneEnabled(enabled: boolean): void
   finishInput?():void
+  resumeOutput?():void
   setSpeakerMuted?(value:boolean):void
   interrupt(): void
   close(): void

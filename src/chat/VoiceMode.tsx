@@ -169,6 +169,7 @@ export default function VoiceMode({ models, close, context, selectModel, favorit
 
   const mode = micState === 'requesting' || voice.phase === 'connecting' ? 'connecting'
     : micState === 'error' || voice.phase === 'error' ? 'error'
+    : transport && voice.phase === 'playback-blocked' ? 'playback-blocked'
     : micState === 'muted' && voice.phase!=='speaking' && voice.phase!=='processing' ? 'muted'
     : transport && voice.phase === 'speaking' ? 'speaking'
     : transport && voice.phase === 'transcribing' ? 'transcribing'
@@ -180,9 +181,9 @@ export default function VoiceMode({ models, close, context, selectModel, favorit
     idle: 'Ready when you are', connecting: micState === 'requesting' ? 'Allow microphone access' : 'Connecting to Fathom',
     listening: transport && voice.phase === 'listening' ? 'Listening' : 'Listening on this device',
     transcribing:'Transcribing…', input: 'You’re speaking', muted: 'Microphone muted', processing: 'Fathom is thinking',
-    speaking: 'Fathom is speaking', error: micState === 'error' ? 'Microphone unavailable' : 'Voice paused',
+    speaking: 'Fathom is speaking', 'playback-blocked':'Audio ready to play', error: micState === 'error' ? 'Microphone unavailable' : 'Voice paused',
   }[mode]
-  const detail = mic.error || voice.error || (!online
+  const detail = mic.error || voice.error || (voice.phase==='playback-blocked' ? 'Tap Enable playback. The generated audio is ready; this does not request it again.' : !online
     ? 'You’re offline. Local controls and attachments still work.'
     : !transport ? 'AI voice isn’t connected. Audio stays on this device.' : micState==='idle' ? 'Tap the mic to start. Speech is sent automatically. Selected providers may charge. Browser speech may use online services.' :
       context.attachments.length ? 'Draft attachments stay in the composer. Only speech is sent.' : 'Speak naturally. Fathom sends after a pause. Tap Interrupt to speak again.')
@@ -233,8 +234,9 @@ export default function VoiceMode({ models, close, context, selectModel, favorit
         <div className="fv-state" role="status"><span className="fv-indicator" />{headline}</div>
         <p>{detail}</p>
         {voice.phase === 'error' && transport && <button type="button" onClick={toggleMic}>Retry connection</button>}
-        {transport && voice.phase === "speaking" && <button type="button" onClick={() => voice.working.current?.interrupt()}>Interrupt response</button>}
+        {transport && (voice.phase === "speaking" || voice.phase==='playback-blocked') && <button type="button" onClick={() => voice.working.current?.interrupt()}>Interrupt response</button>}
         {voice.phase==='listening' && micState==='live' && voice.working.current?.finishInput && <button type="button" onClick={()=>voice.working.current?.finishInput?.()}>Finish turn</button>}
+        {voice.phase==='playback-blocked' && !speakerMuted && <button type="button" onClick={()=>voice.working.current?.resumeOutput?.()}>Enable playback</button>}
         {playBlocked && !speakerMuted && <button type="button" onClick={playOutput}>Enable audio playback</button>}
         {camera && <VoiceCamera close={closeCamera} capture={file => { setNotice(addFiles([file], true)); closeCamera() }} />}
         {activeFile && <Preview key={activeFile.id} file={activeFile} close={closePreview} />}
