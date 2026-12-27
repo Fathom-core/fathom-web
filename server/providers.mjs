@@ -3,7 +3,8 @@ import { Router } from 'express'
 import { z } from 'zod'
 import { providers } from '../shared/providers.mjs'
 import { baseFor, discover, ProviderError } from './discovery.mjs'
-import { catalogModels } from './model-groups.mjs'
+import { legacyModelGroup } from './model-groups.mjs'
+import { platformModels } from './platform-models.mjs'
 
 const key = z.string().trim().min(8).max(2048).regex(/^[!-~]+$/)
 const connection = { id: z.uuid() }
@@ -46,19 +47,27 @@ export function unseal(user, c) {
 }
 
 // Explicit output projection. Never spread stored connection objects into a response.
-function present({ connections, defaultModel, favoriteModels }) {
+function present({ connections, defaultModel, favoriteModels }, platformCatalog) {
+  const legacyModels = connections.flatMap(c => {
+    const model = legacyModelGroup(c)
+    return model ? [{provider: c.provider, model, mask: c.mask}] : []
+  })
   return {
     defaultModel, favoriteModels,
+    ...(legacyModels.length ? { legacyModels } : {}),
+    ...(platformCatalog.length ? { platformModels: platformCatalog } : {}),
     connections: connections.map(c => ({ id: c.id, provider: c.provider, endpoint: c.endpoint,
-      mask: c.mask, models: catalogModels(c), checkedAt: c.checkedAt })),
+      mask: c.mask, models: c.models, checkedAt: c.checkedAt })),
   }
 }
 
-async function apply(user, registry, input, load) {
+async function apply(user, registry, input, load, platformCatalog, platform) {
   const { connections } = registry
   const { action } = input
   if (action === 'default' || action === 'favorite') {
-    if (input.model && !connections.some(c => catalogModels(c).some(m => m.ref === input.model)))
+    const removeOldFavorite = action === 'favorite' && !input.enabled && registry.favoriteModels.includes(input.model)
+    if (input.model && !removeOldFavorite && !connections.some(c => c.models.some(m => m.ref === input.model)) &&
+        !platformCatalog.some(c => c.model.ref === input.model))
       throw new ProviderError('Model unavailable. Reload your connections.')
     if (action === 'default') registry.defaultModel = input.model
     else {
@@ -94,12 +103,12 @@ async function apply(user, registry, input, load) {
     }))
     c.checkedAt = new Date().toISOString()
   }
-  const refs = new Set(connections.flatMap(row => catalogModels(row).map(m => m.ref)))
-  registry.favoriteModels = registry.favoriteModels.filter(ref => refs.has(ref))
-  if (!refs.has(registry.defaultModel)) registry.defaultModel = ''
+  const refs = new Set(connections.flatMap(row => [...row.models.map(m => m.ref), legacyModelGroup(row)?.ref].filter(Boolean)))
+  registry.favoriteModels = registry.favoriteModels.filter(ref => refs.has(ref) || platform.known(ref))
+  if (!refs.has(registry.defaultModel) && !platform.known(registry.defaultModel)) registry.defaultModel = ''
 }
 
-export function providerRouter(sql, load = discover) {
+export function providerRouter(sql, load = discover, platform = platformModels) {
   const router = Router()
   router.route('/').get(handle).post(handle)
   async function handle(req, res) {
@@ -108,10 +117,11 @@ export function providerRouter(sql, load = discover) {
     try {
       const [row] = await sql`SELECT revision, registry FROM fathom_app.provider_accounts WHERE user_id = ${user}`
       const registry = row?.registry ?? { connections: [], favoriteModels: [], defaultModel: '' }
+      const platformCatalog = await platform.catalog()
       if (req.method === 'POST') {
         const parsed = command.safeParse(req.body)
         if (!parsed.success) throw new ProviderError('Select a provider and check your input.')
-        await apply(user, registry, parsed.data, load)
+        await apply(user, registry, parsed.data, load, platformCatalog, platform)
         const data = JSON.stringify(registry)
         if (Buffer.byteLength(data) > 3_000_000) throw new ProviderError('Combined catalog exceeds the account size limit.')
         // Compare-and-swap also prevents a slow reconnect from reviving a deleted key.
@@ -122,7 +132,7 @@ export function providerRouter(sql, load = discover) {
               VALUES (${user}, ${randomUUID()}, ${data}::jsonb) ON CONFLICT DO NOTHING RETURNING revision`
         if (!written.length) return res.status(409).json({ error: 'Connections changed elsewhere. Reload and retry.' })
       }
-      return res.json(present(registry))
+      return res.json(present(registry, platformCatalog))
     } catch (error) {
       if (error instanceof ProviderError) return res.status(422).json({ error: error.message })
       return res.status(503).json({ error: 'Provider storage unavailable. Check server configuration.' })

@@ -3,7 +3,8 @@ import { collectCalls, explicitSearch, nativeResults, nativeTools, webInstructio
 import { request } from 'node:https'
 import { baseFor, resolvePublic } from './discovery.mjs'
 import { unseal } from './providers.mjs'
-import { resolveGroup } from './model-groups.mjs'
+import { legacyModelGroup } from './model-groups.mjs'
+import { platformModels } from './platform-models.mjs'
 import { imageOperations, canChat, toolSupport, visionSupport } from '../shared/chat-models.mjs'
 
 // Load once from the backend deployment. Never derive this from a chat or summary.
@@ -33,15 +34,20 @@ export class ChatError extends Error {
   }
 }
 
-export async function routeModel(sql, user, ref, operation, options) {
+export async function routeModel(sql, user, ref, operation, options = {}, platform = platformModels) {
   const [row] = await sql`SELECT p.registry, u.preferences->>'instructions' AS instructions
-    FROM fathom_app.provider_accounts p LEFT JOIN fathom_app.user_preferences u ON u.user_id = p.user_id
-    WHERE p.user_id = ${user}`
-  for (const connection of row?.registry.connections ?? []) {
-    const group = resolveGroup(connection, ref, options)
-    const model = group ? group.model : connection.models.find(m => m.ref === ref)
-    if (group && operation) throw new ChatError('Choose a dedicated image generation model.')
-    if (group && !model) throw new ChatError('No model in this group supports the requested attachments or web tools.')
+    FROM (SELECT ${user}::uuid AS user_id) AS account
+    LEFT JOIN fathom_app.provider_accounts p ON p.user_id=account.user_id
+    LEFT JOIN fathom_app.user_preferences u ON u.user_id=account.user_id`
+  if (platform.known(ref)) {
+    const selected = await platform.resolve(ref, user, { ...options, operation })
+    if (!selected || selected.unavailable) throw new ChatError('This Fathom free model is unavailable, or does not support attachments, image generation or Web tools.')
+    return { ...selected, instructions: row?.instructions || '' }
+  }
+  for (const connection of row?.registry?.connections ?? []) {
+    if (legacyModelGroup(connection)?.ref === ref)
+      throw new ChatError('Personal model groups are retired. Choose an individual model from your provider before sending.')
+    const model = connection.models.find(m => m.ref === ref)
     if (!model) continue
     const { provider, endpoint } = connection
     if (operation && !imageOperations(model, provider)[operation])
@@ -50,7 +56,7 @@ export async function routeModel(sql, user, ref, operation, options) {
       throw new ChatError('Venice inference is unavailable. Check your balance or key spending limit, then refresh models.')
     if (!operation && !canChat(model, provider))
       throw new ChatError('This model does not support text chat. Choose a text model.')
-    return { provider, base: baseFor(provider, endpoint), model, group: group?.group, instructions: row.instructions || '',
+    return { provider, base: baseFor(provider, endpoint), model, instructions: row.instructions || '',
       credential: () => unseal(user, connection) }
   }
   throw new ChatError('Model unavailable. Check your provider connection and select a model.')
@@ -69,7 +75,7 @@ function malibuMode(route) {
 export function contextFor(route, history) {
   const { model } = route
   const limit = parseInt(model.context, 10) || 0
-  const cap = malibuMode(route)?.cap ?? 4096
+  const cap = route.platform ? 1024 : malibuMode(route)?.cap ?? 4096
   const output = limit ? Math.min(cap, Math.max(1, Math.floor(limit / 4))) : cap
   const budget = limit ? limit - (route.provider === 'gemini' ? 0 : output) : 96000
   const last = history.at(-1)
@@ -174,6 +180,11 @@ export async function* complete(route, context, signal, send = post) {
     model: model.id, stream: true,
     messages: messages.map(({role, content, images}) => ({ role, content: images?.length ? [{ type: 'text', text: content }, ...images.map(url => ({ type: 'image_url', image_url: { url } }))] : content })),
     [provider === 'openai' || provider === 'groq' || provider === 'venice' ? 'max_completion_tokens' : 'max_tokens']: output,
+  }
+  if (route.platform && provider === 'kitani') {
+    // Provider-side price ceiling is defense in depth. A dedicated
+    // provider-enforced zero-spend account is still mandatory.
+    body.kitani = { max_price_per_million_output_tokens: 0 }
   }
   const token = route.credential()
   const headers = gemini ? { 'x-goog-api-key': token } : { Authorization: 'Bearer ' + token }
