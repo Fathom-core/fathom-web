@@ -9,6 +9,7 @@ import { focusFromMetadata } from '../shared/chat-models.mjs'
 const bases = {
   gemini: 'https://generativelanguage.googleapis.com/v1beta',
   openai: 'https://api.openai.com/v1',
+  venice: 'https://api.venice.ai/api/v1',
   groq: 'https://api.groq.com/openai/v1',
   openrouter: 'https://openrouter.ai/api/v1',
   evomap: 'https://tokenhub.evomap.ai/v1',
@@ -165,12 +166,23 @@ export async function discover(provider, endpoint, key, send = request) {
   const gemini = provider === 'gemini'
   const url = new URL(base + (provider === 'openrouter' ? '/models/user' : '/models'))
   if (provider === 'openrouter') url.searchParams.set('output_modalities', 'all')
+  if (provider === 'venice') url.searchParams.set('type', 'text')
   const signal = AbortSignal.timeout(15000)
   const call = token => send(url, gemini ? { 'x-goog-api-key': token } : { Authorization: 'Bearer ' + token }, signal)
   try {
     // Public catalogs cannot prove a custom key is valid.
     if (provider === 'custom' && ![401, 403].includes((await call(randomUUID())).status))
       throw new ProviderError('Custom /models must reject invalid bearer tokens with 401 or 403.')
+    let inferenceAccess = true
+    if (provider === 'venice') {
+      // Venice's public model list cannot authenticate an API key. Check the
+      // documented authenticated, non-billable balance endpoint instead.
+      const result = await send(new URL(base + '/api_keys/rate_limits'), { Authorization: 'Bearer ' + key }, signal)
+      if ([401, 403].includes(result.status)) throw new ProviderError('Venice rejected the key or its permissions.')
+      if (result.status !== 200 || typeof result.body?.data?.accessPermitted !== 'boolean' || result.body.error)
+        throw new ProviderError('Could not verify the Venice API key. Retry later.')
+      inferenceAccess = result.body.data.accessPermitted
+    }
     const models = new Map()
     for (let page = 0; page < 20; page++) {
       const { status, body } = await call(key)
@@ -198,7 +210,20 @@ export async function discover(provider, endpoint, key, send = request) {
       if (status !== 200 || !Array.isArray(items) || body.error) throw new ProviderError('Could not retrieve an authenticated model list.')
       for (const item of items) {
         if (item.active === false) continue
-        const model = normalize(item, gemini, key, provider)
+        let entry = item
+        if (provider === 'venice') {
+          if (item.type !== 'text' || item.model_spec?.offline === true) continue
+          const spec = item.model_spec ?? {}
+          const c = spec.capabilities ?? {}
+          entry = {
+            id: item.id, name: spec.name || item.id, context_length: spec.availableContextTokens,
+            description: spec.description, output_modalities: ['text'],
+            supports_vision: c.supportsVision, supports_function_calling: c.supportsFunctionCalling,
+            capabilities: [c.supportsReasoning === true && 'Reasoning', c.optimizedForCode === true && 'Coding',
+              !inferenceAccess && 'No inference access'].filter(Boolean),
+          }
+        }
+        const model = normalize(entry, gemini, key, provider)
         models.set(model.id, model)
         if (models.size > 5000) throw new ProviderError('Catalog exceeds the model limit.')
       }

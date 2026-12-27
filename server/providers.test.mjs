@@ -192,3 +192,28 @@ it('normalizes negative tool capability flags without inferring support for unkn
   const models = await discover('groq', '', first, list)
   expect(models.map(m => m.capabilities)).toEqual([['No tools'],['Tool use'],[]])
 })
+
+it('verifies Venice keys separately from the public catalog without inference or charges', async () => {
+  const fixture = { id: 'demo-text-model', type: 'text', model_spec: {
+    name: 'Demo model', availableContextTokens: 1000000,
+    capabilities: { supportsFunctionCalling: true, supportsVision: true, supportsReasoning: true, optimizedForCode: true },
+  } }
+  const send = vi.fn(async (url, headers) => {
+    expect(url.origin).toBe('https://api.venice.ai')
+    expect(headers.Authorization).toBe('Bearer ' + first)
+    if (url.pathname.endsWith('/rate_limits')) return { status: 200, body: { data: { accessPermitted: true } } }
+    expect(url.pathname + url.search).toBe('/api/v1/models?type=text')
+    return { status: 200, body: { data: [fixture, { ...fixture, id: 'offline', model_spec: { offline:true } }, { ...fixture, id: 'video', type: 'video' }] } }
+  })
+  const [m] = await discover('venice', '', first, send)
+  expect(m).toMatchObject({ id: fixture.id, name: 'Demo model', context: '1000000 context tokens' })
+  expect(m.capabilities).toEqual(expect.arrayContaining(['Tool use', 'Vision', 'Reasoning', 'Coding', 'Output: text']))
+  expect(send).toHaveBeenCalledTimes(2)
+  const denied = vi.fn(async () => ({ status: 401 }))
+  await expect(discover('venice', '', first, denied)).rejects.toThrow('Venice rejected')
+  expect(denied).toHaveBeenCalledTimes(1)
+  const unfunded = await discover('venice', '', first, async url => url.pathname.endsWith('/rate_limits')
+    ? { status: 200, body: { data: { accessPermitted: false } } }
+    : { status: 200, body: { data: [fixture] } })
+  expect(unfunded[0].capabilities).toContain('No inference access')
+})

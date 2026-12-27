@@ -19,6 +19,9 @@ describe('universal model catalog', () => {
     expect(describeModel({id:'google/gemini-3.1-flash-lite',capabilities:[]},'openrouter')).toMatchObject({available:true,vision:'yes',imageGeneration:'no'})
     expect(describeModel({id:'evomap-deepseek-flash',capabilities:[]},'evomap_gateway')).toMatchObject({available:true,vision:'unknown',imageGeneration:'no',focus:['Coding','Reasoning']})
   })
+  it('keeps Venice models with unavailable inference disabled until refreshed', () => {
+    expect(describeModel({id:'demo-text',capabilities:['Output: text','Vision','Tool use','No inference access']},'venice')).toMatchObject({available:false,vision:'yes',imageGeneration:'no'})
+  })
   it('labels unknown capabilities honestly and avoids raw provider data in focus tags', () => {
     expect(describeModel({id:'mystery-9000',capabilities:[]},'custom')).toMatchObject({vision:'unknown',imageGeneration:'unknown',specialtiesReported:false})
     expect(focusFromMetadata('Well suited to coding, low latency, step-by-step reasoning. Secret abcdef.')).toEqual(['Coding','Reasoning','Fast responses'])

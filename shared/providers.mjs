@@ -7,6 +7,7 @@ export const providers = {
   agentrouter: 'AgentRouter',
   freeai: 'FreeAI (www.freeai.com)',
   openai: 'OpenAI',
+  venice: 'Venice AI',
   custom: 'Custom · OpenAI-compatible',
 }
 

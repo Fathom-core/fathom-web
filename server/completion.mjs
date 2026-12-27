@@ -42,6 +42,8 @@ export async function routeModel(sql, user, ref, operation) {
     const { provider, endpoint } = connection
     if (operation && !imageOperations(model, provider)[operation])
       throw new ChatError('This connection does not support the requested image operation.')
+    if (!operation && model.capabilities?.includes('No inference access'))
+      throw new ChatError('Venice inference is unavailable. Check your balance or key spending limit, then refresh models.')
     if (!operation && !canChat(model, provider))
       throw new ChatError('This model does not support text chat. Choose a text model.')
     return { provider, base: baseFor(provider, endpoint), model, instructions: row.instructions || '',
@@ -158,7 +160,7 @@ export async function* complete(route, context, signal, send = post) {
   } : {
     model: model.id, stream: true,
     messages: messages.map(({role, content, images}) => ({ role, content: images?.length ? [{ type: 'text', text: content }, ...images.map(url => ({ type: 'image_url', image_url: { url } }))] : content })),
-    [provider === 'openai' || provider === 'groq' ? 'max_completion_tokens' : 'max_tokens']: output,
+    [provider === 'openai' || provider === 'groq' || provider === 'venice' ? 'max_completion_tokens' : 'max_tokens']: output,
   }
   const token = route.credential()
   const headers = gemini ? { 'x-goog-api-key': token } : { Authorization: 'Bearer ' + token }

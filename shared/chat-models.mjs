@@ -24,7 +24,7 @@ export function canChat(model, provider) {
   const caps = capsOf(model)
   const id = model.category || model.id || ''
   const missing = (prefix, required) => caps.some(c => c.startsWith(prefix)) && !caps.includes(prefix + required)
-  return !imageFamily(model) &&
+  return !caps.includes('no inference access') && !imageFamily(model) &&
     !(caps.includes('endpoint: /images/edits') && !caps.includes('output: text')) &&
     !(imageGenerationSupport(model) === 'yes' && !caps.includes('output: text')) &&
     !(provider === 'gemini' && (!/^[\w.-]+$/.test(id) || !caps.includes('generatecontent'))) &&

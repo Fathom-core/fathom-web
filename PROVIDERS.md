@@ -18,6 +18,7 @@
 | EvoMap (TokenHub) | [TokenHub list models](https://tokenhub.evomap.ai/docs/list-models), GET tokenhub.evomap.ai/v1/models | 401 |
 | AgentRouter | [OpenAI-compatible base](https://github.com/agentrouter-org/docs/blob/main/en/kilocode.md), GET agentrouter.org/v1/models using the OpenAI contract | 401 unauthorized client. Client eligibility and authenticated discovery remain unverified. |
 | Free AI | [FreeAI.com](https://www.freeai.com/docs), GET www.freeai.com/api/v1/models | 401 |
+| Venice AI | [Key validation](https://docs.venice.ai/guides/getting-started/generating-api-key), GET api.venice.ai/api/v1/api_keys/rate_limits; [text catalog](https://docs.venice.ai/api-reference/endpoint/models/list), GET /models?type=text | Catalog public; no inference used |
 | OpenAI | [List models](https://developers.openai.com/api/reference/resources/models/methods/list), GET api.openai.com/v1/models | 401 |
 | Custom | Same OpenAI bearer and data[].id contract at a user-specified public HTTPS base plus /models. Must reject an invalid token with 401 or 403. | Simulated only |
 
@@ -40,3 +41,7 @@ The chat picker uses the authenticated catalog from every connection, including 
 Native image generators are searchable in the catalog. Select a supported one separately in [Image mode](IMAGES.md). Discovery never makes paid probes.
 
 Reference: [OpenRouter model catalog](https://openrouter.ai/docs/api_reference/models), [Gemini models](https://ai.google.dev/gemini-api/docs/models), [GLM-5.1](https://docs.z.ai/guides/llm/glm-5.1), [Claude model overview](https://platform.claude.com/docs/en/models/overview), [OpenAI GPT-5](https://developers.openai.com/api/docs/models/gpt-5), [Groq supported models](https://console.groq.com/docs/models), [Alibaba text and vision models](https://www.alibabacloud.com/help/en/model-studio/text-generation-model), [DeepSeek vision](https://api-docs.deepseek.com/guides/vision/), [Mistral vision](https://docs.mistral.ai/inference/conversations/vision).
+
+### Venice AI
+
+Paste an inference-only key and select Venice AI. The authenticated rate-limit endpoint validates it without inference. Text catalog metadata supplies tool, vision and reasoning flags. If Venice reports inference access is unavailable, models remain visible but disabled until reconnecting after funding or adjusting the key limit. The provider enforces model privacy permissions and billing. No model generation or billing changes are part of discovery.

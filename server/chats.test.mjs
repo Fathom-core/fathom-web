@@ -228,7 +228,7 @@ it.each([400, 401, 402, 403, 404, 429, 503])('sanitizes provider HTTP %i errors 
   expect(post).toHaveBeenCalledTimes(1)
 })
 
-it.each(['gemini', 'openai', 'groq', 'openrouter', 'agentrouter', 'freeai', 'custom', 'evomap', 'evomap_gateway'])(
+it.each(['gemini', 'openai', 'groq', 'openrouter', 'agentrouter', 'freeai', 'custom', 'evomap', 'evomap_gateway', 'venice'])(
   'preserves the full protocol at the exact %s input budget', async provider => {
     const gemini = provider === 'gemini'
     const instructions = 'Prefer concise answers.\nUse examples 🌍'

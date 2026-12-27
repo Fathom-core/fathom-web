@@ -129,6 +129,7 @@ export function ProviderSettings({ engine }: { engine: Engine }) {
       {connections.map(c => <article key={c.id}>
         <strong>{providers[c.provider]} · {c.mask}</strong>
         {c.endpoint && <small>{c.endpoint}</small>}
+        {c.provider === 'venice' && c.models.some(m => m.capabilities.includes('No inference access')) && <small>Key verified. Venice reports no inference access. Check balance or key limit, then reconnect.</small>}
         <small>{c.models.length} models · Last verified {new Date(c.checkedAt).toLocaleString()}</small>
         <div className="fc-inline-actions">
           {remove === c.id ? <>
