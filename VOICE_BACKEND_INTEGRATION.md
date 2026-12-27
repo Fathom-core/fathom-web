@@ -1,22 +1,31 @@
-# Fathom Voice Mode: service handoff
+# Phase 7 · Voice interaction
 
-## What works without a service
+## Using voice
 
-In `/app` or an existing chat, select **Start voice mode**. When the draft already has files, the same action is available beside the composer attachment and dictation buttons. The microphone button requests local capture; its subsequent taps enable or disable the audio tracks without ending the session. A Web Audio analyser drives the orb without connecting to the device output. The speaker controls a separate playback element and has nothing to play until a service connects. The camera uses a separate video-only stream.
+- **Dictate message** starts microphone capture with a timer and live level history. Stop to review and edit the transcript before sending. Cancel discards it. Browser recognition may finalize a phrase automatically.
+- **Read aloud** on a completed assistant reply supports pause, resume and stop. Markdown is parsed into readable text and split at paragraph and sentence boundaries. Long replies may require multiple synthesis calls.
+- **Start voice mode** opens the full voice panel. Sign in, select a chat model and enable the microphone. Pause after speaking or tap **Finish turn**. Voice mode submits each transcript automatically. The normal chat endpoint persists turns and returns the actual assistant reply. Playback finishes before listening restarts. Tap **Interrupt response** to cut playback short. Microphone mute discards the current recording. Speaker mute skips synthesis. **End** closes the session and returns to the saved chat. Backgrounding ends the session. The guest panel only provides local controls.
+- **Settings → Voice & audio** separates speech recognition, spoken responses, voice and volume. Save account settings to sync. Browser voices are device-specific. New attachments in the panel stay local to the composer. Send attachments through text chat. Existing conversation context still applies.
 
-Images and files are prepared locally and shown in Voice Mode and the current chat's composer. The browser never sends them from Voice Mode in the current build. A file stays in that draft when Voice Mode closes; draft bytes are not persisted after a reload or when navigating away. Voice Mode uses the chat's model registry and leaves unconnected entries disabled. The current registry has one selectable model and does not imply access to an AI voice service. No synthetic reply, transcript or playback sample is generated here.
+## Render and credentials
 
-## Connect a real service
+No new Render secrets, database migration, separate speech server, native audio packages or WebSockets are required. Use the existing Node 24 backend, Neon account settings, provider encryption key and HTTPS origin. Permit microphone access for the app origin. Forward authenticated POST requests under /api/speech including binary bodies up to 4 MiB, 45-second provider calls and binary MP3 responses. Avoid logging request bodies or authorization headers.
 
-Implement `VoiceTransport` in `src/chat/voice-transport.ts` and inject it into `VoiceMode` from the authenticated chat route. The adapter needs to provide the following:
+Browser recognition and speech synthesis are the defaults where supported. Browser speech services may process data online. If unavailable, explicitly choose a compatible connected model in Settings. Existing API keys stay encrypted in the provider registry. Refresh the model catalog if necessary. Speech operations resolve opaque references against the authenticated account on every call.
 
-| Responsibility | Contract |
-| --- | --- |
-| Authenticate and establish media | Create a short-lived conversation-scoped session server-side. Use WebRTC or appropriately encoded secure duplex streaming. `connect` receives the local microphone and an abort signal. Never embed provider credentials in the frontend. Only send media when voice is requested and honor disabled audio tracks. |
-| Recognize and generate speech | Run recognition, turn detection and speech synthesis through the real service. Emit listening, processing and speaking phases from actual events. Supply one playable remote audio stream with an `output` event; playback volume and mute stay client-side. |
-| Switch model and send context | Apply `setContext` in order and acknowledge changes before the next turn. Preserve the conversation ID and history. Expose real capabilities and supported models through the existing shared registry; reject unsupported model changes without silently switching. |
-| Handle attachments | Resolve local bytes via `getFile(attachment)`, not the private blob URL. Validate sizes, types, authorization and processing capabilities server-side. Deduplicate by attachment ID and preserve the attachment-to-turn relationship. Surface upload or processing failures; don't mark an attachment sent before acknowledgment. |
-| Persist the conversation | Wire `onTurn` into the authoritative chat store. Give each confirmed turn a stable server ID and reconcile it against existing messages (including after recovery). Route temporary chat data through the project's temporary-session rules. |
-| Interrupt and recover | Cancel generation and drain queued playback on `interrupt()`; emit the next true phase. Stop transmitting and release remote resources on abort or close. Reconnect using the latest context without resending acknowledged turns. Send a safe, user-facing failure message; distinguish offline, authentication expiry, rate limits and session closure. |
+| Operation | Supported connections | Request |
+| --- | --- | --- |
+| Recognition | OpenAI whisper-1, gpt-4o-transcribe, gpt-4o-mini-transcribe and dated variants of the GPT models. Groq whisper-large-v3 and whisper-large-v3-turbo | POST /api/speech/transcribe/:ref with application/octet-stream. The server uses multipart /audio/transcriptions. |
+| Synthesis | OpenAI tts-1, tts-1-hd and gpt-4o-mini-tts including dated mini variants | POST /api/speech/speak/:ref with JSON text and voice. The server requests MP3 from /audio/speech. |
+| Conversation | Selected text-capable chat model | Existing authenticated chat turn and stop endpoints |
 
-No paid providers, secrets, backend routes or production configuration are added by this change.
+Connected speech providers and chat models may charge separately. There are no paid discovery probes, automatic retries or automatic provider substitutions. Provider processing may already have started when cancelled. Fathom retains conversation text, without storing voice recordings or synthesized audio. Provider retention policies apply.
+
+## Limits and checks
+
+- Recording requires HTTPS or localhost, microphone permission and either browser recognition or MediaRecorder supporting WebM or MP4. The server also accepts WAV. Silence detection uses Web Audio. Use Finish turn when metering is unavailable. Individual recordings are limited to 60 seconds. An unattended voice-mode timeout discards the clip.
+- One concurrent request per operation per account on each backend instance. Synthesis requests are limited to 1,500 characters and 8 MB of output. Check browser playback permissions if the OS blocks automatic audio. Use Read aloud on the saved reply after enabling playback.
+- Run `npm ci`, `npm test`, `npm run build` and `node --check server/index.mjs`. Set `TEST_VOICE_WAV` to an absolute local WAV path to exercise multipart byte preservation with a recorded clip. The suite uses mock provider responses and test accounts. It does not measure transcription accuracy.
+- For browser verification, run Chromium with a fake audio capture device backed by a recorded WAV. Mock auth, provider catalog, speech and chat responses locally. Verify an editable transcript, automatic end of turn, saved chat ID, MP3 playback and return to listening. Test permission denial, disconnect, mute, interruption and exit on target hardware before release.
+
+Provider references include [OpenAI transcription](https://developers.openai.com/api/docs/guides/speech-to-text), [OpenAI synthesis](https://developers.openai.com/api/docs/guides/text-to-speech) and [Groq transcription](https://console.groq.com/docs/speech-to-text).

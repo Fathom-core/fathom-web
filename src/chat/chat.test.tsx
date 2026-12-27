@@ -544,3 +544,77 @@ it('queues multiple documents instead of exhausting concurrent workers',async()=
   await waitFor(()=>expect(screen.getAllByText('Ready')).toHaveLength(2))
   expect(urls).toEqual(['/api/documents?name=first.txt','/api/documents?name=second.txt'])
 })
+
+function speechBrowser() {
+  const track = Object.assign(new EventTarget(), {enabled:true,readyState:'live',stop:vi.fn()})
+  const stream = {getAudioTracks:()=>[track],getTracks:()=>[track]}
+  Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:async()=>stream}})
+  const sessions:Recognition[] = []
+  class Recognition {
+    start(){sessions.push(this)}
+    stop(){this.finish('Front center')}
+    abort=vi.fn()
+    onresult!:(event:unknown)=>void
+    onend!:()=>void
+    finish(transcript:string){this.onresult({results:[[{transcript}]]}); this.onend()}
+  }
+  const synth = {getVoices:()=>[],speak:vi.fn(),cancel:vi.fn(),pause:vi.fn(),resume:vi.fn()}
+  vi.stubGlobal('SpeechRecognition',Recognition)
+  vi.stubGlobal('speechSynthesis',synth)
+  vi.stubGlobal('SpeechSynthesisUtterance',class { constructor(public text:string){} })
+  return {track,sessions,synth}
+}
+
+it('keeps dictated text editable, cancels safely and controls Markdown-free playback',async()=>{
+  const {sessions,synth} = speechBrowser()
+  const {fetcher} = await signedInChat()
+  const button = (name:string)=>screen.getByRole('button',{name})
+  fireEvent.click(button('Dictate message'))
+  await waitFor(()=>expect(sessions.length).toBe(1))
+  fireEvent.click(button('Cancel recording'))
+  expect(sessions[0].abort).toHaveBeenCalled()
+  fireEvent.click(button('Dictate message'))
+  await waitFor(()=>expect(sessions.length).toBe(2))
+  fireEvent.click(button('Stop recording'))
+  const box = await screen.findByDisplayValue('Front center')
+  expect(fetcher.mock.calls.some(([url])=>url.endsWith('/turn'))).toBe(false)
+  fireEvent.change(box,{target:{value:'Edited transcript'}})
+  fireEvent.click(screen.getByTitle('Send'))
+  fireEvent.click(await screen.findByRole('button',{name:'Read aloud'}))
+  expect(synth.speak.mock.lastCall![0].text).toBe('Actual result')
+  fireEvent.click(button('Pause reading'))
+  fireEvent.click(button('Resume reading'))
+  fireEvent.click(button('Stop reading'))
+  expect(synth.pause).toHaveBeenCalled()
+  expect(synth.resume).toHaveBeenCalled()
+  expect(synth.cancel).toHaveBeenCalled()
+  Reflect.deleteProperty(navigator,'mediaDevices')
+})
+
+it('loops real chat submissions into one saved conversation, interrupts and releases the microphone',async()=>{
+  const {sessions,synth,track} = speechBrowser()
+  const {fetcher} = await signedInChat()
+  const click = (name:string)=>fireEvent.click(screen.getByRole('button',{name}))
+  click('Start voice mode')
+  click('Enable microphone')
+  await waitFor(()=>expect(sessions.length).toBe(1))
+  click('Finish turn')
+  await waitFor(()=>expect(synth.speak).toHaveBeenCalledTimes(1))
+  click('Interrupt response')
+  await waitFor(()=>expect(sessions.length).toBe(2))
+  click('Finish turn')
+  await waitFor(()=>expect(synth.speak).toHaveBeenCalledTimes(2))
+  synth.speak.mock.lastCall![0].onend()
+  await waitFor(()=>expect(sessions.length).toBe(3))
+  click('Mute microphone')
+  expect(sessions[2].abort).toHaveBeenCalled()
+  click('End voice session')
+  const turns = fetcher.mock.calls.filter(([url])=>url.endsWith('/turn'))
+  expect(turns.length).toBe(2)
+  expect(turns[0][0]).toBe(turns[1][0])
+  expect(JSON.parse(String(turns[1][1].body))).toMatchObject({revision:'rev',model:'connected',action:{type:'send',text:'Front center'}})
+  expect(location.pathname).toBe('/app/chat/'+turns[0][0].split('/')[3])
+  expect(track.stop).toHaveBeenCalled()
+  expect(screen.getByText('result')).toBeTruthy()
+  Reflect.deleteProperty(navigator,'mediaDevices')
+})
