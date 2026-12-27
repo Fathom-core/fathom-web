@@ -41,6 +41,31 @@ export async function sweepDocuments(sql, storage = imageStore) {
   }
 }
 
+// Once a PUT succeeds, keep its metadata durable until it can be
+// reclaimed. A canceled upload cannot reveal its generated id to the client;
+// remove only this unclaimed document and let the existing deletion queue
+// retry object-store cleanup. Normal replies never delete staged files.
+export async function persistStagedDocument(sql,store,user,id,name,body,chunks,disconnected) {
+  if(disconnected()) return false
+  try {
+    await store('PUT',key(user,id),AbortSignal.timeout(30000),body,'application/octet-stream',name)
+    await sql`INSERT INTO fathom_app.documents(user_id,id,name,bytes,chunks)
+      VALUES(${user},${id},${name},${body.length},${JSON.stringify(chunks)}::jsonb)`
+  } catch(err) {
+    // A network failure can leave a partially accepted PUT or insert.
+    // Reclaim this exact unclaimed id and queue the object for retry.
+    await sql`DELETE FROM fathom_app.documents WHERE user_id=${user} AND id=${id} AND chat_id IS NULL`.catch(()=>{})
+    await sql`INSERT INTO fathom_app.document_deletions(user_id,id) VALUES(${user},${id}) ON CONFLICT DO NOTHING`.catch(()=>{})
+    await store('DELETE',key(user,id),AbortSignal.timeout(10000)).catch(()=>{})
+    throw err
+  }
+  if(disconnected()) {
+    await sql`DELETE FROM fathom_app.documents WHERE user_id=${user} AND id=${id} AND chat_id IS NULL`
+    return false
+  }
+  return true
+}
+
 export function documentRouter(sql, storage = imageStore) {
   const router = express.Router()
   router.use((req,res,next) => req.accountId ? next() : res.sendStatus(401))
@@ -60,14 +85,8 @@ export function documentRouter(sql, storage = imageStore) {
     if (res.destroyed) return
     const store = storage()
     const bytes = req.body.length
-    await store('PUT', key(user,id), AbortSignal.timeout(30000), req.body, 'application/octet-stream', name)
-    try {
-      await sql`INSERT INTO fathom_app.documents(user_id,id,name,bytes,chunks)
-        VALUES(${user},${id},${name},${bytes},${JSON.stringify(chunks)}::jsonb)`
-    } catch (err) {
-      await store('DELETE', key(user,id), AbortSignal.timeout(10000))
-      throw err
-    }
+    const saved=await persistStagedDocument(sql,store,user,id,name,req.body,chunks,()=>res.destroyed)
+    if(!saved)return
     res.json({ id, name, bytes })
   })
   router.param('id', (_req,_res,next,id) => next(z.uuid().safeParse(id).success ? undefined : new ChatError('Invalid file ID.',400)))
@@ -87,6 +106,7 @@ export function documentRouter(sql, storage = imageStore) {
     res.sendStatus(rows.length ? 204 : 404)
   })
   router.use((err,_req,res,_next) => {
+    if(res.destroyed)return
     if (err.status === 413) return res.status(413).json({error:'Maximum file size is 4 MiB.'})
     if (err instanceof ChatError && err.status !== 503) return res.status(err.status).json({error:err.message})
     res.status(503).json({error:'Document service unavailable. Check private storage and database configuration.'})
