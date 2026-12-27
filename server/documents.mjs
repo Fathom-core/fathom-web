@@ -10,6 +10,7 @@ const key = (account, id) => 'documents/' + account + '/' + id
 const worker = fileURLToPath(new URL('./extract.py', import.meta.url))
 let busy = 0
 let uploadsBusy = 0
+let sweeping = false
 
 export async function extract(name, body) {
   if (!Buffer.isBuffer(body) || !body.length || body.length > 4194304) throw new ChatError('Choose a nonempty file up to 4 MiB.', 413)
@@ -33,12 +34,50 @@ export async function extract(name, body) {
 }
 
 export async function sweepDocuments(sql, storage = imageStore) {
-  await sql`DELETE FROM fathom_app.documents WHERE chat_id IS NULL AND created_at < now()-interval '24 hours'`
-  const rows = await sql`SELECT * FROM fathom_app.document_deletions LIMIT 50`
-  for (const row of rows) {
-    await storage()('DELETE', key(row.user_id, row.id), AbortSignal.timeout(10000))
-    await sql`DELETE FROM fathom_app.document_deletions WHERE user_id=${row.user_id} AND id=${row.id}`
+  if (sweeping) return
+  sweeping = true
+  try {
+    await sql`DELETE FROM fathom_app.documents WHERE chat_id IS NULL AND created_at < now()-interval '24 hours'`
+    const rows = await sql`SELECT * FROM fathom_app.document_deletions LIMIT 50`
+    if (!rows.length) return
+    const store = storage()
+    let failed = false
+    for (const row of rows) {
+      try {
+        await store('DELETE', key(row.user_id, row.id), AbortSignal.timeout(10000))
+        await sql`DELETE FROM fathom_app.document_deletions WHERE user_id=${row.user_id} AND id=${row.id}`
+      } catch {
+        // The failed object stays queued for retry; other users' files still get cleaned up.
+        failed = true
+      }
+    }
+    if (failed) throw new Error('Document cleanup pending.')
+  } finally { sweeping = false }
+}
+
+// Once a PUT succeeds, keep its metadata durable until it can be
+// reclaimed. A canceled upload cannot reveal its generated id to the client;
+// remove only this unclaimed document and let the existing deletion queue
+// retry object-store cleanup. Normal replies never delete staged files.
+export async function persistStagedDocument(sql,store,user,id,name,body,chunks,disconnected) {
+  if(disconnected()) return false
+  try {
+    await store('PUT',key(user,id),AbortSignal.timeout(30000),body,'application/octet-stream',name)
+    await sql`INSERT INTO fathom_app.documents(user_id,id,name,bytes,chunks)
+      VALUES(${user},${id},${name},${body.length},${JSON.stringify(chunks)}::jsonb)`
+  } catch(err) {
+    // A network failure can leave a partially accepted PUT or insert.
+    // Reclaim this exact unclaimed id and queue the object for retry.
+    await sql`DELETE FROM fathom_app.documents WHERE user_id=${user} AND id=${id} AND chat_id IS NULL`.catch(()=>{})
+    await sql`INSERT INTO fathom_app.document_deletions(user_id,id) VALUES(${user},${id}) ON CONFLICT DO NOTHING`.catch(()=>{})
+    await store('DELETE',key(user,id),AbortSignal.timeout(10000)).catch(()=>{})
+    throw err
   }
+  if(disconnected()) {
+    await sql`DELETE FROM fathom_app.documents WHERE user_id=${user} AND id=${id} AND chat_id IS NULL`
+    return false
+  }
+  return true
 }
 
 export function documentRouter(sql, storage = imageStore) {
@@ -60,14 +99,8 @@ export function documentRouter(sql, storage = imageStore) {
     if (res.destroyed) return
     const store = storage()
     const bytes = req.body.length
-    await store('PUT', key(user,id), AbortSignal.timeout(30000), req.body, 'application/octet-stream', name)
-    try {
-      await sql`INSERT INTO fathom_app.documents(user_id,id,name,bytes,chunks)
-        VALUES(${user},${id},${name},${bytes},${JSON.stringify(chunks)}::jsonb)`
-    } catch (err) {
-      await store('DELETE', key(user,id), AbortSignal.timeout(10000))
-      throw err
-    }
+    const saved=await persistStagedDocument(sql,store,user,id,name,req.body,chunks,()=>res.destroyed)
+    if(!saved)return
     res.json({ id, name, bytes })
   })
   router.param('id', (_req,_res,next,id) => next(z.uuid().safeParse(id).success ? undefined : new ChatError('Invalid file ID.',400)))
@@ -87,6 +120,7 @@ export function documentRouter(sql, storage = imageStore) {
     res.sendStatus(rows.length ? 204 : 404)
   })
   router.use((err,_req,res,_next) => {
+    if(res.destroyed)return
     if (err.status === 413) return res.status(413).json({error:'Maximum file size is 4 MiB.'})
     if (err instanceof ChatError && err.status !== 503) return res.status(err.status).json({error:err.message})
     res.status(503).json({error:'Document service unavailable. Check private storage and database configuration.'})

@@ -23,7 +23,7 @@ const protocol = await readFile('server/system_protocol.txt', 'utf8')
 const db = new PGlite()
 const alice = randomUUID(), bob = randomUUID(), secret = randomUUID()
 const origin = new URL('https://auth.example.test')
-let secondDevice, database, server, authA, authB, model, other, mode
+let secondDevice, database, server, authA, authB, model, other, mode, sqlBarrier
 const objects = new Map()
 const storage = vi.fn(async (method, key, signal, bytes) => {
   if (method === 'SIGN') return 'https://bucket.test/signed'
@@ -77,7 +77,16 @@ beforeAll(async () => {
   for (const name of ['001-account-preferences', '002-provider-engine', '003-text-chat', '004-web-tools', '005-images', '006-documents', '007-memory'])
     await db.exec(await readFile('migrations/' + name + '.sql', 'utf8'))
   await db.query('insert into fathom_app.user_preferences(user_id,preferences) values ($1,$2)', [alice, '{"instructions":"Concise"}'])
-  const sql = database = async (strings, ...args) => (await db.query(strings.reduce((s, v, i) => s + '$' + i + v), args)).rows
+  const sql = database = async (strings, ...args) => {
+    const query = strings.reduce((s, v, i) => s + '$' + i + v)
+    if (sqlBarrier?.match(query, args)) {
+      const barrier = sqlBarrier
+      sqlBarrier = undefined
+      barrier.entered.resolve()
+      await barrier.release.promise
+    }
+    return (await db.query(query, args)).rows
+  }
   const { privateKey, publicKey } = await generateKeyPair('EdDSA')
   const token = subject => new SignJWT({}).setJti(randomUUID()).setProtectedHeader({ alg: 'EdDSA' }).setSubject(subject)
     .setIssuer(origin.origin).setAudience(origin.origin).setIssuedAt().setExpirationTime('5m').sign(privateKey)
@@ -768,4 +777,33 @@ it('uses only explicit speech capabilities and owner credentials for transcripti
   audioSend.mockResolvedValueOnce(response([key],429))
   expect((await (await speak()).text())).toContain('rate limit')
   expect(audioSend).toHaveBeenCalledTimes(3)
+})
+
+it('stops a generation during preflight, memory recall or reservation without contacting the provider', async () => {
+  mode = ''
+  for (const stage of ['provider', 'memory', 'reservation']) {
+    const id = randomUUID(), turn = {...input(),model:other}
+    const count = send.mock.calls.length
+    const entered = Promise.withResolvers(), release = Promise.withResolvers()
+    sqlBarrier = {
+      match: query => query.includes({reservation:'INSERT INTO fathom_app.conversations',memory:'FROM fathom_app.account_memory',provider:'FROM fathom_app.provider_accounts'}[stage]),
+      entered, release,
+    }
+    const pending = call(authA, '/chats/' + id + '/turn', turn)
+    try {
+      await Promise.race([entered.promise, new Promise((_, reject) => setTimeout(() => reject(new Error('Preflight not reached')), 3000))])
+      expect((await call(authA, '/chats/' + id + '/turn', turn)).status).toBe(409)
+      expect((await call(authA, '/chats/' + id + '/stop', { requestId: turn.requestId })).status).toBe(200)
+    } finally {
+      sqlBarrier = undefined
+      release.resolve()
+    }
+    const result = await pending
+    const raw = await result.text()
+    if (stage === 'reservation') {
+      expect(result.status, raw).toBe(200)
+      expect(JSON.parse(raw.trim().split('\n').at(-1)).reply).toMatchObject({state:'stopped', text:''})
+    } else expect(result.status, raw).toBe(409)
+    expect(send.mock.calls.length).toBe(count)
+  }
 })
