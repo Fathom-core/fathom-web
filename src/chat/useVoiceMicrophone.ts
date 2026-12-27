@@ -57,7 +57,6 @@ export function useVoiceMicrophone() {
       }
       tracks.forEach(track => {
         track.addEventListener('ended', ended)
-        track.addEventListener('mute', ended)
       })
       let context: AudioContext | undefined
       let timer: number | undefined
@@ -71,7 +70,6 @@ export function useVoiceMicrophone() {
         canvas.current?.style.removeProperty('--voice-level')
         tracks.forEach(track => {
           track.removeEventListener('ended', ended)
-          track.removeEventListener('mute', ended)
         })
       }
       // An unavailable Web Audio meter should not discard a working microphone.

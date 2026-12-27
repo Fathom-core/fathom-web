@@ -7,6 +7,9 @@ import { useVoiceMicrophone } from './useVoiceMicrophone'
 import { capture, playback, problem, recognitionAPI, type SpeechConfig } from './speech'
 
 export function SpeechSettings({settings,models,change}:{settings:Preferences;models:CatalogModel[];change:(values:Partial<Preferences>)=>void}) {
+  const [testStatus,setTestStatus] = useState('')
+  const test = useRef<ReturnType<typeof playback>|null>(null)
+  useEffect(()=>()=>test.current?.stop(),[])
   const [installed,setInstalled] = useState<SpeechSynthesisVoice[]>([])
   useEffect(()=>{
     const engine = window.speechSynthesis
@@ -35,6 +38,7 @@ export function SpeechSettings({settings,models,change}:{settings:Preferences;mo
         {installed.map((v,i)=><option key={i} value={v.voiceURI}>{v.name} · {v.lang}</option>)}
       </>}
     </select></label>
+    {!settings.synthesis && <><button type="button" onClick={()=>{test.current?.stop();const job=playback('This is a Fathom voice test.',{client:null,settings});test.current=job;setTestStatus('Testing device speech…');void job.done.then(()=>{if(test.current===job)setTestStatus('Playback finished. If you heard nothing, check device media volume and text-to-speech settings.')},e=>{if(test.current===job)setTestStatus(problem(e))})}}>Test device speaker</button><p role="status">{testStatus}</p></>}
     <p>Browser speech may use your browser’s online services. Connected providers receive your recording or spoken text and may charge per request. Voices are synthesized. Save account settings to sync these choices.</p>
   </>
 }
@@ -54,9 +58,9 @@ export function Dictation({config,done,cancel,fail}:{config:SpeechConfig;done:(t
     document.addEventListener('visibilitychange',hide)
     const timeout = window.setTimeout(()=>fail('Microphone permission timed out.'),20000)
     let interval = 0
-    void mic.start().then(async stream=>{
+    void (config.settings.recognition ? mic.start() : Promise.resolve(null)).then(async stream=>{
       clearTimeout(timeout)
-      if (!stream || controller.signal.aborted) return
+      if ((config.settings.recognition && !stream) || controller.signal.aborted) return
       setPhase('Recording')
       const start = Date.now()
       interval = window.setInterval(()=>setSeconds(Math.floor((Date.now()-start)/1000)),250)
