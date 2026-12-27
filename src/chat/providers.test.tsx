@@ -78,6 +78,7 @@ it('shows a platform model as the default for an account that has no personal pr
   await waitFor(() => expect(option.getAttribute('aria-pressed')).toBe('true'))
   expect(option.textContent).toContain('Fathom free')
   expect(option.textContent).toContain('5 requests/day per account')
+  expect(option.textContent).toContain('190/day shared across all Fathom users')
   expect(option.textContent).toContain('3 shared models')
   fireEvent.click(option)
   expect(selected).toHaveBeenCalledWith(model.ref)

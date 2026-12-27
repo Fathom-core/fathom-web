@@ -124,3 +124,26 @@ group on next catalog load and rejects future requests; existing chats and
 personal connections remain. Do not enable publicly until provider permission,
 billing control verification, migration, and explicit production smoke-test
 approval are obtained.
+
+The provider permission request can be adapted for each vendor (do not send
+without operator approval):
+
+> We operate Fathom (https://fathom-core.vercel.app), a public AI chat app.
+> We would like to offer signed-in users a limited, no-charge text chat preview
+> using one dedicated Fathom API account and server-side key for your provider.
+> Users would not receive the key, create additional provider accounts, or
+> bypass your policies. Only the documented free model IDs would be used,
+> with per-user and account-wide limits below your published quota and no
+> retries on denial or paid fallback. Does your free-tier agreement explicitly
+> permit this shared third-party usage? Please confirm the approved models,
+> required account/key settings and any additional restrictions, including
+> whether you can enforce a hard zero-dollar spend cap for the dedicated key
+> without removing free eligibility. We will leave the integration disabled
+> until we receive written permission and verify the billing controls.
+
+The selector states both per-Fathom-account daily limit and the total daily
+shared pool, not a guaranteed per-user allocation. If the shared pool fills,
+no extra provider request is sent even if a person's own counter has room.
+The migration is additive and does not alter any existing table. If it has
+not been applied or runtime grants are missing, the server returns a free
+usage service unavailable error and sends no inference request.

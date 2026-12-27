@@ -610,6 +610,16 @@ it('serves dedicated shared free models without personal keys and enforces globa
     expect(await reservePlatformUsage(sql,bob,pool)).toBe(true)
     const rows = (await db.query("select day_count,minute_count,users from fathom_app.platform_model_usage where provider='kitani'")).rows
     expect(rows[0]).toEqual({day_count:1,minute_count:1,users:{[bob]:1}})
+    // A deployment with no migration/table must stop before inference.
+    await db.query('alter table fathom_app.platform_model_usage rename to platform_model_usage_hidden')
+    try {
+      const before = send.mock.calls.length
+      const frames = await events(authB, randomUUID(), { ...input(), model:kg.ref })
+      expect(frames.at(-1).reply.error).toMatch(/No provider request was sent/)
+      expect(send.mock.calls.length).toBe(before)
+    } finally {
+      await db.query('alter table fathom_app.platform_model_usage_hidden rename to platform_model_usage')
+    }
     delete platformEnv.FATHOM_PLATFORM_MODELS
     expect((await (await call(authB, '/providers')).json()).platformModels).toBeUndefined()
     expect((await call(authB,'/chats/' + randomUUID() + '/turn', { ...input(), model:kg.ref })).status).toBe(422)

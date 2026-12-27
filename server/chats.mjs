@@ -235,8 +235,12 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
     const heartbeat = setInterval(() => emit({ ping: true }), 8000)
     try {
       signal.throwIfAborted()
-      if (route.platform && !await reservePlatformUsage(sql, user, route.platform))
-        throw new ChatError('Fathom free usage limit reached. Try again later; no paid route was used.')
+      if (route.platform) {
+        let allowed
+        try { allowed = await reservePlatformUsage(sql, user, route.platform) }
+        catch { throw new ChatError('Fathom free usage service unavailable. No provider request was sent.') }
+        if (!allowed) throw new ChatError('Fathom free usage limit reached. Try again later; no paid route was used.')
+      }
       if (route.web && !await webAllowance(sql, user)) throw new ChatError('Hourly web limit reached. Turn off Web or try again next hour.')
       signal.throwIfAborted()
       if (input.operation) {
