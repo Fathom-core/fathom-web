@@ -17,6 +17,7 @@ Fathom’s public showcase, account-based text chat and Cloud workspace preview.
 | --- | --- |
 | **Showcase** | Explore the Fathom ecosystem and its interactive visuals. |
 | **Chat** | Choose a connected model and resume saved text conversations. |
+| **[Documents](DOCUMENTS.md)** | Ask questions across private files and inspect cited pages, lines and sheet cells. |
 | **[Images](IMAGES.md)** | Create and edit images in chat using a connected image model and private object storage. |
 | **Cloud** | Open the chat-first workspace and toggle its inspector. |
 

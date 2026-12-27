@@ -5,13 +5,13 @@ import { accountFetch, useAccount } from './account'
 import './web-tools.css'
 
 type Permissions = {
-  available: boolean; model?: string; support: 'yes' | 'no' | 'unknown'
+  privateFiles?: boolean; available: boolean; model?: string; support: 'yes' | 'no' | 'unknown'
   enabled: boolean; busy: boolean; toggle: (checked: boolean) => void
   unavailable: readonly (readonly [string, string])[]
 }
 
-export function WebPermissions({ available, model, support, enabled, busy, toggle, unavailable }: Permissions) {
-  const reason = !model ? 'Select a connected model first.' : support === 'no'
+export function WebPermissions({ privateFiles, available, model, support, enabled, busy, toggle, unavailable }: Permissions) {
+  const reason = privateFiles ? 'Web is off for chats with private files. Start a separate chat to search.' : !model ? 'Select a connected model first.' : support === 'no'
     ? model + ' does not support native tools.' : !available ? 'Web search is not configured on this server.'
     : support === 'unknown' ? model + ' has unverified tool support. The provider may reject this request.'
     : 'Let ' + model + ' decide when to search and read public pages.'

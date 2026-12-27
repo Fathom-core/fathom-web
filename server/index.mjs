@@ -1,3 +1,4 @@
+import { documentRouter, sweepDocuments } from './documents.mjs';
 import { accountMiddleware } from './auth.mjs';
 import { chatRouter } from './chats.mjs';
 import { searchEndpoint } from './web.mjs';
@@ -38,11 +39,13 @@ const preferences = z.strictObject({
   favoriteModels: z.array(z.string().max(160)).max(100),
 });
 const requireAccount = accountMiddleware(authUrl, jwks);
-app.get('/api/config', (_req, res) => res.json({ authUrl: authUrl.href, authEnabled: true, phase: 5, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, malibuLatencyTuning: true, modelGroups: process.env.FATHOM_MODEL_GROUPS !== 'off' }));
+app.get('/api/config', (_req, res) => res.json({ authUrl: authUrl.href, authEnabled: true, phase: 6, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, malibuLatencyTuning: true, modelGroups: process.env.FATHOM_MODEL_GROUPS !== 'off' }));
 app.get('/api/health', async (_req, res) => {
-  try { await sql`select 1 from fathom_app.user_preferences limit 1`; res.json({ status: 'ok', database: true, phase: 5, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, malibuLatencyTuning: true, modelGroups: process.env.FATHOM_MODEL_GROUPS !== 'off' }); }
+  try { await sql`select 1 from fathom_app.user_preferences limit 1`; res.json({ status: 'ok', database: true, phase: 6, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, malibuLatencyTuning: true, modelGroups: process.env.FATHOM_MODEL_GROUPS !== 'off' }); }
   catch { res.status(503).json({ status: 'unavailable', database: false }); }
 });
+app.use('/api/documents', requireAccount, documentRouter(sql));
+setInterval(() => sweepDocuments(sql).catch(() => console.warn('Document cleanup pending.')), 300000).unref();
 app.use('/api/chats', requireAccount, express.json({ limit: '512kb' }), chatRouter(sql));
 app.use(express.json({ limit: '48kb' }));
 app.use('/api/providers', requireAccount, providerRouter(sql));
