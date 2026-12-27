@@ -83,14 +83,31 @@ async function boundedBody(response, accept) {
   return { type, body: Buffer.concat(parts).toString('utf8') }
 }
 
+// Distinguish requests for recent news articles from queries about the
+// concept of news, where general search is more appropriate.
+export function tavilySearchBody(query) {
+  const news = /\b(?:news|headlines|breaking news)\b/i.test(query) &&
+    /\b(?:current|latest|today|recent|breaking|this week|this month|headlines)\b/i.test(query) &&
+    !/\b(?:how to|where to|what is|definition|meaning|sources of|how do)\b/i.test(query)
+  let cleaned = query
+  if (news) {
+    cleaned = query.replace(/\s+(?:with|and)\s+(?:reliable |credible )?(?:sources|citations)\s*[?.!]*$/i, '').trim()
+    if (/^(?:current|latest|today(?:'s)?|recent|breaking)\s+(?:world )?(?:news|headlines)\s*[?.!]*$/i.test(cleaned))
+      cleaned = 'top world news headlines today'
+  }
+  return { query: cleaned, search_depth: 'basic', auto_parameters: false,
+    max_results: 4, include_answer: false, include_raw_content: false,
+    ...(news ? { topic: 'news', time_range: /\bthis month\b/i.test(query) ? 'month' : 'week',
+      include_published_date: true, filter_by_published_date: true } : {}) }
+}
+
 // The API credential is only sent to Tavily's fixed HTTPS origin. It is
 // never included in ordinary page reads, model prompts or persisted activity.
 export async function searchTavily(query, signal, key, resolve = resolvePublic) {
   const url = new URL(tavilyEndpoint)
   const { address, family } = await checkedAddress(url, signal, resolve)
   signal.throwIfAborted()
-  const body = JSON.stringify({ query, search_depth: 'basic', auto_parameters: false,
-    max_results: 4, include_answer: false, include_raw_content: false })
+  const body = JSON.stringify(tavilySearchBody(query))
   const response = await new Promise((ok, fail) => {
     const req = request(url, { method: 'POST', agent: false, signal, family, autoSelectFamily: false,
       headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json',
@@ -171,7 +188,8 @@ export function createWeb(prompt, { endpoint = searchEndpoint(), read = readPubl
         if (results.some(r => r.url === link.href)) continue
         await checkedAddress(link, signal, resolve)
         const source = cite(link, row.title)
-        results.push({ source, ...sources[source - 1], snippet: clean(row.content, 320) })
+        results.push({ source, ...sources[source - 1], snippet: clean(row.content, 320),
+          ...(typeof row.published_date === 'string' ? { publishedDate: clean(row.published_date, 80) } : {}) })
       } catch { signal.throwIfAborted() }
     }
     return { results }

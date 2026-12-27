@@ -2,7 +2,7 @@ import { Readable } from 'node:stream'
 import { EventEmitter } from 'node:events'
 import { expect, it, vi } from 'vitest'
 import { get, request } from 'node:https'
-import { readPublic, searchTavily } from './web.mjs'
+import { readPublic, searchTavily, tavilySearchBody } from './web.mjs'
 
 vi.mock('node:https', async original => ({ ...await original(), get: vi.fn(), request: vi.fn() }))
 const url = new URL('https://pages.example.org/news')
@@ -79,4 +79,14 @@ it('does not retry or redirect a failed Tavily search', async () => {
     await expect(searchTavily('public query', new AbortController().signal, 'tvly-fake', address)).rejects.toThrow()
     expect(request.mock.calls.length).toBe(before + 1)
   }
+})
+
+it('targets dated news articles instead of search guides while preserving other queries', () => {
+  expect(tavilySearchBody('current news with sources')).toMatchObject({
+    query: 'top world news headlines today', topic: 'news', time_range: 'week',
+    include_published_date: true, filter_by_published_date: true, search_depth: 'basic', auto_parameters: false
+  })
+  expect(tavilySearchBody('latest AI news with sources')).toMatchObject({ query: 'latest AI news', topic: 'news' })
+  expect(tavilySearchBody('how to read current news')).not.toHaveProperty('topic')
+  expect(tavilySearchBody('current exchange rates')).not.toHaveProperty('time_range')
 })

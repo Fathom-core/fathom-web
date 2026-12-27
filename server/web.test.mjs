@@ -250,6 +250,7 @@ it('prefetches explicit current news for a gateway which ignores native calls', 
   const outgoing = send.mock.lastCall[2]
   expect(outgoing.tools).toBeUndefined()
   expect(outgoing.messages.at(-1).content).toContain('Backend retrieval evidence')
+  expect(outgoing.messages.at(-1).content).toContain('No native calls are available')
   expect(outgoing.messages.at(-1).content).toContain('Tuesday')
   expect(outgoing.messages[0].content).not.toContain('Tuesday')
   expect(JSON.stringify(result)).not.toContain('private previous message')
