@@ -19,8 +19,8 @@ export function WebPermissions({ privateFiles, available, model, support, enable
     <label className="fc-option fc-web-permission">
       <Globe2 size={17} />
       <span><strong>Web search &amp; reading</strong><small>{reason}</small></span>
-      <input type="checkbox" aria-label="Web search and reading" checked={enabled}
-        disabled={busy || !available || !model || support === 'no'} onChange={e => toggle(e.target.checked)} />
+      <input type="checkbox" aria-label="Web search and reading" checked={!privateFiles && enabled}
+        disabled={!!privateFiles || busy || !available || !model || support === 'no'} onChange={e => { if (!privateFiles) toggle(e.target.checked) }} />
     </label>
     <p>For the next message only. Search terms go to the configured search service. Up to four model requests may use your provider credits.</p>
     <small>Other tools · Unavailable</small>

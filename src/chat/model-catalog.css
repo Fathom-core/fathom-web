@@ -1,0 +1,9 @@
+/* Provider IDs and long model names must wrap on narrow screens. */
+.fc-model-dropdown .fc-option strong,
+.fc-model-dropdown .fc-option small {
+  overflow-wrap: anywhere;
+}
+.fc-model-dropdown .fc-option > svg,
+.fc-model-dropdown .fc-model-row > button:last-child {
+  flex-shrink: 0;
+}
