@@ -15,14 +15,15 @@ export default function ModelCatalogDropdown({models,query,setQuery,activeModel,
   const results = useMemo(() => {
     const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
     return models.filter(m => {
-      const haystack = [m.name,m.providerLabel,m.provider,m.category,...m.focus,
+      const haystack = [m.name,m.providerLabel,m.provider,m.category,...m.focus,...(m.group?.members || []),
         m.vision === 'yes' ? 'vision image input supports images' : '',
         m.imageGeneration === 'yes' ? 'image generation creation text to image' : ''].join(' ').toLowerCase()
       return terms.every(term => haystack.includes(term))
     }).sort((a,b) =>
       (hasImages ? Number(b.vision === 'yes' && b.available) - Number(a.vision === 'yes' && a.available) : 0)
       || Number(favorites.includes(b.id)) - Number(favorites.includes(a.id))
-      || Number(b.available) - Number(a.available))
+      || Number(b.available) - Number(a.available)
+      || Number(!!b.group) - Number(!!a.group))
   }, [models,query,favorites,hasImages])
   return <div className="fc-model-dropdown" aria-label="Available models">
     <input autoFocus placeholder="Search models or providers" aria-label="Search models or skills" value={query} onChange={e=>{setLimit(60);setQuery(e.target.value)}} />
@@ -32,6 +33,7 @@ export default function ModelCatalogDropdown({models,query,setQuery,activeModel,
         <span>
           <strong>{m.name}</strong>
           <small title={m.provider+' · '+m.category}>{m.providerLabel}</small>
+          {m.group && <small>Automatic selection · {m.group.members.length} connected {m.group.members.length === 1 ? 'model' : 'models'}</small>}
           <small>{m.focus.length ? m.focus.join(' · ') : 'Use cases not reported'}{m.focus.length>0 && !m.specialtiesReported && ' · Specialties not reported'}</small>
           <small>Image input: {supportText(m.vision)} · Image generation: {supportText(m.imageGeneration)}</small>
           {m.available && <small>Native tools · {supportText(toolSupport(m, m.providerId))}</small>}

@@ -36,6 +36,7 @@ const send = vi.fn(async (_url, _headers, _body, signal) => {
     return response([Buffer.from('data: ' + JSON.stringify({ choices: [{ delta: { tool_calls }, finish_reason: 'tool_calls' }] }) + '\n\n')])
   }
   const chunks = Buffer.from(': keepalive\n\n' + delta('Hi 🌍') + delta('!') + 'data: [DONE]\n\n')
+  if (mode === 'denied') return response(['policy denied'], 403)
   if (mode === 'limit') return response([secret + ' insufficient_quota'], 429)
   if (mode === 'broken') return response([Buffer.from(delta('Partial'))])
   if (mode === 'wait') return response((async function* () {
@@ -77,7 +78,15 @@ beforeAll(async () => {
   authB = await token(bob)
   const app = express()
   app.use(express.json(), accountMiddleware(origin, publicKey))
-  app.use('/providers', providerRouter(sql, async () => [
+  app.use('/providers', providerRouter(sql, async provider => provider === 'kitani' ? [
+    { id: 'qwen/qwen4-35b-a3b-uncensored', capabilities: ['Input: text', 'Input: image'], context: '32768' },
+    { id: 'qwen/qwen4-35b-a3b-abliterated', capabilities: ['Input: text'], context: '32768' },
+    { id: 'qwen/qwen3.8-27b-uncensored', capabilities: ['Input: text'], context: '32768' },
+    { id: 'unlisted-paid-model', capabilities: [], context: '' },
+  ] : provider === 'malibu' ? [
+    { id: 'glm-5.3-flash-free', capabilities: ['Input: text'], context: '32768' },
+    { id: 'glm-5.3-flash-uncensored', capabilities: [], context: '' },
+  ] : [
     { id: 'shared', capabilities: [], context: '' },
     { id: 'creator', capabilities: ['Endpoint: /images/generations', 'Endpoint: /images/edits'], context: '' },
   ]))
@@ -469,4 +478,64 @@ it.each([['Fast', 'none', 1024], ['Balanced','low',2048], ['Deep','high',4096]])
   expect(body.messages[0].content).toContain(protocol)
   await Array.fromAsync(complete({...route, model: {id: 'unrelated-model'}}, context, undefined, wire))
   expect(wire.mock.lastCall[2].reasoning_effort).toBeUndefined()
+})
+
+it('offers personal model groups, routes a single permitted member and never retries denials', async () => {
+  const key = randomUUID()
+  for (const provider of ['kitani', 'malibu']) {
+    expect((await call(authA, '/providers', { action: 'connect', provider, key })).status).toBe(200)
+  }
+  const catalog = await (await call(authA, '/providers')).json()
+  const k = catalog.connections.find(c => c.provider === 'kitani')
+  const m = catalog.connections.find(c => c.provider === 'malibu')
+  const kg = k.models.find(m => m.group)
+  const mg = m.models.find(m => m.group)
+  expect(kg.name).toBe('Kitani AI')
+  expect(kg.group.members).toHaveLength(3)
+  expect(k.models.find(m => m.id === 'unlisted-paid-model')).toBeTruthy()
+  expect(mg.group.members).toEqual(['glm-5.3-flash-free'])
+  expect(JSON.stringify(catalog)).not.toContain(key)
+  expect((await call(authA, '/providers', { action: 'default', model: kg.ref })).status).toBe(200)
+  expect((await (await call(authA, '/providers')).json()).defaultModel).toBe(kg.ref)
+  expect((await call(authB, '/chats/' + randomUUID() + '/turn', { ...input(), model: kg.ref })).status).toBe(422)
+
+  try {
+    for (const group of [kg, mg]) {
+      mode = 'ok'
+      const before = send.mock.calls.length
+      const frames = await events(authA, randomUUID(), { ...input(), model: group.ref })
+      const actual = send.mock.lastCall[2].model
+      expect(group.group.members).toContain(actual)
+      expect(frames.at(-1).reply.resolvedModel).toBe(actual)
+      expect(send.mock.calls.length - before).toBe(1)
+      expect(send.mock.lastCall[1].Authorization).toBe('Bearer ' + key)
+    }
+    for (const failed of ['denied','limit']) {
+      mode = failed
+      const before = send.mock.calls.length
+      const frames = await events(authA, randomUUID(), { ...input(), model: kg.ref })
+      expect(frames.at(-1).reply.state).toBe('error')
+      expect(send.mock.calls.length - before).toBe(1)
+    }
+    // Image-bearing requests are routed only to verified vision members.
+    mode = 'ok'
+    const bytes = await sharp({ create: { width: 2, height: 2, channels: 3, background: 'red' } }).jpeg().toBuffer()
+    const frames = await events(authA, randomUUID(), { ...input(), model: kg.ref,
+      action: { type: 'send', text: 'Describe', images: [{id: randomUUID(), name: 'test.jpg',
+        type: 'image/jpeg', size: bytes.length, url: 'data:image/jpeg;base64,' + bytes.toString('base64')}] } })
+    expect(frames.at(-1).reply.resolvedModel).toBe('qwen/qwen4-35b-a3b-uncensored')
+    vi.stubEnv('FATHOM_MODEL_GROUPS', 'off')
+    const disabled = await (await call(authA, '/providers')).json()
+    expect(disabled.connections.flatMap(c => c.models).some(m => m.group)).toBe(false)
+    expect((await call(authA, '/chats/' + randomUUID() + '/turn', { ...input(), model: kg.ref })).status).toBe(422)
+    vi.stubEnv('FATHOM_MODEL_GROUPS', '')
+    await call(authA, '/providers', { action: 'remove', id: k.id })
+    const removed = await (await call(authA, '/providers')).json()
+    expect(removed.defaultModel).toBe('')
+    expect((await call(authA, '/chats/' + randomUUID() + '/turn', { ...input(), model: kg.ref })).status).toBe(422)
+  } finally {
+    mode = 'ok'
+    vi.stubEnv('FATHOM_MODEL_GROUPS', '')
+    await call(authA, '/providers', { action: 'remove', id: m.id })
+  }
 })

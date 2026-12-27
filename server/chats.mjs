@@ -198,7 +198,11 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
       reasoning: input.reasoning ?? 'Balanced', tools: [], pinned: false, archived: false,
     }
     if (input.reasoning) chat.reasoning = input.reasoning
-    const route = await routeModel(sql, user, input.model, input.operation)
+    const target = action.type === 'regenerate' ? chat.messages.at(-2)
+      : action.type === 'edit' ? chat.messages.find(m => m.id === action.messageId && m.role === 'user') : null
+    const route = await routeModel(sql, user, input.model, input.operation, {
+      images: !!(action.images ?? target?.attachments)?.length, web: input.web, requestId: input.requestId,
+    })
     route.reasoning = chat.reasoning
     const previous = action.type === 'edit' ? chat.messages.slice() : []
     const controller = new AbortController()
@@ -207,6 +211,7 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
     const store = input.operation && storage()
     const source = store && await prepareImageJob(sql, store, user, id, action, AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]))
     const reply = prepare(chat, input)
+    if (route.group) reply.resolvedModel = route.model.id
     if (input.web) {
       if (!searchEndpoint()) throw new ChatError('Web access is not configured on this server.')
       if (toolSupport(route.model, route.provider) === 'no') throw new ChatError('This model does not support native web tools.')
