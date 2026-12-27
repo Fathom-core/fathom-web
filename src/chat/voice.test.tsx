@@ -162,3 +162,47 @@ describe('Fathom Voice Mode', () => {
     expect(stageAttachments([source], 1, true).accepted).toHaveLength(0)
   })
 })
+
+it('strips Markdown links, citations and formatting while keeping sentence boundaries',async()=>{
+  const {speechParts} = await import('./speech')
+  expect(speechParts('# Welcome\n\nRead **this** [link](https://example.org). [D1]\n\nThen continue!',30))
+    .toEqual(['Welcome\n\nRead this link.', 'Then continue!'])
+  expect(speechParts('One sentence. Another sentence.',20)).toEqual(['One sentence.','Another sentence.'])
+})
+
+it('cancels provider capture without submitting audio, even on a late recorder event',async()=>{
+  const {capture} = await import('./speech')
+  const fetcher = vi.fn()
+  vi.stubGlobal('fetch',fetcher)
+  const release = vi.fn()
+  vi.stubGlobal('MediaRecorder',class {
+    static isTypeSupported(){return true}
+    state='recording'
+    onstop=()=>{}
+    start(){}
+    stop(){release();this.onstop()}
+  })
+  const abort = new AbortController()
+  const job = capture(stream(track()),{client:null,settings:{...initialState().settings,recognition:'explicit'}},abort.signal,vi.fn())
+  abort.abort()
+  await expect(job.text).rejects.toMatchObject({name:'AbortError'})
+  expect(release).toHaveBeenCalledOnce()
+  expect(fetcher).not.toHaveBeenCalled()
+})
+
+it('does not send or retry speech after a transcription failure', async()=>{
+  const {pipeline} = await import('./speech')
+  const ask = vi.fn()
+  const notify = vi.fn()
+  vi.stubGlobal('SpeechRecognition',class {
+    onerror = (_event:unknown)=>{}
+    start(){queueMicrotask(()=>this.onerror({error:'network'}))}
+    abort(){}
+  })
+  const transport = pipeline(()=>({settings:initialState().settings,client:null,ask,validate:()=>{}}))
+  const connection = await transport.connect({context,microphone:stream(track()),signal:new AbortController().signal,getFile:()=>undefined,onEvent:notify})
+  connection.setMicrophoneEnabled(true)
+  await waitFor(()=>expect(notify).toHaveBeenCalledWith({type:'failure',message:expect.stringMatching(/network/)}))
+  expect(ask).not.toHaveBeenCalled()
+  connection.close()
+})

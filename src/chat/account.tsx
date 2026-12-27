@@ -15,7 +15,7 @@ export const useAccount = () => useContext(AccountContext)
 export async function accountFetch(client: Client, path: string, options?: RequestInit) {
   const { data, error } = await client.token()
   if (error || !data?.token) throw new Error('Your session expired. Sign in again.')
-  const response = await fetch(path, { ...options, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + data.token }, cache: 'no-store' })
+  const response = await fetch(path, { ...options, headers: { 'Content-Type': options?.body instanceof Blob ? 'application/octet-stream' : 'application/json', Authorization: 'Bearer ' + data.token }, cache: 'no-store' })
   return response
 }
 

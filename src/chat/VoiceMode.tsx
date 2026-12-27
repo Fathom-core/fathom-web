@@ -1,3 +1,4 @@
+import { Wave } from './SpeechControls'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent, RefObject } from 'react'
 import { AudioLines, Camera, Check, ChevronDown, FileText, Image, Mic, MicOff, PhoneOff, Plus, Volume2, VolumeX, X } from 'lucide-react'
@@ -68,7 +69,35 @@ export default function VoiceMode({ models, close, context, selectModel, favorit
   const modelMenu = useId()
   const attachMenu = useId()
   const mic = useVoiceMicrophone()
+  const heard = useRef(false)
   const voice = useVoiceConnection(transport, mic.stream.current, online, context, onTurn)
+  useEffect(()=>{
+    voice.working.current?.setSpeakerMuted?.(speakerMuted)
+  },[speakerMuted,voice.phase])
+  useEffect(()=>{
+    if (!transport || voice.phase!=='listening' || !mic.speaking) return
+    // The meter holds speech for 350ms. Wait another 800ms after it drops.
+    heard.current = true
+  },[mic.speaking,voice.phase,transport])
+  useEffect(()=>{
+    if (voice.phase!=='listening' || mic.state!=='live') { heard.current=false; return }
+    if (!heard.current || mic.speaking) return
+    const timer = window.setTimeout(()=>voice.working.current?.finishInput?.(),800)
+    return ()=>clearTimeout(timer)
+  },[mic.speaking,mic.state,voice.phase])
+  useEffect(()=>{
+    if (mic.state!=='requesting') return
+    const timer = window.setTimeout(mic.timeout,20000)
+    return ()=>clearTimeout(timer)
+  },[mic.state])
+  useEffect(()=>{
+    if (voice.phase==='error' && mic.state==='live') mic.toggle()
+  },[voice.phase])
+  useEffect(()=>{
+    const hide = ()=>{ if (document.hidden) { mic.stop(); close() } }
+    document.addEventListener('visibilitychange',hide)
+    return ()=>document.removeEventListener('visibilitychange',hide)
+  },[close])
   const activeFile = context.attachments.find(a => a.id === preview)
   const selected = models.find(m => m.id === context.model)
   const options = useMemo(() => models
@@ -120,6 +149,11 @@ export default function VoiceMode({ models, close, context, selectModel, favorit
     event.currentTarget.value = ''
   }
   const toggleMic = async () => {
+    if (voice.phase==='error') {
+      if (mic.state==='muted') mic.toggle()
+      voice.retry()
+      return
+    }
     const enabled = mic.toggle()
     if (enabled === undefined) await mic.start()
     else voice.working.current?.setMicrophoneEnabled(enabled)
@@ -127,7 +161,9 @@ export default function VoiceMode({ models, close, context, selectModel, favorit
 
   const mode = mic.state === 'requesting' || voice.phase === 'connecting' ? 'connecting'
     : mic.state === 'error' || voice.phase === 'error' ? 'error'
+    : mic.state === 'muted' && voice.phase!=='speaking' && voice.phase!=='processing' ? 'muted'
     : transport && voice.phase === 'speaking' ? 'speaking'
+    : transport && voice.phase === 'transcribing' ? 'transcribing'
     : transport && voice.phase === 'processing' ? 'processing'
     : mic.state === 'muted' ? 'muted'
     : mic.speaking ? 'input'
@@ -135,12 +171,13 @@ export default function VoiceMode({ models, close, context, selectModel, favorit
   const headline = {
     idle: 'Ready when you are', connecting: mic.state === 'requesting' ? 'Allow microphone access' : 'Connecting to Fathom',
     listening: transport && voice.phase === 'listening' ? 'Listening' : 'Listening on this device',
-    input: 'You’re speaking', muted: 'Microphone muted', processing: 'Fathom is thinking',
-    speaking: 'Fathom is speaking', error: mic.state === 'error' ? 'Microphone unavailable' : 'Couldn’t connect',
+    transcribing:'Transcribing…', input: 'You’re speaking', muted: 'Microphone muted', processing: 'Fathom is thinking',
+    speaking: 'Fathom is speaking', error: mic.state === 'error' ? 'Microphone unavailable' : 'Voice paused',
   }[mode]
   const detail = mic.error || voice.error || (!online
     ? 'You’re offline. Local controls and attachments still work.'
-    : !transport ? 'AI voice isn’t connected. Audio stays on this device.' : 'Microphone and speaker are controlled separately.')
+    : !transport ? 'AI voice isn’t connected. Audio stays on this device.' : mic.state==='idle' ? 'Tap the mic to start. Speech is sent automatically. Selected providers may charge. Browser speech may use online services.' :
+      context.attachments.length ? 'Draft attachments stay in the composer. Only speech is sent.' : 'Pause to send. Tap Interrupt to speak again.')
   const micLabel = { idle: 'Enable microphone', requesting: 'Waiting for microphone', live: 'Mute microphone', muted: 'Unmute microphone', error: 'Retry microphone' }[mic.state]
 
   return <div className="fc-overlay fv-overlay">
@@ -173,7 +210,8 @@ export default function VoiceMode({ models, close, context, selectModel, favorit
           </button>
           {open === 'model' && <div className="fc-model-dropdown fv-model-dropdown" id={modelMenu} aria-label="Voice models">
             <input autoFocus aria-label="Search models" placeholder="Search models or providers" value={query} onChange={event => setQuery(event.target.value)} />
-            {options.map(model => <button type="button" key={model.id} className="fc-option" disabled={!model.available} aria-current={model.id === context.model || undefined}
+            {transport && mic.state==='live' && <p>Mute the microphone to switch models.</p>}
+            {options.map(model => <button type="button" key={model.id} className="fc-option" disabled={!model.available || (!!transport && mic.state==='live')} title={transport && mic.state==='live' ? 'Mute the microphone before changing the model' : undefined} aria-current={model.id === context.model || undefined}
               onClick={() => { selectModel(model.id); setOpen(null); modelAnchor.current?.querySelector('button')?.focus() }}>
               <span><strong>{model.name}</strong><small>{model.provider} · {model.category}</small></span>
               {model.id === context.model ? <Check size={16} aria-label="Selected" /> : !model.available && <small>Not connected</small>}
@@ -183,11 +221,12 @@ export default function VoiceMode({ models, close, context, selectModel, favorit
         </div>
       </div>
       <div className="fv-stage">
-        <div className="fv-orb" ref={mic.canvas} data-output-active={mode === 'speaking'} aria-hidden="true"><div className="fv-orbit" /><div className="fv-core" /><div className="fv-glint" /></div>
+        <div className="fv-orb" ref={mic.canvas} data-output-active={mode === 'speaking'} aria-hidden="true"><div className="fv-orbit" /><div className="fv-core" /><div className="fv-glint" /><Wave/></div>
         <div className="fv-state" role="status"><span className="fv-indicator" />{headline}</div>
         <p>{detail}</p>
-        {voice.phase === 'error' && transport && <button type="button" onClick={voice.retry}>Retry connection</button>}
+        {voice.phase === 'error' && transport && <button type="button" onClick={toggleMic}>Retry connection</button>}
         {transport && voice.phase === "speaking" && <button type="button" onClick={() => voice.working.current?.interrupt()}>Interrupt response</button>}
+        {voice.phase==='listening' && mic.state==='live' && voice.working.current?.finishInput && <button type="button" onClick={()=>voice.working.current?.finishInput?.()}>Finish turn</button>}
         {playBlocked && !speakerMuted && <button type="button" onClick={playOutput}>Enable audio playback</button>}
         {camera && <VoiceCamera close={closeCamera} capture={file => { setNotice(addFiles([file], true)); closeCamera() }} />}
         {activeFile && <Preview key={activeFile.id} file={activeFile} close={closePreview} />}

@@ -40,6 +40,7 @@ export function useVoiceMicrophone() {
     }
     const attempt = new AbortController()
     pending.current = attempt
+    setSpeaking(false)
     setState('requesting')
     setError('')
     try {
@@ -54,7 +55,10 @@ export function useVoiceMicrophone() {
         setState('error')
         setError('The microphone disconnected. Select the microphone to reconnect.')
       }
-      tracks.forEach(track => track.addEventListener('ended', ended))
+      tracks.forEach(track => {
+        track.addEventListener('ended', ended)
+        track.addEventListener('mute', ended)
+      })
       let context: AudioContext | undefined
       let timer: number | undefined
       let source: MediaStreamAudioSourceNode | undefined
@@ -65,7 +69,10 @@ export function useVoiceMicrophone() {
         analyser?.disconnect()
         void context?.close().catch(() => {})
         canvas.current?.style.removeProperty('--voice-level')
-        tracks.forEach(track => track.removeEventListener('ended', ended))
+        tracks.forEach(track => {
+          track.removeEventListener('ended', ended)
+          track.removeEventListener('mute', ended)
+        })
       }
       // An unavailable Web Audio meter should not discard a working microphone.
       try {
@@ -80,6 +87,7 @@ export function useVoiceMicrophone() {
           let wasSpeaking = false
           let smoothed = 0
           const samples = new Uint8Array(meter.fftSize)
+          const levels = Array<number>(24).fill(0)
           timer = window.setInterval(() => {
             let amplitude = 0
             if (!muted.current && !document.hidden && ctx.state === 'running') {
@@ -91,6 +99,11 @@ export function useVoiceMicrophone() {
             const active = !muted.current && !document.hidden && performance.now() - lastVoice < 350
             if (active !== wasSpeaking) { wasSpeaking = active; setSpeaking(active) }
             smoothed = muted.current ? 0 : smoothed * .65 + amplitude * .35
+            levels.shift()
+            levels.push(amplitude)
+            canvas.current?.querySelectorAll<HTMLElement>('.fv-wave i').forEach((bar,i)=>{
+              bar.style.height = (3+levels[i]*26)+'px'
+            })
             canvas.current?.style.setProperty('--voice-level', smoothed.toFixed(3))
           }, 65)
         }
@@ -103,6 +116,12 @@ export function useVoiceMicrophone() {
     } finally { if (pending.current === attempt) pending.current = null }
   }
 
+  const timeout = () => {
+    if (!pending.current) return
+    stop()
+    setState('error')
+    setError('Microphone permission timed out. Check browser permissions and retry.')
+  }
   const toggle = () => {
     if (!stream.current) return undefined
     muted.current = !muted.current
@@ -111,5 +130,5 @@ export function useVoiceMicrophone() {
     setState(muted.current ? 'muted' : 'live')
     return !muted.current
   }
-  return { state, error, speaking, canvas, stream, start, stop, toggle }
+  return { state, error, speaking, canvas, stream, start, stop, toggle, timeout }
 }

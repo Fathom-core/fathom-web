@@ -140,3 +140,14 @@
 .fv-inspector audio { width: min(100%, 360px); }
 .fv-orb[data-output-active="true"] .fv-core, .fv-orb[data-output-active="true"] .fv-orbit { transform: none; }
 .fv-panel[data-offline="true"] .fv-indicator { background: #bb8768; box-shadow: none; }
+
+.fv-setting,.fv-recording,.fv-recording button,.fv-wave { display:flex; align-items:center; gap:8px }
+.fv-setting { justify-content:space-between; padding:10px 0; flex-wrap:wrap }
+.fv-setting select { color:var(--fc-text); background:var(--fc-raised); border:1px solid var(--fc-line); border-radius:10px; padding:9px; max-width:min(100%,320px) }
+.fv-wave { gap:2px; height:32px; justify-content:center; flex:1; min-width:42px }
+.fv-wave i { background:currentColor; height:3px; width:3px; border-radius:5px; transition:height 65ms linear }
+.fv-orb .fv-wave { position:absolute; color:white; max-width:60%; filter:drop-shadow(0 1px 3px #36146299) }
+.fv-recording { padding:7px 12px; border-radius:16px; color:var(--fc-accent); background:var(--fc-raised); margin-bottom:6px; font-size:13px; flex-wrap:wrap }
+.fv-recording button { min-height:38px; color:var(--fc-text) }
+@media(max-width:480px){.fv-recording .fv-wave{order:-1;flex-basis:100%}.fv-recording{justify-content:space-between}}
+@media(prefers-reduced-motion:reduce){.fv-wave i{transition:none}}
