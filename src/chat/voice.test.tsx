@@ -218,3 +218,76 @@ it('does not submit partial native transcripts if recognition ends before a fina
   const job=capture(null,{settings:initialState().settings,client:null},new AbortController().signal,vi.fn(),true)
   await expect(job.text).rejects.toThrow('No speech detected')
 })
+
+it('restarts quiet native dictation but never retries a denied microphone',async()=>{
+  const {continuousDictation}=await import('./speech')
+  const sessions:any[]=[]
+  vi.stubGlobal('SpeechRecognition',class {
+    onerror=(_event:unknown)=>{}
+    onend=()=>{}
+    start(){sessions.push(this)}
+    abort(){}
+  })
+  const updates=vi.fn()
+  const job=continuousDictation(new AbortController().signal,updates)
+  sessions[0].onerror({error:'no-speech'})
+  await waitFor(()=>expect(sessions.length).toBe(2),{timeout:1500})
+  sessions[1].onerror({error:'not-allowed'})
+  await expect(job.text).rejects.toThrow('Allow microphone')
+  expect(sessions.length).toBe(2)
+})
+
+it('submits one finalized conversational utterance after a natural pause without Finish turn',async()=>{
+  const {pipeline}=await import('./speech')
+  const instances:any[]=[]
+  vi.stubGlobal('SpeechRecognition',class {
+    onerror=(_event:unknown)=>{}
+    onend=()=>{}
+    onresult=(_event:unknown)=>{}
+    onspeechstart=()=>{}
+    start(){instances.push(this)}
+    stop(){this.onend()}
+    abort(){}
+  })
+  const ask=vi.fn(async(_text:string)=> ({text:'answer',privateReply:false}))
+  const transport=pipeline(()=>({settings:initialState().settings,client:null,ask,validate:()=>{}}))
+  const notify=vi.fn()
+  const connection=await transport.connect({context,microphone:null,signal:new AbortController().signal,getFile:()=>undefined,onEvent:notify})
+  connection.setSpeakerMuted?.(true)
+  connection.setMicrophoneEnabled(true)
+  instances[0].onresult({results:[Object.assign([{transcript:'first word'}],{isFinal:true})]})
+  instances[0].onend()
+  await waitFor(()=>expect(instances.length).toBe(2),{timeout:1200})
+  instances[1].onspeechstart()
+  instances[1].onresult({results:[Object.assign([{transcript:'more words'}],{isFinal:false})]})
+  expect(ask).not.toHaveBeenCalled()
+  instances[1].onresult({results:[Object.assign([{transcript:'more words'}],{isFinal:true})]})
+  await waitFor(()=>expect(ask).toHaveBeenCalledTimes(1),{timeout:2400})
+  expect(ask.mock.calls[0][0]).toBe('first word more words')
+  connection.close()
+})
+
+it('never automatically submits canceled or empty conversational turns',async()=>{
+  const {pipeline}=await import('./speech')
+  const instances:any[]=[]
+  vi.stubGlobal('SpeechRecognition',class {
+    onerror=(_event:unknown)=>{}
+    onend=()=>{}
+    onresult=(_event:unknown)=>{}
+    start(){instances.push(this)}
+    stop(){this.onend()}
+    abort(){}
+  })
+  const ask=vi.fn()
+  const transport=pipeline(()=>({settings:initialState().settings,client:null,ask,validate:()=>{}}))
+  const connection=await transport.connect({context,microphone:null,signal:new AbortController().signal,getFile:()=>undefined,onEvent:()=>{}})
+  connection.setMicrophoneEnabled(true)
+  instances[0].onend()
+  expect(ask).not.toHaveBeenCalled()
+  await waitFor(()=>expect(instances.length).toBe(2),{timeout:1200})
+  instances[1].onresult({results:[Object.assign([{transcript:'do not send'}],{isFinal:true})]})
+  connection.setMicrophoneEnabled(false)
+  await new Promise(r=>setTimeout(r,1700))
+  expect(ask).not.toHaveBeenCalled()
+  connection.close()
+})
