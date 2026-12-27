@@ -132,9 +132,9 @@ it('streams UTF-8 events, persists across reads, prevents replay and scopes acti
   expect(switched).toEqual(prefix)
   expect(turns.map(m => m.content)).toEqual(['Hello', 'Hi 🌍!', 'Hello'])
   expect((await call(authA, path + '/turn', input(chat.revision))).status).toBe(409)
-  const patch = { revision: (await history(authA))[0].revision, pinned: true, archived: true, title: 'Saved' }
+  const patch = { revision: (await history(authA))[0].revision, pinned: true, archived: true, title: 'Saved', reasoning: 'Fast' }
   const edited = await (await call(authA, path, patch, 'PATCH')).json()
-  expect((await history(authA))[0]).toMatchObject({ pinned: true, archived: true, title: 'Saved' })
+  expect((await history(authA))[0]).toMatchObject({ pinned: true, archived: true, title: 'Saved', reasoning: 'Fast' })
   expect((await call(authA, path, { revision: edited.revision }, 'DELETE')).status).toBe(200)
   expect(await history(authA)).toEqual([])
   expect((await call(authA, path + '/turn', first)).status).toBe(409)
@@ -452,4 +452,21 @@ it('does not expose a result or retry a provider when the private upload fails',
   expect(frames.at(-1).reply.imageId).toBeUndefined()
   expect(render.mock.calls.length).toBe(before + 1)
   expect((await call(authA, '/chats/' + id + '/images/' + job.requestId)).status).toBe(404)
+})
+
+it.each([['Fast', 'none', 1024], ['Balanced','low',2048], ['Deep','high',4096]])('honors Malibu %s mode without changing the model or adding a paid fallback', async (reasoning, effort, cap) => {
+  const route = { provider: 'malibu', base: 'https://api.malibu.tech/v1',
+    model: { id: 'glm-5.3-flash-uncensored', context: '200000 context tokens' },
+    reasoning, credential: () => secret }
+  const context = contextFor(route, [{role: 'user', text: 'Hello'}])
+  expect(context.output).toBe(cap)
+  const wire = vi.fn(async () => response([Buffer.from(delta('ok') + 'data: [DONE]\n\n')]))
+  expect(await Array.fromAsync(complete(route, context, undefined, wire))).toEqual(['ok'])
+  const [,headers,body] = wire.mock.lastCall
+  expect(headers['X-Malibu-Sort']).toBe('throughput')
+  expect(body).toMatchObject({model: route.model.id, reasoning_effort: effort, max_tokens: cap})
+  expect(body.models).toBeUndefined()
+  expect(body.messages[0].content).toContain(protocol)
+  await Array.fromAsync(complete({...route, model: {id: 'unrelated-model'}}, context, undefined, wire))
+  expect(wire.mock.lastCall[2].reasoning_effort).toBeUndefined()
 })
