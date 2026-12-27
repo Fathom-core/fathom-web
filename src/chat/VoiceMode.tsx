@@ -74,7 +74,7 @@ export default function VoiceMode({ models, close, context, selectModel, favorit
   const [nativeStarted,setNativeStarted] = useState(false)
   const micState = nativeRecognition ? nativeEnabled ? 'live' : nativeStarted ? 'muted' : 'idle' : mic.state
   const heard = useRef(false)
-  const voice = useVoiceConnection(transport, mic.stream.current, online, context, onTurn, nativeRecognition && nativeEnabled)
+  const voice = useVoiceConnection(transport, mic.stream.current, online, context, onTurn, nativeRecognition && nativeEnabled, nativeRecognition && nativeStarted)
   useEffect(()=>{
     voice.working.current?.setSpeakerMuted?.(speakerMuted)
   },[speakerMuted,voice.phase])
