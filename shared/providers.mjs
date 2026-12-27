@@ -8,6 +8,8 @@ export const providers = {
   freeai: 'FreeAI (www.freeai.com)',
   openai: 'OpenAI',
   venice: 'Venice AI',
+  malibu: 'Malibu',
+  kitani: 'Kitani',
   custom: 'Custom · OpenAI-compatible',
 }
 

@@ -45,3 +45,9 @@ Reference: [OpenRouter model catalog](https://openrouter.ai/docs/api_reference/m
 ### Venice AI
 
 Paste an inference-only key and select Venice AI. The authenticated rate-limit endpoint validates it without inference. Text catalog metadata supplies tool, vision and reasoning flags. If Venice reports inference access is unavailable, models remain visible but disabled until reconnecting after funding or adjusting the key limit. The provider enforces model privacy permissions and billing. No model generation or billing changes are part of discovery.
+
+### Malibu and Kitani (personal API connections)
+
+Select the matching provider after pasting your inference API key in settings. Malibu uses its authenticated model catalog; Kitani publishes a public catalog, so connecting retrieves models but does **not** verify the key or free allowance. Your own chat request establishes whether inference works. Discovery does not perform paid inference. No provider failover is configured.
+
+Free allowances are limited, account-wide, and may change. Monitor provider balances and usage, avoid sending confidential prompts to volunteer/community routes, and do not enable shared public access until the provider confirms eligibility and terms for the intended application. See [Malibu API docs](https://malibu.tech/docs/api/models) and [Kitani free tier](https://kitani.ai/docs/free-tier).
