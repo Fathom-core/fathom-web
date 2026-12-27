@@ -80,13 +80,13 @@ export default function VoiceMode({ models, close, context, selectModel, favorit
   },[speakerMuted,voice.phase])
   useEffect(()=>{
     if (!transport || voice.phase!=='listening' || !mic.speaking) return
-    // The meter holds speech for 350ms. Wait another 800ms after it drops.
+    // The meter holds speech for 350ms. Wait another 1250ms after it drops.
     heard.current = true
   },[mic.speaking,voice.phase,transport])
   useEffect(()=>{
     if (voice.phase!=='listening' || micState!=='live') { heard.current=false; return }
     if (!heard.current || mic.speaking) return
-    const timer = window.setTimeout(()=>voice.working.current?.finishInput?.(),800)
+    const timer = window.setTimeout(()=>voice.working.current?.finishInput?.(),1250)
     return ()=>clearTimeout(timer)
   },[mic.speaking,micState,voice.phase])
   useEffect(()=>{
@@ -185,12 +185,12 @@ export default function VoiceMode({ models, close, context, selectModel, favorit
   const detail = mic.error || voice.error || (!online
     ? 'You’re offline. Local controls and attachments still work.'
     : !transport ? 'AI voice isn’t connected. Audio stays on this device.' : micState==='idle' ? 'Tap the mic to start. Speech is sent automatically. Selected providers may charge. Browser speech may use online services.' :
-      context.attachments.length ? 'Draft attachments stay in the composer. Only speech is sent.' : 'Pause to send. Tap Interrupt to speak again.')
+      context.attachments.length ? 'Draft attachments stay in the composer. Only speech is sent.' : 'Speak naturally. Fathom sends after a pause. Tap Interrupt to speak again.')
   const micLabel = { idle: 'Enable microphone', requesting: 'Waiting for microphone', live: 'Mute microphone', muted: 'Unmute microphone', error: 'Retry microphone' }[micState]
 
   return <div className="fc-overlay fv-overlay">
     <section className="fv-panel" ref={dialog} role="dialog" aria-modal="true" aria-label="Voice mode" tabIndex={-1}
-      data-motion={reducedMotion ? 'reduced' : undefined} data-phase={mode} data-offline={!online} data-speaker-muted={speakerMuted}
+      data-motion={reducedMotion ? 'reduced' : undefined} data-phase={mode} data-native={nativeRecognition} data-offline={!online} data-speaker-muted={speakerMuted}
       onKeyDown={event => {
         if (event.key === 'Escape') {
           event.preventDefault(); event.stopPropagation()
