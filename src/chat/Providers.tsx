@@ -4,7 +4,7 @@ import { identify, providers } from '../../shared/providers.mjs'
 import { accountRequest, useAccount } from './account'
 import './providers.css'
 
-type Model = { id: string; ref: string; name: string; capabilities: string[]; context: string; focus?: string[] }
+type Model = { id: string; ref: string; name: string; capabilities: string[]; context: string; focus?: string[]; group?: { members: string[] } }
 type Connection = { id: string; provider: string; mask: string; endpoint: string; models: Model[]; checkedAt: string }
 type Catalog = { connections: Connection[]; favoriteModels: string[]; defaultModel: string }
 const empty: Catalog = { connections: [], favoriteModels: [], defaultModel: '' }
@@ -42,7 +42,7 @@ export function useProviders() {
   const catalogModels = useMemo(() => catalog.connections.flatMap(c => c.models.map(m => ({
     id: m.ref, name: m.name, provider: (providers[c.provider] || c.provider) + ' ' + c.mask,
     providerLabel: ({gemini:'Google',evomap:'EvoMap',evomap_gateway:'EvoMap',freeai:'FreeAI',custom:'Custom API'} as Record<string,string>)[c.provider] || providers[c.provider] || c.provider,
-    category: m.id, providerId: c.provider, capabilities: m.capabilities, context: m.context,
+    category: m.id, group: m.group, providerId: c.provider, capabilities: m.capabilities, context: m.context,
     ...describeModel(m, c.provider),
   }))), [catalog])
   const models = useMemo(() => catalogModels.filter(m => m.available), [catalogModels])

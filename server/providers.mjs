@@ -3,6 +3,7 @@ import { Router } from 'express'
 import { z } from 'zod'
 import { providers } from '../shared/providers.mjs'
 import { baseFor, discover, ProviderError } from './discovery.mjs'
+import { catalogModels } from './model-groups.mjs'
 
 const key = z.string().trim().min(8).max(2048).regex(/^[!-~]+$/)
 const connection = { id: z.uuid() }
@@ -48,8 +49,8 @@ export function unseal(user, c) {
 function present({ connections, defaultModel, favoriteModels }) {
   return {
     defaultModel, favoriteModels,
-    connections: connections.map(({ id, provider, endpoint, mask, models, checkedAt }) =>
-      ({ id, provider, endpoint, mask, models, checkedAt })),
+    connections: connections.map(c => ({ id: c.id, provider: c.provider, endpoint: c.endpoint,
+      mask: c.mask, models: catalogModels(c), checkedAt: c.checkedAt })),
   }
 }
 
@@ -57,7 +58,7 @@ async function apply(user, registry, input, load) {
   const { connections } = registry
   const { action } = input
   if (action === 'default' || action === 'favorite') {
-    if (input.model && !connections.some(c => c.models.some(m => m.ref === input.model)))
+    if (input.model && !connections.some(c => catalogModels(c).some(m => m.ref === input.model)))
       throw new ProviderError('Model unavailable. Reload your connections.')
     if (action === 'default') registry.defaultModel = input.model
     else {
@@ -93,7 +94,7 @@ async function apply(user, registry, input, load) {
     }))
     c.checkedAt = new Date().toISOString()
   }
-  const refs = new Set(connections.flatMap(row => row.models.map(m => m.ref)))
+  const refs = new Set(connections.flatMap(row => catalogModels(row).map(m => m.ref)))
   registry.favoriteModels = registry.favoriteModels.filter(ref => refs.has(ref))
   if (!refs.has(registry.defaultModel)) registry.defaultModel = ''
 }
