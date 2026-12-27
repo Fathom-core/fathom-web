@@ -249,7 +249,7 @@ it('submits one finalized conversational utterance after a natural pause without
     stop(){this.onend()}
     abort(){}
   })
-  const ask=vi.fn(async()=> 'answer')
+  const ask=vi.fn(async(_text:string)=> 'answer')
   const transport=pipeline(()=>({settings:initialState().settings,client:null,ask,validate:()=>{}}))
   const notify=vi.fn()
   const connection=await transport.connect({context,microphone:null,signal:new AbortController().signal,getFile:()=>undefined,onEvent:notify})
