@@ -8,7 +8,8 @@ import './documents.css'
 type Draft = { token: string; file: File; status: string; error?: string; saved?: ChatDocument; request?: XMLHttpRequest }
 type Preview = ChatDocument & { index?: number }
 type Chunk = { label: string; text: string }
-const endpoint = '/api/documents/'
+// Vercel's catch-all API rewrite accepts this collection route without a trailing slash.
+const endpoint = '/api/documents'
 
 export function useDocuments(key: string) {
   const {client} = useAccount()
@@ -80,7 +81,7 @@ export function useDocuments(key: string) {
   function remove(item:Draft) {
     item.request?.abort()
     update(drafts.filter(d=>d!==item))
-    if (client && item.saved) void accountFetch(client,endpoint+item.saved.id,{method:'DELETE'}).catch(()=>{})
+    if (client && item.saved) void accountFetch(client,endpoint+'/'+item.saved.id,{method:'DELETE'}).catch(()=>{})
   }
   function cards(busy:boolean) {
     return drafts.length ? <div className="fc-docs">{drafts.map(d=><div key={d.token} className="fc-doc">
@@ -126,7 +127,7 @@ function DocumentPreview({file,close}:{file:Preview;close:()=>void}) {
     if (!client) return
     setError('')
     const controller = new AbortController()
-    void accountFetch(client,endpoint+file.id,{signal:controller.signal}).then(async r=>{
+    void accountFetch(client,endpoint+'/'+file.id,{signal:controller.signal}).then(async r=>{
       if (!r.ok) throw new Error()
       setChunks((await r.json()).chunks)
     }).catch(()=>{ if (!controller.signal.aborted) setError('Preview unavailable.') })
@@ -134,7 +135,7 @@ function DocumentPreview({file,close}:{file:Preview;close:()=>void}) {
   },[file.id,client,attempt])
   async function download() {
     try {
-      const r = await accountFetch(client!,endpoint+file.id+'/download')
+      const r = await accountFetch(client!,endpoint+'/'+file.id+'/download')
       if (!r.ok) throw new Error()
       const link = document.createElement('a')
       link.href = (await r.json()).url
