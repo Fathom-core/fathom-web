@@ -10,6 +10,8 @@ const bases = {
   gemini: 'https://generativelanguage.googleapis.com/v1beta',
   openai: 'https://api.openai.com/v1',
   venice: 'https://api.venice.ai/api/v1',
+  malibu: 'https://api.malibu.tech/v1',
+  kitani: 'https://api.kitani.ai/v1',
   groq: 'https://api.groq.com/openai/v1',
   openrouter: 'https://openrouter.ai/api/v1',
   evomap: 'https://tokenhub.evomap.ai/v1',
@@ -171,8 +173,8 @@ export async function discover(provider, endpoint, key, send = request) {
   const call = token => send(url, gemini ? { 'x-goog-api-key': token } : { Authorization: 'Bearer ' + token }, signal)
   try {
     // Public catalogs cannot prove a custom key is valid.
-    if (provider === 'custom' && ![401, 403].includes((await call(randomUUID())).status))
-      throw new ProviderError('Custom /models must reject invalid bearer tokens with 401 or 403.')
+    if (['custom', 'malibu'].includes(provider) && ![401, 403].includes((await call(randomUUID())).status))
+      throw new ProviderError('Model discovery must reject invalid bearer tokens with 401 or 403.')
     let inferenceAccess = true
     if (provider === 'venice') {
       // Venice's public model list cannot authenticate an API key. Check the
@@ -223,7 +225,16 @@ export async function discover(provider, endpoint, key, send = request) {
               !inferenceAccess && 'No inference access'].filter(Boolean),
           }
         }
+        if (provider === 'malibu' || provider === 'kitani') {
+          if (item.available === false || item.routed === false || item.provider_count === 0 ||
+              (item.modality && item.modality !== 'text') ||
+              (Array.isArray(item.output_modalities) && !item.output_modalities.includes('text'))) continue
+          entry = { ...item, context_length: item.max_context_tokens ?? item.context_length,
+            output_modalities: ['text'] }
+        }
         const model = normalize(entry, gemini, key, provider)
+        // Kitani's public catalog cannot authenticate an inference credential.
+        if (provider === 'kitani') model.capabilities.push('Catalog only; key not verified')
         models.set(model.id, model)
         if (models.size > 5000) throw new ProviderError('Catalog exceeds the model limit.')
       }
