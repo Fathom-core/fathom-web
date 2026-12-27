@@ -9,7 +9,7 @@ export type Project = { id: string; name: string; description: string; instructi
 export type Artifact = { id: string; title: string; kind: 'markdown' | 'code' | 'html' | 'data' | 'table' | 'chart' | 'diagram'; content: string; version: number; saved: boolean; revisions?: { version: number; content: string; at: number }[] }
 export type MemoryEntry = { id: string; content: string; created: number }
 export type GeneratedImage = { id: string; prompt: string; url: string; created: number }
-export type Preferences = { appearance: 'dark' | 'light' | 'system'; reducedMotion: boolean; sendKey: 'enter' | 'ctrl'; defaultModel: string; reasoning: Conversation['reasoning']; instructions: string; name: string; voice: string; volume: number; notifications: boolean; favoriteModels: string[] }
+export type Preferences = { appearance: 'dark' | 'light' | 'system'; reducedMotion: boolean; sendKey: 'enter' | 'ctrl'; defaultModel: string; reasoning: Conversation['reasoning']; instructions: string; name: string; recognition?: string; synthesis?: string; voice: string; volume: number; notifications: boolean; favoriteModels: string[] }
 export type State = { version: 1; conversations: Conversation[]; projects: Project[]; artifacts: Artifact[]; memories: MemoryEntry[]; generatedImages: GeneratedImage[]; settings: Preferences }
 export const capabilities = [
   ['Deep research', 'Plan and review a longer investigation.'],

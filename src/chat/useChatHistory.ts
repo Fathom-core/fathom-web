@@ -158,7 +158,7 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
           updateReply(m => ({ ...m, text: m.text + event.delta }))
         } else if (started && event.done && event.reply?.id === requestId) {
           updateReply(() => event.reply!)
-          return
+          return event.reply
         }
       }
       throw new Error(interrupted)

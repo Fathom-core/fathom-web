@@ -1,3 +1,5 @@
+import { speechRouter } from './speech.mjs'
+import { speechCapability } from '../shared/speech.mjs'
 import { documentRouter, sweepDocuments } from './documents.mjs'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -15,6 +17,7 @@ import { chatRouter } from './chats.mjs'
 import { complete, contextFor } from './completion.mjs'
 import { visionSupport } from '../shared/chat-models.mjs'
 
+const audioSend = vi.fn()
 const protocol = await readFile('server/system_protocol.txt', 'utf8')
 const db = new PGlite()
 const alice = randomUUID(), bob = randomUUID(), secret = randomUUID()
@@ -81,8 +84,9 @@ beforeAll(async () => {
   authB = await token(bob)
   const app = express()
   app.use(express.json(), accountMiddleware(origin, publicKey))
+  app.use('/speech', speechRouter(sql, audioSend))
   app.use('/documents', documentRouter(sql, () => storage))
-  app.use('/providers', providerRouter(sql, async provider => provider === 'kitani' ? [
+  app.use('/providers', providerRouter(sql, async provider => provider === 'openai' ? ['whisper-1','gpt-4o-mini-tts','gpt-4o'].map(id=>({id,capabilities:[],context:''})) : provider === 'kitani' ? [
     { id: 'qwen/qwen4-35b-a3b-uncensored', capabilities: ['Input: text', 'Input: image'], context: '32768' },
     { id: 'qwen/qwen4-35b-a3b-abliterated', capabilities: ['Input: text'], context: '32768' },
     { id: 'qwen/qwen3.8-27b-uncensored', capabilities: ['Input: text'], context: '32768' },
@@ -637,4 +641,41 @@ it('accepts only CLōD response identity matching the selected model and never r
     else await expect(stream.next()).rejects.toThrow('provider-side fallback')
     expect(send).toHaveBeenCalledTimes(1)
   }
+})
+
+it('uses only explicit speech capabilities and owner credentials for transcription and synthesis',async()=>{
+  expect(speechCapability('custom','whisper-1')).toBeUndefined()
+  expect(speechCapability('groq','whisper-large-v3-turbo')).toBe('transcribe')
+  expect(speechCapability('openai','gpt-4o-audio-preview')).toBeUndefined()
+  const key = randomUUID()
+  const catalog = await (await call(authA,'/providers',{action:'connect',provider:'openai',key})).json()
+  const [stt,tts,chat] = catalog.connections.find(c=>c.provider==='openai').models
+  const fixture = process.env.TEST_VOICE_WAV ? await readFile(process.env.TEST_VOICE_WAV)
+    : Buffer.concat([Buffer.from('RIFF0000WAVE'),Buffer.alloc(64)])
+  const upload = (token,ref,body=fixture)=>fetch('http://127.0.0.1:'+server.address().port+'/speech/transcribe/'+ref,{
+    method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/octet-stream'},body,
+  })
+  expect((await upload('invalid',stt.ref)).status).toBe(401)
+  expect((await upload(authB,stt.ref)).status).toBe(422)
+  expect((await upload(authA,chat.ref)).status).toBe(422)
+  expect((await upload(authA,tts.ref)).status).toBe(422)
+  expect((await upload(authA,stt.ref,Buffer.from('bad'))).status).toBe(422)
+  expect(audioSend).not.toHaveBeenCalled()
+  audioSend.mockResolvedValueOnce(response([Buffer.from('{"text":"Front center"}')]))
+  expect(await (await upload(authA,stt.ref)).json()).toEqual({text:'Front center'})
+  const [url,headers,body] = audioSend.mock.lastCall
+  expect(url.href).toBe('https://api.openai.com/v1/audio/transcriptions')
+  expect(headers.Authorization).toBe('Bearer '+key)
+  const form = await new Response(body,{headers}).formData()
+  expect(form.get('model')).toBe('whisper-1')
+  expect(Buffer.from(await form.get('file').arrayBuffer())).toEqual(fixture)
+  const output = Buffer.concat([Buffer.from('ID3'),Buffer.alloc(65)])
+  audioSend.mockResolvedValueOnce(response([output]))
+  const speak = ()=>call(authA,'/speech/speak/'+tts.ref,{text:'Hi!',voice:'alloy'})
+  expect(Buffer.from(await (await speak()).arrayBuffer())).toEqual(output)
+  expect(audioSend.mock.lastCall[0].pathname).toBe('/v1/audio/speech')
+  expect(JSON.parse(audioSend.mock.lastCall[2])).toMatchObject({voice:'alloy',input:'Hi!',model:tts.id})
+  audioSend.mockResolvedValueOnce(response([key],429))
+  expect((await (await speak()).text())).toContain('rate limit')
+  expect(audioSend).toHaveBeenCalledTimes(3)
 })
