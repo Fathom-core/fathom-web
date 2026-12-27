@@ -126,10 +126,15 @@ function DocumentPreview({file,close}:{file:Preview;close:()=>void}) {
   useEffect(()=>{
     if (!client) return
     setError('')
+    setChunks([])
     const controller = new AbortController()
     void accountFetch(client,endpoint+'/'+file.id,{signal:controller.signal}).then(async r=>{
       if (!r.ok) throw new Error()
-      setChunks((await r.json()).chunks)
+      const result=await r.json()
+      if(!Array.isArray(result.chunks)||!result.chunks.length) throw new Error()
+      if(controller.signal.aborted)return
+      setChunks(result.chunks)
+      setPage(old=>Math.max(0,Math.min(old,result.chunks.length-1)))
     }).catch(()=>{ if (!controller.signal.aborted) setError('Preview unavailable.') })
     return ()=>controller.abort()
   },[file.id,client,attempt])
