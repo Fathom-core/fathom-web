@@ -13,10 +13,15 @@ export function imageStore(env = process.env) {
   const url = new URL(bucket)
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) throw storageError()
   const client = new AwsClient({ service: 's3', region, accessKeyId, secretAccessKey, retries: 0 })
-  return async (method, key, signal, body, mime) => {
+  return async (method, key, signal, body, mime, filename) => {
     try {
+      if (method === 'SIGN') {
+        const download = new URL(bucket.replace(/\/$/, '') + '/' + key)
+        download.searchParams.set('X-Amz-Expires', '60')
+        return (await client.sign(download.href, { method:'GET', aws:{signQuery:true} })).url
+      }
       const request = await client.sign(bucket.replace(/\/$/, '') + '/' + key, {
-        method, body, headers: mime ? { 'Content-Type': mime } : {}, redirect: 'error',
+        method, body, headers: mime ? { 'Content-Type': mime, ...(key.startsWith('documents/') ? { 'Content-Disposition': 'attachment; filename*=UTF-8\'\'' + encodeURIComponent(filename || 'download') } : {}) } : {}, redirect: 'error',
       })
       const result = await fetch(request, { signal, redirect: 'error' })
       if (!result.ok) throw storageError()

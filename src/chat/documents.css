@@ -1,0 +1,13 @@
+.fc-docs,.fc-doc,.fc-doc button,.fc-doc-preview footer { display:flex; align-items:center; gap:8px }
+.fc-docs { overflow:auto; padding:6px 0 }
+.fc-doc { flex:none; padding:8px 10px; border:1px solid var(--fc-line); border-radius:14px; background:var(--fc-raised); font-size:13px }
+.fc-doc span { text-align:left; max-width:180px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.fc-doc small { display:block; white-space:normal; color:var(--fc-muted) }
+.fc-app .fc-doc-link { display:inline-flex; align-items:center; max-width:100%; overflow-wrap:anywhere; gap:5px; margin:3px; padding:3px 8px; font-size:12px; background:var(--fc-control); color:var(--fc-accent); border-radius:9px }
+.fc-doc-sources summary { cursor:pointer; color:var(--fc-muted); font-size:12px }
+.fc-doc-preview section { padding:18px }
+.fc-doc-preview h2 { overflow-wrap:anywhere }
+.fc-doc-preview select { width:100%; padding:8px; background:var(--fc-raised); color:var(--fc-text); border:1px solid var(--fc-line) }
+.fc-doc-preview pre { max-height:48vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font:14px/1.6 monospace }
+.fc-doc-preview footer { justify-content:space-between }
+.fc-doc-preview button:disabled { opacity:.4 }

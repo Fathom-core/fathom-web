@@ -37,6 +37,7 @@ async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = f
     if (url === '/api/providers') return Response.json(customCatalog ?? { defaultModel: noDefault ? '' : model.ref, favoriteModels: [],
       connections: [{ id: 'provider', provider: 'groq', mask: '••••test', models: [model] }] })
     if (url === '/api/chats') return Response.json({ chats: chat ? [chat] : [], webAvailable: true })
+    if (url.startsWith('/api/documents/')) return Response.json({chunks:[{label:'Page 1',text:'Verified excerpt'}]})
     if (url.includes('/images/')) return new Response('pixels', { headers: { 'Content-Type': 'image/png' } })
     if (url.includes('/source-icons/')) return Response.json({ icons: { 'example.org':'data:image/png;base64,AAAA' } })
     const body = JSON.parse(String(options.body))
@@ -67,7 +68,8 @@ async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = f
           pause = false
           options.signal?.addEventListener('abort', () => controller.error(new Error('Stopped')))
         } else {
-          if (body.action.type === 'image') Object.assign(reply, { imageOperation: 'generate', imageId: body.requestId, state: undefined })
+          if (body.action.documents) Object.assign(reply, { text: 'Source [D1] and [D99]', documentSources:[{id:'doc',name:'file.pdf',index:0,label:'Page 1'}], state: undefined })
+          else if (body.action.type === 'image') Object.assign(reply, { imageOperation: 'generate', imageId: body.requestId, state: undefined })
           else Object.assign(reply, { text: 'Actual **result**', state: undefined })
           emit(JSON.stringify({ done: true, reply }) + '\n')
           controller.close()
@@ -480,4 +482,60 @@ it('uses an explicitly selected image model for creation and editing, then retur
   toggle()
   expect(screen.getByText('Test model')).toBeTruthy()
   expect(fetcher.mock.calls.some(([url, opts]) => url === '/api/providers' && opts.method === 'POST')).toBe(false)
+})
+
+it('retries file uploads, retains cards through navigation and opens only verified excerpt references',async()=>{
+  const {fetcher} = await signedInChat()
+  let attempt = 0
+  vi.stubGlobal('XMLHttpRequest', class {
+    upload = {}
+    onloadend = () => {}
+    open() {}
+    setRequestHeader() {}
+    send() {
+      const failed = attempt++ === 0
+      Object.assign(this,{status:failed ? 503 : 200,response:failed ? {error:'Storage unavailable'} : {id:'doc',name:'file.pdf',bytes:123}})
+      this.onloadend()
+    }
+  })
+  fireEvent.change(document.querySelector('input[type=file]')!,{target:{files:[new File(['test'],'file.pdf')]}})
+  fireEvent.click(await screen.findByText('Retry'))
+  await screen.findByText('Ready')
+  fireEvent.click(screen.getByRole('button',{name:'Open profile and settings'}))
+  fireEvent.click(screen.getByRole('button',{name:'New chat'}))
+  expect(screen.getByLabelText('Remove file.pdf')).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('Message Fathom'),{target:{value:'Compare'}})
+  fireEvent.click(screen.getByTitle('Send'))
+  const ref = await screen.findByRole('button',{name:'file.pdf · Page 1'})
+  expect(screen.getByText(/unverified reference/)).toBeTruthy()
+  const request = fetcher.mock.calls.find(([url])=>url.endsWith('/turn'))!
+  expect(JSON.parse(String(request[1].body)).action.documents).toEqual(['doc'])
+  fireEvent.click(ref)
+  expect(await screen.findByText('Verified excerpt')).toBeTruthy()
+})
+
+
+it('queues multiple documents instead of exhausting concurrent workers',async()=>{
+  await signedInChat()
+  type Request = {complete:()=>void}
+  const requests: Request[] = []
+  vi.stubGlobal('XMLHttpRequest', class {
+    upload = {}
+    onloadend = () => {}
+    open() {}
+    setRequestHeader() {}
+    send() {
+      requests.push({complete:()=>{
+        Object.assign(this,{status:200,response:{id:'doc'+requests.length,name:'file.txt',bytes:1}})
+        this.onloadend()
+      }})
+    }
+  })
+  fireEvent.change(document.querySelector('input[type=file]')!, {target:{files:[new File(['a'],'first.txt'),new File(['b'],'second.txt')]}})
+  await waitFor(()=>expect(requests.length).toBe(1))
+  expect(screen.getByText('Waiting…')).toBeTruthy()
+  requests[0].complete()
+  await waitFor(()=>expect(requests.length).toBe(2))
+  requests[1].complete()
+  await waitFor(()=>expect(screen.getAllByText('Ready')).toHaveLength(2))
 })

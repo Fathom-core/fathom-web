@@ -1,3 +1,4 @@
+import { ground } from './documents.mjs'
 import { imageStore, prepareImageJob, requestImage, saveImage, readImage, objectKey } from './images.mjs'
 import { createWeb, searchEndpoint, webAllowance } from './web.mjs'
 import { citationIcons } from './source-icons.mjs'
@@ -22,12 +23,13 @@ const image = z.strictObject({
 }, 'Invalid JPEG image')
 const images = z.array(image).max(3).optional()
 const reasoning = z.enum(['Fast', 'Balanced', 'Deep'])
+const documents = z.array(uuid).max(6).optional()
 const turn = z.strictObject({
   reasoning: reasoning.optional(), web: z.boolean().optional(), requestId: uuid, revision: uuid.nullable(), model: ref, projectId: uuid.optional(),
   action: z.discriminatedUnion('type', [
     z.strictObject({ type: z.literal('image'), text: text.refine(Boolean), reference: image.optional(), referenceId: uuid.optional() }),
-    z.strictObject({ type: z.literal('send'), text, images }),
-    z.strictObject({ type: z.literal('edit'), messageId: uuid, text, images }),
+    z.strictObject({ type: z.literal('send'), text, images, documents }),
+    z.strictObject({ type: z.literal('edit'), messageId: uuid, text, images, documents }),
     z.strictObject({ type: z.literal('regenerate'), messageId: uuid }),
   ]),
 })
@@ -55,16 +57,18 @@ function prepare(chat, input) {
     if (last?.imageOperation || last?.role !== 'assistant' || last.id !== action.messageId) throw conflict()
     chat.messages.pop()
   } else {
+    let retained = []
     let branch, attachments = action.images
     if (action.type === 'edit') {
       const index = chat.messages.findIndex(m => m.id === action.messageId && m.role === 'user')
       if (index < 0 || chat.messages[index].imageOperation) throw conflict()
       branch = (chat.messages[index].branch || 1) + 1
+      retained = chat.messages[index].documents || []
       attachments ??= chat.messages[index].attachments
       chat.messages.splice(index)
     }
     if (!action.text && !attachments?.length) throw new ChatError('Enter a message or attach an image.', 400)
-    chat.messages.push({ id: randomUUID(), role: 'user', text: action.text, ...(attachments?.length ? { attachments } : {}), branch, at: Date.now() })
+    chat.messages.push({ id: randomUUID(), role: 'user', text: action.text, ...(retained.length ? {documents:retained} : {}), ...(attachments?.length ? { attachments } : {}), branch, at: Date.now() })
   }
   chat.updated = Date.now()
   if (input.operation) {
@@ -217,6 +221,7 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
       if (toolSupport(route.model, route.provider) === 'no') throw new ChatError('This model does not support native web tools.')
       route.web = webFactory(chat.messages.at(-2).text)
     }
+    if (!input.operation) await ground(sql, user, chat, input, route, reply)
     const context = !input.operation && contextFor(route, chat.messages.slice(0, -1))
     if (context.truncated) reply.truncated = true
     const key = [user, id, input.requestId].join(':')

@@ -1,0 +1,14 @@
+**/.git
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+**/.npmrc
+**/*.pem
+**/*.key
+**/*.p12
+**/*.log
+**/*.tsbuildinfo
+**/.qa
+**/__pycache__
+model.glb
