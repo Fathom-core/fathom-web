@@ -519,10 +519,14 @@ it('queues multiple documents instead of exhausting concurrent workers',async()=
   await signedInChat()
   type Request = {complete:()=>void}
   const requests: Request[] = []
+  const urls: string[] = []
   vi.stubGlobal('XMLHttpRequest', class {
     upload = {}
     onloadend = () => {}
-    open() {}
+    open(method:string,url:string) {
+      expect(method).toBe('POST')
+      urls.push(url)
+    }
     setRequestHeader() {}
     send() {
       requests.push({complete:()=>{
@@ -538,4 +542,5 @@ it('queues multiple documents instead of exhausting concurrent workers',async()=
   await waitFor(()=>expect(requests.length).toBe(2))
   requests[1].complete()
   await waitFor(()=>expect(screen.getAllByText('Ready')).toHaveLength(2))
+  expect(urls).toEqual(['/api/documents?name=first.txt','/api/documents?name=second.txt'])
 })
