@@ -1,4 +1,5 @@
 import { createWeb, searchEndpoint, webAllowance } from './web.mjs'
+import { citationIcons } from './source-icons.mjs'
 import { toolSupport } from '../shared/chat-models.mjs'
 import { Router } from 'express'
 import { randomUUID } from 'node:crypto'
@@ -88,7 +89,7 @@ async function reserve(sql, user, chat, input) {
   if (!written.length) throw conflict()
 }
 
-export function chatRouter(sql, generate = complete, webFactory = createWeb) {
+export function chatRouter(sql, generate = complete, webFactory = createWeb, iconsFor = citationIcons) {
   const router = Router()
   const active = new Map()
   router.use((req, res, next) => req.accountId ? next() : res.sendStatus(401))
@@ -112,6 +113,17 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb) {
   })
   router.param('id', (_req, _res, next, value) => {
     next(uuid.safeParse(value).success ? undefined : new ChatError('Invalid chat ID.', 400))
+  })
+  router.get('/:id/source-icons/:messageId', async (req, res) => {
+    const messageId = read(req.params.messageId, uuid)
+    // Scope to the signed-in account and a specific stored assistant reply.
+    // Never accept arbitrary destinations from the browser.
+    const [row] = await sql`SELECT m->'citations' AS citations FROM fathom_app.conversations c,
+      jsonb_array_elements(c.document->'messages') AS m
+      WHERE c.user_id=${req.accountId} AND c.id=${req.params.id}
+      AND m->>'id'=${messageId} AND m->>'role'='assistant' LIMIT 1`
+    if (!row) return res.sendStatus(404)
+    res.json({ icons: await iconsFor(row.citations) })
   })
   router.delete('/:id', async (req, res) => {
     const revision = read(req.body, z.strictObject({ revision: uuid })).revision

@@ -18,6 +18,7 @@ const db = new PGlite()
 const alice = randomUUID(), bob = randomUUID(), secret = randomUUID()
 const origin = new URL('https://auth.example.test')
 let server, authA, authB, model, other, mode
+const iconsFor = vi.fn(async () => ({'weather.example.org':'data:image/png;base64,AAAA'}))
 const delta = content => 'data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\r\n\r\n'
 const response = (parts, statusCode = 200) => Object.assign(Readable.from(parts), { statusCode })
 const send = vi.fn(async (_url, _headers, _body, signal) => {
@@ -72,7 +73,7 @@ beforeAll(async () => {
     prompt => createWeb(prompt, {
       resolve: async () => ({ address: '8.8.8.8', family: 4 }),
       read: async () => ({ body: JSON.stringify({ results: [{ title: 'Weather', url: 'https://weather.example.org/', content: 'private transient snippet' }] }) }),
-    })))
+    }), iconsFor))
   server = app.listen(0, '127.0.0.1')
   await once(server, 'listening')
   for (const [provider, key] of [['evomap_gateway', secret], ['evomap', randomUUID()]]) {
@@ -328,6 +329,16 @@ it('checks opt-in and stores account-scoped activity and citations without raw s
     citations: [{ title: 'Weather', url: 'https://weather.example.org/' }],
   })
   expect((await history(authB)).some(c => c.id === id)).toBe(false)
+  const iconsPath = '/chats/' + id + '/source-icons/' + saved.messages.at(-1).id
+  const icons = await call(authA, iconsPath)
+  expect(icons.status).toBe(200)
+  expect(await icons.json()).toEqual({ icons: { 'weather.example.org': 'data:image/png;base64,AAAA' } })
+  expect(iconsFor).toHaveBeenLastCalledWith(saved.messages.at(-1).citations)
+  const count = iconsFor.mock.calls.length
+  expect((await call(authB, iconsPath)).status).toBe(404)
+  expect((await call('bad', iconsPath)).status).toBe(401)
+  expect(iconsFor).toHaveBeenCalledTimes(count)
+
   expect((await call(authA, '/chats/' + id + '/turn', request)).status).toBe(409)
   expect(send.mock.calls).toHaveLength(before + 2)
   mode = 'ok'

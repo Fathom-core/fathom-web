@@ -1,6 +1,7 @@
-import { Children } from 'react'
-import { Globe2, Search, BookOpen, ArrowUpRight } from 'lucide-react'
+import { Children, useEffect, useId, useRef, useState } from 'react'
+import { Globe2, Search, BookOpen, ArrowUpRight, X } from 'lucide-react'
 import type { Citation, Message } from './domain'
+import { accountFetch, useAccount } from './account'
 import './web-tools.css'
 
 type Permissions = {
@@ -47,16 +48,90 @@ export function WebActivity({ message }: { message: Message }) {
   </div>
 }
 
-export function WebSources({ citations }: { citations?: Citation[] }) {
-  if (!citations?.length) return null
-  return <div className="fc-citations" aria-label="Sources">
-    {citations.map(({ title, url }, i) => {
-      if (!URL.canParse(url) || !url.startsWith('https://')) return null
-      return <a key={url} href={url} title={title} target="_blank" rel="noopener noreferrer">
-        [{i + 1}] {new URL(url).hostname} · {title} <ArrowUpRight size={13} aria-hidden="true" />
-      </a>
-    })}
-  </div>
+function sourceHost(url: string) {
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === 'https:' && !parsed.username && !parsed.password ? parsed.hostname : ''
+  } catch { return '' }
+}
+
+function shortHost(host: string) { return host.replace(/^www\./, '') }
+const isIcon = (value: unknown): value is string => typeof value === 'string' &&
+  value.length < 45000 && /^data:image\/(?:png|x-icon|vnd\.microsoft\.icon|webp|jpeg|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)
+
+function SourceIcon({ host, icon }: { host: string; icon?: string }) {
+  const [broken, setBroken] = useState(false)
+  return <span className="fc-source-icon" aria-hidden="true">
+    {isIcon(icon) && !broken ? <img src={icon} alt="" onError={() => setBroken(true)} /> : <span className="fc-source-initial">{shortHost(host).charAt(0).toUpperCase()}</span>}
+  </span>
+}
+
+export function WebSources({ citations, chatId, messageId, complete = true }: {
+  citations?: Citation[]; chatId?: string; messageId?: string; complete?: boolean
+}) {
+  const { client, user } = useAccount()
+  const [open, setOpen] = useState(false)
+  const [visible, setVisible] = useState(false)
+  const [icons, setIcons] = useState<Record<string, string>>({})
+  const button = useRef<HTMLButtonElement>(null)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const heading = useId()
+  const rows = (citations ?? []).map((c, index) => ({ ...c, host: sourceHost(c.url), index })).filter(c => c.host)
+  const hosts = [...new Set(rows.map(c => c.host))]
+  const hostKey = hosts.join('|')
+  useEffect(() => {
+    const element = button.current
+    if (!element) return
+    if (!('IntersectionObserver' in window)) { setVisible(true); return }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(e => e.isIntersecting)) { setVisible(true); observer.disconnect() }
+    }, { rootMargin: '100px' })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [hostKey])
+  useEffect(() => {
+    if (!complete || !visible || !client || !user || !chatId || !messageId || !hostKey) return
+    const controller = new AbortController()
+    void accountFetch(client, '/api/chats/' + encodeURIComponent(chatId) + '/source-icons/' + encodeURIComponent(messageId),
+      { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]), redirect: 'error' })
+      .then(async response => {
+        if (!response.ok) return
+        const payload = await response.json()
+        if (!controller.signal.aborted && payload?.icons && typeof payload.icons === 'object')
+          setIcons(Object.fromEntries(Object.entries(payload.icons).filter(([host, icon]) => hostKey.split('|').includes(host) && isIcon(icon))) as Record<string,string>)
+      }).catch(() => {})
+    return () => controller.abort()
+  }, [complete, visible, client, user, chatId, messageId, hostKey])
+  useEffect(() => {
+    if (!open) return
+    const element = dialog.current
+    element?.showModal()
+    return () => { element?.close(); button.current?.focus() }
+  }, [open])
+  if (!rows.length) return null
+  const close = () => setOpen(false)
+  return <>
+    <button ref={button} type="button" className="fc-sources-trigger" aria-haspopup="dialog" aria-expanded={open}
+      onClick={() => setOpen(true)}>
+      <span className="fc-source-stack" aria-hidden="true">{hosts.slice(0, 3).map(host => <SourceIcon key={host} host={host} icon={icons[host]} />)}</span>
+      <span>{rows.length} {rows.length === 1 ? 'source' : 'sources'}</span>
+    </button>
+    {open && <dialog ref={dialog} className="fc-sources-dialog" aria-labelledby={heading}
+      onCancel={close} onClick={e => { if (e.target === e.currentTarget) close() }}>
+      <header>
+        <span className="fc-sources-handle" aria-hidden="true" />
+        <button type="button" aria-label="Close sources" onClick={close}><X size={22} /></button>
+        <h2 id={heading}>Sources</h2>
+      </header>
+      <div className="fc-sources-list">
+        <h3>Citations</h3>
+        {rows.map(({title, url, host, index}) => <a className="fc-source-row" key={index + url} href={url} target="_blank" rel="noopener noreferrer" title={title}>
+          <span className="fc-source-title">{title || shortHost(host)}</span>
+          <span className="fc-source-domain"><SourceIcon host={host} icon={icons[host]} />{shortHost(host)}<ArrowUpRight aria-hidden="true" size={14}/></span>
+        </a>)}
+      </div>
+    </dialog>}
+  </>
 }
 
 // Only link plain citation markers backed by this turn's server-generated list.
@@ -68,8 +143,10 @@ export function citedText(children: React.ReactNode, citations?: Citation[]) {
     return child.split(/(\[\d{1,2}\])/).map((piece, index) => {
       if (index % 2 === 0) return piece
       const source = citations[Number(piece.slice(1, -1)) - 1]
-      if (!source?.url.startsWith('https://')) return piece
-      return <a key={index} href={source.url} className="fc-web-ref" target="_blank" rel="noopener noreferrer" title={source.title}>{piece}</a>
+      const host = source && sourceHost(source.url)
+      if (!host) return piece
+      return <a key={index} href={source.url} className="fc-web-ref" target="_blank" rel="noopener noreferrer"
+        aria-label={piece + ' ' + shortHost(host) + ' — ' + source.title} title={source.title}>{shortHost(host)}</a>
     })
   })
 }

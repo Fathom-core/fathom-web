@@ -53,7 +53,7 @@ async function checkedAddress(url, signal, resolve) {
   finally { signal.removeEventListener('abort', cancel) }
 }
 
-export async function readPublic(url, signal, accept, resolve = resolvePublic) {
+export async function readPublic(url, signal, accept, resolve = resolvePublic, options = {}) {
   const { address, family } = await checkedAddress(publicUrl(url.href), signal, resolve)
   signal.throwIfAborted()
   const response = await new Promise((ok, fail) => {
@@ -63,13 +63,19 @@ export async function readPublic(url, signal, accept, resolve = resolvePublic) {
       lookup: (_host, _options, done) => done(null, address, family),
     }, ok).on('error', fail)
   })
-  return boundedBody(response, accept)
+  if (options.redirectAllowed && [301, 302, 303, 307, 308].includes(response.statusCode)) {
+    response.destroy()
+    const next = publicUrl(new URL(response.headers.location, url).href)
+    if (!options.redirectAllowed(next)) throw new Error('Unapproved redirect')
+    return readPublic(next, signal, accept, resolve, { ...options, redirectAllowed: undefined })
+  }
+  return boundedBody(response, accept, options)
 }
 
-async function boundedBody(response, accept) {
+async function boundedBody(response, accept, { maxBytes = 512000, raw = false } = {}) {
   const type = response.headers['content-type']?.split(';')[0].trim().toLowerCase()
   if (response.statusCode !== 200 || !accept.split(', ').includes(type) ||
-      Number(response.headers['content-length']) > 512000 || !['identity', undefined].includes(response.headers['content-encoding'])) {
+      Number(response.headers['content-length']) > maxBytes || !['identity', undefined].includes(response.headers['content-encoding'])) {
     response.destroy()
     throw new Error('Unsupported response')
   }
@@ -77,10 +83,10 @@ async function boundedBody(response, accept) {
   let bytes = 0
   for await (const chunk of response) {
     bytes += chunk.length
-    if (bytes > 512000) { response.destroy(); throw new Error('Page too large') }
+    if (bytes > maxBytes) { response.destroy(); throw new Error('Page too large') }
     parts.push(chunk)
   }
-  return { type, body: Buffer.concat(parts).toString('utf8') }
+  return { type, body: raw ? Buffer.concat(parts) : Buffer.concat(parts).toString('utf8') }
 }
 
 // Distinguish requests for recent news articles from queries about the

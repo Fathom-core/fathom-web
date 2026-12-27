@@ -37,6 +37,7 @@ async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = f
     if (url === '/api/providers') return Response.json(customCatalog ?? { defaultModel: noDefault ? '' : model.ref, favoriteModels: [],
       connections: [{ id: 'provider', provider: 'groq', mask: '••••test', models: [model] }] })
     if (url === '/api/chats') return Response.json({ chats: chat ? [chat] : [], webAvailable: true })
+    if (url.includes('/source-icons/')) return Response.json({ icons: { 'example.org':'data:image/png;base64,AAAA' } })
     const body = JSON.parse(String(options.body))
     if (options.method === 'PATCH') {
       chat = { ...chat!, ...body }
@@ -417,10 +418,17 @@ it('enables web for one message, receives activity and renders a clickable sourc
   fireEvent.change(screen.getByLabelText('Message Fathom'), { target: { value: 'When is the eclipse?' } })
   fireEvent.click(screen.getByTitle('Send'))
   expect(await screen.findByText(/Search · lunar eclipse/)).toBeTruthy()
-  const link = screen.getByRole('link', { name: /Eclipse/ })
+  const inline = screen.getByRole('link', { name: /\[1\] example.org/ })
+  expect(inline.textContent).toBe('example.org')
+  expect(inline.getAttribute('href')).toBe('https://example.org/eclipse')
+  fireEvent.click(screen.getByRole('button', { name: '1 source' }))
+  const panel = screen.getByRole('dialog', { name: 'Sources' })
+  const link = within(panel).getByRole('link', { name: /Eclipse/ })
   expect(link.getAttribute('href')).toBe('https://example.org/eclipse')
   expect(link.getAttribute('rel')).toContain('noreferrer')
-  expect(screen.getByRole('link', { name: '[1]' }).getAttribute('href')).toBe('https://example.org/eclipse')
+  expect(within(panel).getByText('Citations')).toBeTruthy()
+  fireEvent.click(within(panel).getByRole('button', { name: 'Close sources' }))
+  expect(screen.queryByRole('dialog', { name: 'Sources' })).toBeNull()
   expect(screen.queryByRole('link', { name: '[9]' })).toBeNull()
   expect(screen.getByRole('button', { name: 'Tools' }).getAttribute('aria-pressed')).toBe('false')
   expect(JSON.parse(String(fetcher.mock.calls.find(([path]) => path.endsWith('/turn'))?.[1].body)).web).toBe(true)
