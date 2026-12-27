@@ -4,12 +4,14 @@ import { voiceAttachmentSource } from './voice-attachments'
 
 type Phase = 'connecting' | 'listening' | 'transcribing' | 'processing' | 'speaking' | 'error' | 'offline' | 'unavailable'
 
-export default function useVoiceConnection(transport: VoiceTransport | undefined, microphone: MediaStream | null, online: boolean, context: VoiceContext, onTurn?: (turn: VoiceTurn) => void, nativeEnabled = false) {
+export default function useVoiceConnection(transport: VoiceTransport | undefined, microphone: MediaStream | null, online: boolean, context: VoiceContext, onTurn?: (turn: VoiceTurn) => void, nativeEnabled = false, nativeStarted = nativeEnabled) {
   const [phase, setPhase] = useState<Phase>('unavailable')
   const [error, setError] = useState('')
   const [output, setOutput] = useState<MediaStream | null>(null)
   const [retryKey, setRetryKey] = useState(0)
   const working = useRef<VoiceConnection | null>(null)
+  const nativeInput = useRef(nativeEnabled)
+  nativeInput.current = nativeEnabled
   const notify = useRef(onTurn)
   const latest = useRef(context)
   const update = useRef<(() => void) | null>(null)
@@ -19,7 +21,7 @@ export default function useVoiceConnection(transport: VoiceTransport | undefined
   useEffect(() => {
     setOutput(null)
     setError('')
-    if (!transport || (!microphone && !nativeEnabled) || !online) {
+    if (!transport || (!microphone && !nativeStarted) || !online) {
       setPhase(!online ? 'offline' : 'unavailable')
       return
     }
@@ -68,13 +70,14 @@ export default function useVoiceConnection(transport: VoiceTransport | undefined
             finally { pending = false }
           })()
         }
-        next.setMicrophoneEnabled(nativeEnabled || !!microphone?.getAudioTracks().some(track => track.enabled))
+        next.setMicrophoneEnabled(nativeStarted ? nativeInput.current : !!microphone?.getAudioTracks().some(track => track.enabled))
         update.current()
       } catch { if (!abort.signal.aborted) fail('Could not connect to the voice service. Try again.') }
     })()
     return disconnect
-  }, [transport, microphone, online, retryKey, nativeEnabled])
+  }, [transport, microphone, online, retryKey, nativeStarted])
 
+  useEffect(() => { if (nativeStarted) working.current?.setMicrophoneEnabled(nativeEnabled) }, [nativeStarted,nativeEnabled])
   useEffect(() => { update.current?.() }, [context])
   return { phase, error, output, working, retry: () => setRetryKey(n => n + 1) }
 }
