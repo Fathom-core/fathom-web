@@ -79,3 +79,34 @@ it('keeps a retired personal default with no selectable alias or automatic provi
   expect(screen.queryByRole('button',{name:/retired personal group/})).toBeNull()
   expect(screen.getByRole('button',{name:/Individual Qwen, Kitani/}).getAttribute('aria-pressed')).toBe('false')
 })
+
+it('selects a CLōD free allowance model by default but never auto-selects a metered or unknown CLōD model', async () => {
+  const client = {token:async()=>({data:{token:'session'}})}
+  vi.spyOn(account,'useAccount').mockReturnValue({
+    user:{id:'tester',name:'Tester',email:'qa@example.test'},
+    client:client as unknown as ReturnType<typeof account.useAccount>['client'],preferences:null,
+  })
+  const catalog = {connections:[{provider:'clod',id:'c',mask:'masked',models:[
+    {id:'clod/paid',ref:'paid',name:'Paid model',capabilities:['Output: text'],billing:'metered'},
+    {id:'clod/free',ref:'free',name:'Free model',capabilities:['Output: text'],billing:'free_allowance'},
+    {id:'clod/unknown',ref:'unknown',name:'Unknown model',capabilities:['Output: text'],billing:'unknown'},
+  ]}],defaultModel:'',favoriteModels:[]}
+  vi.stubGlobal('fetch',vi.fn(async()=>Response.json(catalog)))
+  function Picker() {
+    const engine = useProviders()
+    return <><p data-testid="default">{engine.defaultModel}</p><ModelCatalogDropdown models={engine.catalogModels}
+      query="" setQuery={vi.fn()} activeModel={engine.defaultModel} favorites={[]} busy={engine.busy} working={false}
+      hasImages={false} onSelect={vi.fn()} onFavorite={vi.fn()} onConnect={vi.fn()}/></>
+  }
+  render(<Picker/>)
+  await screen.findByRole('button',{name:/Free model, CLōD/})
+  expect(screen.getByTestId('default').textContent).toBe('free')
+  expect(screen.getByText(/Free allowance · limits apply/)).toBeTruthy()
+  expect(screen.getByText(/Metered · charges may apply/)).toBeTruthy()
+  expect(screen.getByText(/Pricing unknown/)).toBeTruthy()
+  cleanup()
+  catalog.connections[0].models.splice(1,1)
+  render(<Picker/>)
+  await screen.findByRole('button',{name:/Paid model, CLōD/})
+  expect(screen.getByTestId('default').textContent).toBe('')
+})

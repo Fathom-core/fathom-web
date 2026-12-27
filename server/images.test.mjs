@@ -68,3 +68,20 @@ it('signs private S3 writes, refuses redirects and hides storage errors', async 
   fetcher.mockResolvedValueOnce(new Response('private', { status: 403 }))
   await expect(store('GET', 'images/key', signal)).rejects.toThrow(/storage unavailable/)
 })
+
+it('sends CLōD one-image OpenAI-compatible generation and edit requests with strict inline format', async () => {
+  const clod = {...route,provider:'clod',base:'https://api.clod.io/v1',model:{id:'clod/paint'}}
+  const send = vi.fn(async()=>respond({data:[{b64_json:data}]}))
+  expect(await requestImage(clod,'sky',null,signal,send)).toEqual(source)
+  expect(send.mock.lastCall[0].href).toBe('https://api.clod.io/v1/images/generations')
+  expect(send.mock.lastCall[1]['X-Clod-Strict']).toBe('true')
+  expect(JSON.parse(send.mock.lastCall[2])).toMatchObject({model:'clod/paint',n:1,size:'1024x1024',response_format:'b64_json'})
+  expect(await requestImage(clod,'edit',source,signal,send)).toEqual(source)
+  const [url,headers,body] = send.mock.lastCall
+  expect(url.pathname).toBe('/v1/images/edits')
+  const form = await new Response(body,{headers}).formData()
+  expect(form.get('response_format')).toBe('b64_json')
+  expect(form.get('n')).toBe('1')
+  expect(Buffer.from(await form.get('image').arrayBuffer())).toEqual(bytes)
+  expect(send).toHaveBeenCalledTimes(2)
+})

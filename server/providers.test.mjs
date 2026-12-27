@@ -6,6 +6,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { providerRouter } from './providers.mjs'
 import { baseFor, discover, resolvePublic } from './discovery.mjs'
 import { identify } from '../shared/providers.mjs'
+import { canChat, imageOperations, toolSupport, visionSupport } from '../shared/chat-models.mjs'
 
 const alice = randomUUID(), bob = randomUUID()
 const first = randomUUID(), second = randomUUID()
@@ -246,4 +247,59 @@ it('labels Kitani public catalog as unverified and never calls metered inference
   expect(models[0].capabilities).toContain('Catalog only; key not verified')
   expect(send).toHaveBeenCalledTimes(1)
   await expect(discover('kitani', '', first, async () => ({ status: 401 }))).rejects.toThrow('Access denied')
+})
+
+it('authenticates CLōD on its canonical endpoint and enriches the exact live IDs without forwarding the secret', async () => {
+  const key = 'clod_' + randomUUID()
+  const apiModels = [
+    {id:'clod/gemma',modality:'chat',context_length:256000,max_output_tokens:-1,supports_vision:true,supports_tools:true},
+    {id:'clod/paid',modality:'chat',context_length:8192,max_output_tokens:512,supports_vision:false,supports_tools:false},
+    {id:'clod/paint',modality:'image',capabilities:['image_edit']},
+    {id:'clod/vid',modality:'video'},
+    {id:'clod/unknown',modality:'chat'},
+  ]
+  const metadata = [
+    {id:'clod/gemma',display_name:'Gemma',free:true,types:[{key:'text-text'},{key:'image-text'}]},
+    {id:'clod/paid',display_name:'Paid chat',free:false,types:[{key:'text-text'}]},
+    {id:'clod/paint',display_name:'Painter',free:false,types:[{key:'text-image'},{key:'image-image'}]},
+    {id:'clod/vid',display_name:'Video',free:false,types:[{key:'text-video'}]},
+    {id:'clod/public-only',display_name:'Not authenticated catalog',free:true},
+  ]
+  const send = vi.fn(async (url, headers) => {
+    if (url.href === 'https://app.clod.io/models.json') {
+      expect(headers.Authorization).toBeUndefined()
+      return {status:200,body:{models:metadata}}
+    }
+    expect(url.href).toBe('https://api.clod.io/v1/models')
+    expect(headers['x-clod-api-version']).toBe('2')
+    return headers.Authorization === 'Bearer ' + key ? {status:200,body:{data:apiModels}} : {status:401}
+  })
+  expect(identify(key)).toBe('clod')
+  expect(baseFor('clod')).toBe('https://api.clod.io/v1')
+  expect(() => baseFor('clod','https://example.org')).toThrow()
+  const models = await discover('clod','',key,send)
+  const [free,paid,paint,video,unknown] = models
+  expect(models).toHaveLength(5)
+  expect(free).toMatchObject({id:'clod/gemma',name:'Gemma',billing:'free_allowance',context:'256000 context tokens'})
+  expect(visionSupport(free,'clod')).toBe('yes')
+  expect(toolSupport(free,'clod')).toBe('yes')
+  expect(paid).toMatchObject({billing:'metered',maxOutput:512})
+  expect(visionSupport(paid,'clod')).toBe('no')
+  expect(toolSupport(paid,'clod')).toBe('no')
+  expect(imageOperations(paint,'clod')).toEqual({generate:true,edit:true})
+  expect(canChat(video,'clod')).toBe(false)
+  expect(canChat(paint,'clod')).toBe(false)
+  expect(unknown.billing).toBe('unknown')
+  expect(JSON.stringify(models)).not.toContain(key)
+  expect(send).toHaveBeenCalledTimes(3)
+  await expect(discover('custom','https://example.org',key,send)).rejects.toThrow('signature')
+  const publicCatalog = vi.fn(async()=>({status:200,body:{data:apiModels}}))
+  await expect(discover('clod','',key,publicCatalog)).rejects.toThrow('reject invalid bearer')
+  expect(publicCatalog).toHaveBeenCalledTimes(1)
+  const offline = vi.fn(async (url,headers) => url.hostname==='app.clod.io' ? {status:503}
+    : headers.Authorization==='Bearer '+key ? {status:200,body:{data:apiModels}} : {status:401})
+  const fallback = await discover('clod','',key,offline)
+  expect(fallback.every(m=>m.billing==='unknown')).toBe(true)
+  expect(imageOperations(fallback[2],'clod').generate).toBe(false)
+  expect(imageOperations(fallback[2],'clod').edit).toBe(true)
 })

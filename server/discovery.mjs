@@ -12,6 +12,7 @@ const bases = {
   venice: 'https://api.venice.ai/api/v1',
   malibu: 'https://api.malibu.tech/v1',
   kitani: 'https://api.kitani.ai/v1',
+  clod: 'https://api.clod.io/v1',
   groq: 'https://api.groq.com/openai/v1',
   openrouter: 'https://openrouter.ai/api/v1',
   evomap: 'https://tokenhub.evomap.ai/v1',
@@ -160,6 +161,49 @@ function normalize(item, gemini, key, provider) {
     ? limit + (gemini ? ' input tokens' : ' context tokens') : '' }
 }
 
+// The authenticated model list is authoritative for available IDs and native
+// endpoint capabilities. Public metadata adds display names and free flags;
+// never forward the user's credential to the public catalog host.
+function clodEntry(item, metadata, key) {
+  if (typeof item.id !== 'string' || !/^clod\/[A-Za-z0-9._-]+$/.test(item.id) ||
+      item.active === false || metadata?.deprecated === true) return null
+  const modality = item.modality
+  const types = Array.isArray(metadata?.types) ? metadata.types.map(t => t?.key) : []
+  const nativeEdit = Array.isArray(item.capabilities) && item.capabilities.includes('image_edit')
+  const input = modality === 'tts' || modality === 'chat' || modality === 'embedding' || modality === 'music' ? ['text']
+    : modality === 'stt' ? ['audio'] : modality === 'video_edit' ? ['video'] : []
+  const output = ({chat:'text', image:'image', image_edit:'image', video:'video', video_edit:'video',
+    stt:'transcription', tts:'speech', embedding:'embeddings', music:'music'})[modality]
+  if (!output) return null
+  if (modality === 'chat' && (item.supports_vision === true ||
+      (item.supports_vision == null && metadata?.capabilities?.vision === true))) input.push('image')
+  if (modality === 'image' || modality === 'image_edit') {
+    // Enable generation for a reported text-to-image operation only.
+    if (modality === 'image' && types.includes('text-image')) input.push('text')
+    if (nativeEdit) input.push('image','text')
+  }
+  if (modality === 'video') {
+    if (types.includes('text-video')) input.push('text')
+    if (types.includes('image-video')) input.push('image')
+  }
+  const endpoints = []
+  if (modality === 'image' && types.includes('text-image')) endpoints.push('/images/generations')
+  if (['image','image_edit'].includes(modality) && nativeEdit) endpoints.push('/images/edits')
+  const model = normalize({
+    id: item.id, name: metadata?.display_name || item.id, description: metadata?.description,
+    input_modalities: [...new Set(input)], output_modalities: [output],
+    context_length: item.context_length ?? metadata?.context_size,
+    supported_endpoints: endpoints, supports_vision: modality === 'chat' ? input.includes('image') : undefined,
+    supports_tools: modality === 'chat' ? item.supports_tools ?? metadata?.capabilities?.tools : false,
+    supports_reasoning: item.supports_reasoning,
+    capabilities: item.supports_reasoning === true || metadata?.capabilities?.reasoning === true ? ['Reasoning'] : [],
+  }, false, key, 'clod')
+  const maximum = item.max_output_tokens ?? metadata?.max_output_tokens
+  model.billing = metadata?.free === true ? 'free_allowance' : metadata?.free === false ? 'metered' : 'unknown'
+  if (Number.isSafeInteger(maximum) && maximum > 0) model.maxOutput = maximum
+  return model
+}
+
 export async function discover(provider, endpoint, key, send = request) {
   const signature = identify(key)
   if (signature && signature !== provider && !(signature === 'evomap' && provider === 'evomap_gateway')) throw new ProviderError('The key signature does not match this provider.')
@@ -170,10 +214,12 @@ export async function discover(provider, endpoint, key, send = request) {
   if (provider === 'openrouter') url.searchParams.set('output_modalities', 'all')
   if (provider === 'venice') url.searchParams.set('type', 'text')
   const signal = AbortSignal.timeout(15000)
-  const call = token => send(url, gemini ? { 'x-goog-api-key': token } : { Authorization: 'Bearer ' + token }, signal)
+  const call = token => send(url, gemini ? { 'x-goog-api-key': token } : {
+    Authorization: 'Bearer ' + token, ...(provider === 'clod' ? {'x-clod-api-version':'2'} : {}),
+  }, signal)
   try {
     // Public catalogs cannot prove a custom key is valid.
-    if (['custom', 'malibu'].includes(provider) && ![401, 403].includes((await call(randomUUID())).status))
+    if (['custom', 'malibu', 'clod'].includes(provider) && ![401, 403].includes((await call(randomUUID())).status))
       throw new ProviderError('Model discovery must reject invalid bearer tokens with 401 or 403.')
     let inferenceAccess = true
     if (provider === 'venice') {
@@ -186,6 +232,16 @@ export async function discover(provider, endpoint, key, send = request) {
       inferenceAccess = result.body.data.accessPermitted
     }
     const models = new Map()
+    let clodMetadata = new Map()
+    if (provider === 'clod') {
+      // Missing/stale metadata must not imply a free price or disable ordinary
+      // authenticated chat discovery. No key is sent to this public URL.
+      try {
+        const publicResult = await send(new URL('https://app.clod.io/models.json'), { Accept:'application/json' }, AbortSignal.timeout(8000))
+        if (publicResult.status === 200 && Array.isArray(publicResult.body?.models))
+          clodMetadata = new Map(publicResult.body.models.filter(m => m && typeof m.id === 'string').map(m => [m.id,m]))
+      } catch { /* pricing unknown until next refresh */ }
+    }
     for (let page = 0; page < 20; page++) {
       const { status, body } = await call(key)
       if ([400, 401, 403].includes(status)) {
@@ -232,7 +288,8 @@ export async function discover(provider, endpoint, key, send = request) {
           entry = { ...item, context_length: item.max_context_tokens ?? item.context_length,
             output_modalities: ['text'] }
         }
-        const model = normalize(entry, gemini, key, provider)
+        const model = provider === 'clod' ? clodEntry(entry, clodMetadata.get(entry.id), key) : normalize(entry, gemini, key, provider)
+        if (!model) continue
         // Kitani's public catalog cannot authenticate an inference credential.
         if (provider === 'kitani') model.capabilities.push('Catalog only; key not verified')
         models.set(model.id, model)

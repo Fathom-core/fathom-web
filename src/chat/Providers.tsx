@@ -4,7 +4,7 @@ import { identify, providers } from '../../shared/providers.mjs'
 import { accountRequest, useAccount } from './account'
 import './providers.css'
 
-type Model = { id: string; ref: string; name: string; capabilities: string[]; context: string; focus?: string[]; group?: { members: string[] }; legacy?: boolean }
+type Model = { id: string; ref: string; name: string; capabilities: string[]; context: string; focus?: string[]; group?: { members: string[] }; legacy?: boolean; billing?: 'free_allowance' | 'metered' | 'unknown' }
 type Connection = { id: string; provider: string; mask: string; endpoint: string; models: Model[]; checkedAt: string }
 type Catalog = { legacyModels?: {provider: string; model: Model; mask: string}[]; connections: Connection[]; favoriteModels: string[]; defaultModel: string }
 const empty: Catalog = { connections: [], favoriteModels: [], defaultModel: '' }
@@ -43,7 +43,7 @@ export function useProviders() {
     const option = (m: Model, providerId: string, mask: string) => ({
       id: m.ref, name: m.name, provider: (providers[providerId] || providerId) + ' ' + mask,
       providerLabel: ({gemini:'Google',evomap:'EvoMap',evomap_gateway:'EvoMap',freeai:'FreeAI',custom:'Custom API'} as Record<string,string>)[providerId] || providers[providerId] || providerId,
-      category: m.id, group: m.group, legacy: m.legacy, providerId, capabilities: m.capabilities, context: m.context,
+      category: m.id, group: m.group, legacy: m.legacy, billing: m.billing, providerId, capabilities: m.capabilities, context: m.context,
       ...describeModel(m, providerId),
     })
     return {
@@ -54,7 +54,7 @@ export function useProviders() {
   const models = useMemo(() => catalogModels.filter(m => m.available), [catalogModels])
   // A retired or unavailable saved model stays selected until an explicit
   // replacement. Do not silently switch a user's provider or incur charges.
-  return { ...catalog, defaultModel: catalog.defaultModel || chooseDefault(models, '', catalog.favoriteModels), models, catalogModels, legacyModels, run, error, busy, signedIn: !!user }
+  return { ...catalog, defaultModel: catalog.defaultModel || chooseDefault(models.filter(m => m.providerId !== 'clod' || m.billing === 'free_allowance'), '', catalog.favoriteModels), models, catalogModels, legacyModels, run, error, busy, signedIn: !!user }
 }
 
 type Engine = ReturnType<typeof useProviders>
@@ -127,6 +127,7 @@ export function ProviderSettings({ engine }: { engine: Engine }) {
           <input required type="url" name="endpoint" maxLength={300} placeholder="https://api.example.com/v1" />
           Only use a trusted service. It will receive this key.
         </label>}
+        {provider === 'clod' && <small>Use a CLōD $0 sandbox API key for no-spend testing. Free text allowance is 50 requests and 200,000 tokens/day per team; excess, paid models and media may incur charges. Disable project fallback routing. Video and audio are not connected.</small>}
         {['malibu', 'kitani'].includes(provider) && <small>Free quotas have limits. Provider routes may be billed outside the free allowance and community operators may process prompts. Do not send confidential information. Check your provider's balance and limits.</small>}
         <div className="fc-inline-actions">
           <button className="fc-button" disabled={busy || !provider || !hasKey}>{busy ? 'Working…' : replace ? 'Save replacement' : 'Connect provider'}</button>
@@ -139,6 +140,7 @@ export function ProviderSettings({ engine }: { engine: Engine }) {
         <strong>{providers[c.provider]} · {c.mask}</strong>
         {c.endpoint && <small>{c.endpoint}</small>}
         {c.provider === 'venice' && c.models.some(m => m.capabilities.includes('No inference access')) && <small>Key verified. Venice reports no inference access. Check balance or key limit, then reconnect.</small>}
+        {c.provider === 'clod' && <small>CLōD catalog prices are indicative only; a sandbox key enforces no billed requests. Check quota and key permissions at CLōD.</small>}
         {c.provider === 'kitani' && <small>Public catalog loaded. The API key is checked only when you send a chat.</small>}
         <small>{c.models.length} models · {c.provider === 'kitani' ? 'Catalog refreshed' : 'Last verified'} {new Date(c.checkedAt).toLocaleString()}</small>
         <div className="fc-inline-actions">

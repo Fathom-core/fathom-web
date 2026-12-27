@@ -59,3 +59,41 @@ Temporary personal group IDs from the initial rollout are preserved in saved
 defaults and existing chats, labelled retired, and never submitted for
 inference. Choose an individual model explicitly to continue; history,
 connection keys and existing default values are not silently switched.
+
+### CLōD (personal BYOK)
+
+Paste a CLōD API key from https://app.clod.io/ into Providers. Recognized
+`clod_` keys connect only to the official `https://api.clod.io/v1` gateway.
+Fathom verifies an authenticated models response and checks that invalid
+bearer keys are refused. The separate public
+[model catalog](https://app.clod.io/models.json) supplies names and free flags;
+no API key is sent to the public catalog. Missing metadata means pricing
+unknown, not free. Key/model permission remains subject to the provider.
+Individual authenticated catalog IDs are preserved, not grouped.
+
+[CLōD Free usage](https://app.clod.io/docs/free-usage) documents a shared team
+allowance of 50 text requests and 200,000 tokens/day, and per-request thresholds
+of 8,000 input / 2,000 max-output tokens. Free allowance labels are not a
+guarantee of zero cost; team eligibility and remaining quota are not visible
+to an ordinary API key. Media or larger requests may be billed. Fathom caps
+free-labeled text requests conservatively and never auto-selects a metered or
+unknown CLōD model. For no-spend tests, create a **$0 sandbox API key** and
+disable any project-level fallback routing. The sandbox provider budget, not
+Fathom's token estimate, enforces zero billed usage. See
+[Keys and usage](https://app.clod.io/docs/keys-and-usage).
+
+CLōD chat uses its documented OpenAI-compatible streaming endpoint. Image
+creation is exposed only for catalog-declared text-to-image models; native
+editing requires the authenticated catalog's explicit `image_edit` capability.
+Image requests ask for one 1024×1024 inline result with strict parameters; if
+the route cannot return inline data or rejects the parameters, no retry or
+URL fetch occurs. This is verified with mocked compatible responses, not a
+paid live generation. Video, audio, music, embedding and other media models
+are listed as unavailable for current chat/image workflows.
+
+Fathom never sends an alternative model or retries a denial. CLōD project
+routing may be configured to select fallback models independently; Fathom
+rejects a response with the provider's fallback header. Disable such routing
+and use the sandbox key before testing free-only usage. CLōD may retain
+generated media and prompt data according to its project settings:
+[privacy documentation](https://app.clod.io/docs/privacy-and-retention).
