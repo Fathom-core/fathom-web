@@ -1,3 +1,4 @@
+import { imageStore, prepareImageJob, requestImage, saveImage, readImage, objectKey } from './images.mjs'
 import { createWeb, searchEndpoint, webAllowance } from './web.mjs'
 import { citationIcons } from './source-icons.mjs'
 import { toolSupport } from '../shared/chat-models.mjs'
@@ -23,6 +24,7 @@ const images = z.array(image).max(3).optional()
 const turn = z.strictObject({
   web: z.boolean().optional(), requestId: uuid, revision: uuid.nullable(), model: ref, projectId: uuid.optional(),
   action: z.discriminatedUnion('type', [
+    z.strictObject({ type: z.literal('image'), text: text.refine(Boolean), reference: image.optional(), referenceId: uuid.optional() }),
     z.strictObject({ type: z.literal('send'), text, images }),
     z.strictObject({ type: z.literal('edit'), messageId: uuid, text, images }),
     z.strictObject({ type: z.literal('regenerate'), messageId: uuid }),
@@ -49,13 +51,13 @@ function prepare(chat, input) {
   const { action, requestId, model } = input
   if (action.type === 'regenerate') {
     const last = chat.messages.at(-1)
-    if (last?.role !== 'assistant' || last.id !== action.messageId) throw conflict()
+    if (last?.imageOperation || last?.role !== 'assistant' || last.id !== action.messageId) throw conflict()
     chat.messages.pop()
   } else {
     let branch, attachments = action.images
     if (action.type === 'edit') {
       const index = chat.messages.findIndex(m => m.id === action.messageId && m.role === 'user')
-      if (index < 0) throw conflict()
+      if (index < 0 || chat.messages[index].imageOperation) throw conflict()
       branch = (chat.messages[index].branch || 1) + 1
       attachments ??= chat.messages[index].attachments
       chat.messages.splice(index)
@@ -64,9 +66,13 @@ function prepare(chat, input) {
     chat.messages.push({ id: randomUUID(), role: 'user', text: action.text, ...(attachments?.length ? { attachments } : {}), branch, at: Date.now() })
   }
   chat.updated = Date.now()
-  chat.model = model
+  if (input.operation) {
+    chat.model ??= ''
+    chat.messages.at(-1).imageOperation = input.operation
+  } else chat.model = model
   chat.revision = randomUUID()
   const reply = { id: requestId, role: 'assistant', model, text: '', at: chat.updated, state: 'streaming' }
+  if (input.operation) reply.imageOperation = input.operation
   chat.messages.push(reply)
   return reply
 }
@@ -89,7 +95,7 @@ async function reserve(sql, user, chat, input) {
   if (!written.length) throw conflict()
 }
 
-export function chatRouter(sql, generate = complete, webFactory = createWeb, iconsFor = citationIcons) {
+export function chatRouter(sql, generate = complete, webFactory = createWeb, iconsFor = citationIcons, storage = imageStore, render = requestImage) {
   const router = Router()
   const active = new Map()
   router.use((req, res, next) => req.accountId ? next() : res.sendStatus(401))
@@ -114,6 +120,20 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
   router.param('id', (_req, _res, next, value) => {
     next(uuid.safeParse(value).success ? undefined : new ChatError('Invalid chat ID.', 400))
   })
+  router.get('/:id/images/:imageId', async (req, res) => {
+    const imageId = read(req.params.imageId, uuid)
+    const result = await readImage(sql, storage(), req.accountId, req.params.id, imageId, AbortSignal.timeout(30000))
+    res.set({ 'Content-Type': result.mime, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' }).send(result.bytes)
+  })
+  async function discard(user, id, messages) {
+    const ids = messages.flatMap(m => m.imageId ? [m.imageId] : [])
+    for (const imageId of ids) {
+      try {
+        await storage()('DELETE', objectKey(user, id, imageId), AbortSignal.timeout(10000))
+        await sql`DELETE FROM fathom_app.images WHERE user_id=${user} AND chat_id=${id} AND id=${imageId}`
+      } catch { console.warn('Image cleanup failed. Reconcile private storage.') }
+    }
+  }
   router.get('/:id/source-icons/:messageId', async (req, res) => {
     const messageId = read(req.params.messageId, uuid)
     // Scope to the signed-in account and a specific stored assistant reply.
@@ -128,8 +148,9 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
   router.delete('/:id', async (req, res) => {
     const revision = read(req.body, z.strictObject({ revision: uuid })).revision
     const rows = await sql`DELETE FROM fathom_app.conversations WHERE user_id=${req.accountId}
-      AND id=${req.params.id} AND revision=${revision} AND active_request IS NULL RETURNING id`
+      AND id=${req.params.id} AND revision=${revision} AND active_request IS NULL RETURNING document`
     if (!rows.length) throw conflict()
+    void discard(req.accountId, req.params.id, rows[0].document.messages)
     res.json({ deleted: true })
   })
   async function current(req, revision) {
@@ -143,11 +164,13 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
     const chat = await current(req, revision)
     if (values.model) await routeModel(sql, req.accountId, values.model)
     Object.assign(chat, values, { revision: randomUUID() })
+    const previous = chat.messages
     if (clear) chat.messages = []
     if (chat.projectId === null) delete chat.projectId
     const rows = await sql`UPDATE fathom_app.conversations SET document=${serialize(chat)}::jsonb,revision=${chat.revision}
       WHERE user_id=${req.accountId} AND id=${req.params.id} AND revision=${revision} AND active_request IS NULL RETURNING id`
     if (!rows.length) throw conflict()
+    if (clear) void discard(req.accountId, req.params.id, previous)
     res.json(chat)
   })
   router.post('/:id/stop', async (req, res) => {
@@ -163,25 +186,35 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
   router.post('/:id/turn', async (req, res) => {
     const input = read(req.body, turn)
     const user = req.accountId, id = req.params.id
-    if (!input.revision && input.action.type !== 'send') throw conflict()
+    const action = input.action
+    if (action.type === 'image') {
+      if (input.web || (action.reference && action.referenceId)) throw new ChatError('Use one reference and disable Web for images.')
+      input.operation = action.reference || action.referenceId ? 'edit' : 'generate'
+    }
+    if (!input.revision && !input.operation && action.type !== 'send') throw conflict()
     const chat = input.revision ? await current(req, input.revision) : {
       id, title: [...input.action.text].slice(0, 55).join('') || 'Image attachment', messages: [], projectId: input.projectId,
       reasoning: 'Balanced', tools: [], pinned: false, archived: false,
     }
-    const route = await routeModel(sql, user, input.model)
+    const route = await routeModel(sql, user, input.model, input.operation)
+    const previous = action.type === 'edit' ? chat.messages.slice() : []
+    const controller = new AbortController()
+    res.once('close', () => controller.abort())
+    if (res.destroyed) return
+    const store = input.operation && storage()
+    const source = store && await prepareImageJob(sql, store, user, id, action, AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]))
     const reply = prepare(chat, input)
     if (input.web) {
       if (!searchEndpoint()) throw new ChatError('Web access is not configured on this server.')
       if (toolSupport(route.model, route.provider) === 'no') throw new ChatError('This model does not support native web tools.')
       route.web = webFactory(chat.messages.at(-2).text)
     }
-    const context = contextFor(route, chat.messages.slice(0, -1))
+    const context = !input.operation && contextFor(route, chat.messages.slice(0, -1))
     if (context.truncated) reply.truncated = true
     const key = [user, id, input.requestId].join(':')
-    const controller = new AbortController()
-    res.once('close', () => controller.abort())
     if (res.destroyed) return
     await reserve(sql, user, chat, input)
+    if (action.type === 'edit') void discard(user, id, previous.slice(chat.messages.length - 2))
     active.set(key, controller)
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120000)])
     const emit = event => {
@@ -195,7 +228,12 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
       signal.throwIfAborted()
       if (route.web && !await webAllowance(sql, user)) throw new ChatError('Hourly web limit reached. Turn off Web or try again next hour.')
       signal.throwIfAborted()
-      for await (const delta of generate(route, context, signal)) {
+      if (input.operation) {
+        const result = await render(route, action.text, source, signal)
+        signal.throwIfAborted()
+        emit({ savingImage: true })
+        await saveImage(sql, store, user, id, reply, result, signal)
+      } else for await (const delta of generate(route, context, signal)) {
         signal.throwIfAborted()
         if (typeof delta === 'string') {
           outputBytes += Buffer.byteLength(JSON.stringify(delta)) - 2
@@ -218,15 +256,17 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
       signal.throwIfAborted()
       delete reply.state
     } catch (error) {
+      if (reply.imageId) { void discard(user, id, [reply]); delete reply.imageId }
       reply.state = controller.signal.aborted ? 'stopped' : 'error'
       for (const step of reply.activity ?? []) if (step.status === 'running') step.status = reply.state === 'stopped' ? 'stopped' : 'failed'
-      if (reply.state === 'error') reply.error = signal.aborted ? 'The provider timed out. Retry manually.' : error instanceof ChatError ? error.message : expired
+      if (reply.state === 'error') reply.error = signal.aborted ? 'The provider timed out. Retry manually.' : error instanceof ChatError ? error.message : input.operation ? 'Image service interrupted. Check provider usage before retrying.' : expired
     } finally {
       clearInterval(heartbeat)
       active.delete(key)
     }
     const saved = await sql`UPDATE fathom_app.conversations SET document=${serialize(chat)}::jsonb,
       active_request=NULL,lease_until=NULL WHERE user_id=${user} AND id=${id} AND active_request=${reply.id} RETURNING id`
+    if (!saved.length && reply.imageId) void discard(user, id, [reply])
     if (saved.length) emit({ done: true, reply })
     res.end()
   })

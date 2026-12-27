@@ -1,7 +1,7 @@
 export type Attachment = { id: string; name: string; type: string; size: number; url?: string; status?: 'ready' | 'missing' }
 export type Citation = { title: string; url: string }
 export type WebStep = { name: 'web_search' | 'read_page'; target: string; status: 'running' | 'done' | 'empty' | 'failed' | 'stopped' }
-export type Message = { activity?: WebStep[]; error?: string; truncated?: boolean; model?: string; id: string; role: 'user' | 'assistant'; text: string; at: number; attachments?: Attachment[]; citations?: Citation[]; state?: 'streaming' | 'stopped' | 'error'; feedback?: 'up' | 'down'; branch?: number; artifactId?: string }
+export type Message = { savingImage?: boolean; imageOperation?: 'generate' | 'edit'; imageId?: string; activity?: WebStep[]; error?: string; truncated?: boolean; model?: string; id: string; role: 'user' | 'assistant'; text: string; at: number; attachments?: Attachment[]; citations?: Citation[]; state?: 'streaming' | 'stopped' | 'error'; feedback?: 'up' | 'down'; branch?: number; artifactId?: string }
 export type Conversation = { revision?: string; id: string; title: string; messages: Message[]; updated: number; pinned?: boolean; archived?: boolean; projectId?: string; model: string; reasoning: 'Fast' | 'Balanced' | 'Deep'; tools: string[]; temporary?: boolean }
 export type Project = { id: string; name: string; description: string; instructions: string; memory: boolean; files: Attachment[] }
 export type Artifact = { id: string; title: string; kind: 'markdown' | 'code' | 'html' | 'data' | 'table' | 'chart' | 'diagram'; content: string; version: number; saved: boolean; revisions?: { version: number; content: string; at: number }[] }
@@ -11,7 +11,7 @@ export type Preferences = { appearance: 'dark' | 'light' | 'system'; reducedMoti
 export type State = { version: 1; conversations: Conversation[]; projects: Project[]; artifacts: Artifact[]; memories: MemoryEntry[]; generatedImages: GeneratedImage[]; settings: Preferences }
 export const capabilities = [
   ['Deep research', 'Plan and review a longer investigation.'],
-  ['Image generation', 'Create or edit images when a media service is connected.'], ['Data analysis', 'Explore uploaded tables and documents.'],
+  ['Data analysis', 'Explore uploaded tables and documents.'],
   ['Code execution', 'Run code in a future isolated environment.'], ['Extended planning', 'Structure a multi-step task.'],
   ['Agent tasks', 'Delegate work with scoped permissions.'], ['Scheduled tasks', 'Run tasks at a chosen time.'],
   ['Connected apps / MCP', 'Choose external connections with explicit access.'],

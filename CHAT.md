@@ -46,7 +46,7 @@ Tests use signed local JWTs, PGlite with all migrations, synthetic encrypted key
 
 Live verification remains pending. With an authorized test account, send a short neutral message through the canonical Vercel site, check that text arrives before completion, ask a context-dependent follow-up and reopen the URL on another signed-in device. Verify the other account cannot read it. Confirm stop, explicit regeneration, pin, rename, archive, restore and delete. Validate each EvoMap connection against its own issuing gateway.
 
-Phase 4 adds optional [web search and webpage reading](WEB_TOOLS.md). Voice inference, image generation, other agent tools, memory and temporary chat remain unavailable.
+Phase 4 adds optional [web search and webpage reading](WEB_TOOLS.md). Phase 5 adds [image generation and reference edits](IMAGES.md). Voice inference, other agent tools, memory and temporary chat remain unavailable.
 
 ### Chat interaction and image input
 

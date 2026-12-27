@@ -127,6 +127,12 @@ function normalize(item, gemini, key, provider) {
   if (feature('image_input') === false || feature('vision') === false || item.supports_image_input === false) caps.add('No image input')
   if (feature('image_generation') === true || feature('image_output') === true) caps.add('Image generation')
   if (feature('image_generation') === false || feature('image_output') === false) caps.add('No image generation')
+  if (feature('image_editing') === false || item.supports_image_editing === false) caps.add('No image editing')
+  if (Array.isArray(item.supported_endpoints)) {
+    for (const path of ['/images/generations', '/images/edits']) {
+      if (item.supported_endpoints.includes(path) || item.supported_endpoints.includes('/v1' + path)) caps.add('Endpoint: ' + path)
+    }
+  }
   if (feature('reasoning') === true || feature('thinking') === true) caps.add('Reasoning')
   const tools = [feature('tool_calling'), feature('tools'), feature('function_calling'), item.supports_tools, item.supports_function_calling]
   if (tools.includes(false)) caps.add('No tools')

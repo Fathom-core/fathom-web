@@ -1,0 +1,70 @@
+import { it, expect, vi, afterEach } from 'vitest'
+import { Readable } from 'node:stream'
+import sharp from 'sharp'
+import { requestImage, imageStore } from './images.mjs'
+import { imageOperations } from '../shared/chat-models.mjs'
+import { discover } from './discovery.mjs'
+
+const bytes = await sharp({ create: { width: 4, height: 4, channels: 3, background: 'blue' } }).png().toBuffer()
+const data = bytes.toString('base64')
+const source = { bytes, mime: 'image/png' }
+const signal = new AbortController().signal
+const route = { model: { id: 'gpt-image-1' }, provider: 'openai', base: 'https://api.example.org/v1', credential: () => 'fake' }
+const respond = (body, statusCode = 200) => Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { statusCode })
+afterEach(() => vi.unstubAllGlobals())
+
+it('requires actual endpoints on gateways and separates output, input and edit permissions', async () => {
+  expect(imageOperations(route.model, 'custom')).toEqual({ generate: false, edit: false })
+  expect(imageOperations(route.model, 'openai')).toEqual({ generate: true, edit: true })
+  expect(imageOperations({ id: 'gemini-2.5-flash', capabilities: ['generateContent','Input: image'] }, 'gemini').generate).toBe(false)
+  expect(imageOperations({ id: 'gemini-2.5-flash-image', capabilities: ['generateContent'] }, 'gemini').edit).toBe(true)
+  const [model] = await discover('custom', route.base, 'fake-key', async (_, headers) => headers.Authorization !== 'Bearer fake-key' ? { status: 401 } : ({ status: 200, body: { data: [
+    { id: 'paint', output_modalities: ['image'], supported_endpoints: ['/v1/images/generations'] },
+  ] } }))
+  expect(imageOperations(model, 'custom')).toEqual({ generate: true, edit: false })
+})
+
+it('sends JSON generations and multipart edits with one selected OpenAI model', async () => {
+  const send = vi.fn(async () => respond({ data: [{ b64_json: data }] }))
+  expect(await requestImage(route, 'sky', null, signal, send)).toEqual(source)
+  expect(send.mock.lastCall[0].pathname).toBe('/v1/images/generations')
+  expect(JSON.parse(send.mock.lastCall[2])).toEqual({ prompt: 'sky', n: 1, model: route.model.id })
+  expect(await requestImage(route, 'red', source, signal, send)).toEqual(source)
+  const [url, headers, body] = send.mock.lastCall
+  expect(url.pathname).toBe('/v1/images/edits')
+  const form = await new Response(body, { headers }).formData()
+  expect(form.get('prompt')).toBe('red')
+  expect(Buffer.from(await form.get('image').arrayBuffer())).toEqual(bytes)
+})
+
+it.each([undefined, source])('uses Google inline parts and skips thought images', async ref => {
+  const send = vi.fn(async () => respond({ candidates: [{ content: { parts: [
+    { thought: true, inlineData: { data: 'invalid' } }, { inlineData: { data } },
+  ] } }] }))
+  const google = { ...route, provider: 'gemini', model: { id: 'gemini-2.5-flash-image' } }
+  expect(await requestImage(google, 'sky', ref, signal, send)).toEqual(source)
+  const [url, headers, body] = send.mock.lastCall
+  expect(url.pathname).toContain('/models/gemini-2.5-flash-image:generateContent')
+  expect(headers['x-goog-api-key']).toBe('fake')
+  expect(JSON.parse(body).contents[0].parts[1]?.inlineData?.data).toBe(ref ? data : undefined)
+})
+
+it.each([[404, {}], [200, { data: [{ url: 'https://example.org' }] }], [200, { data: [{ b64_json: 'bad' }] }]])('rejects unsupported responses without retries', async (status, body) => {
+  const send = vi.fn(async () => respond(body, status))
+  await expect(requestImage(route, 'sky', null, signal, send)).rejects.toThrow(/endpoint|No image|Invalid/)
+  expect(send).toHaveBeenCalledTimes(1)
+})
+
+it('signs private S3 writes, refuses redirects and hides storage errors', async () => {
+  const fetcher = vi.fn(async () => new Response(null))
+  vi.stubGlobal('fetch', fetcher)
+  const store = imageStore({ IMAGE_BUCKET_URL: 'https://bucket.example.org', IMAGE_REGION: 'auto',
+    IMAGE_ACCESS_KEY_ID: 'abc', IMAGE_SECRET_ACCESS_KEY: 'private' })
+  await store('PUT', 'images/key', signal, bytes, source.mime)
+  const [req] = fetcher.mock.lastCall
+  expect(req.headers.get('authorization')).toContain('AWS4-HMAC-SHA256')
+  expect(req.redirect).toBe('error')
+  expect(Buffer.from(await req.arrayBuffer())).toEqual(bytes)
+  fetcher.mockResolvedValueOnce(new Response('private', { status: 403 }))
+  await expect(store('GET', 'images/key', signal)).rejects.toThrow(/storage unavailable/)
+})

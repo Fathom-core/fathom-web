@@ -35,8 +35,8 @@ export default function ModelCatalogDropdown({models,query,setQuery,activeModel,
           <small>{m.focus.length ? m.focus.join(' · ') : 'Use cases not reported'}{m.focus.length>0 && !m.specialtiesReported && ' · Specialties not reported'}</small>
           <small>Image input: {supportText(m.vision)} · Image generation: {supportText(m.imageGeneration)}</small>
           {m.available && <small>Native tools · {supportText(toolSupport(m, m.providerId))}</small>}
-          {!m.available && <small>{m.imageGeneration === 'yes' ? 'Image creation not available in Fathom yet' : 'Not available in Fathom chat'}</small>}
-          {m.available && m.imageGeneration==='yes' && <small>Image creation integration pending</small>}
+          {!m.available && <small>{m.operations.generate || m.operations.edit ? 'Select in Image mode' : m.imageGeneration === 'yes' ? 'Image endpoint unverified' : 'Not available in Fathom chat'}</small>}
+          {m.available && (m.operations.generate || m.operations.edit) && <small>Select in Image mode</small>}
           {hasImages && m.available && m.vision==='no' && <small>Text only</small>}
         </span>
         {m.id===activeModel && <Check size={16}/>}

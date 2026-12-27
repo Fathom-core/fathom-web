@@ -37,6 +37,7 @@ async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = f
     if (url === '/api/providers') return Response.json(customCatalog ?? { defaultModel: noDefault ? '' : model.ref, favoriteModels: [],
       connections: [{ id: 'provider', provider: 'groq', mask: '••••test', models: [model] }] })
     if (url === '/api/chats') return Response.json({ chats: chat ? [chat] : [], webAvailable: true })
+    if (url.includes('/images/')) return new Response('pixels', { headers: { 'Content-Type': 'image/png' } })
     if (url.includes('/source-icons/')) return Response.json({ icons: { 'example.org':'data:image/png;base64,AAAA' } })
     const body = JSON.parse(String(options.body))
     if (options.method === 'PATCH') {
@@ -66,7 +67,8 @@ async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = f
           pause = false
           options.signal?.addEventListener('abort', () => controller.error(new Error('Stopped')))
         } else {
-          Object.assign(reply, { text: 'Actual **result**', state: undefined })
+          if (body.action.type === 'image') Object.assign(reply, { imageOperation: 'generate', imageId: body.requestId, state: undefined })
+          else Object.assign(reply, { text: 'Actual **result**', state: undefined })
           emit(JSON.stringify({ done: true, reply }) + '\n')
           controller.close()
         }
@@ -234,7 +236,7 @@ describe('local chat workspace', () => {
     expect(within(catalog).getAllByText('AgentRouter').length).toBe(3)
     expect(catalog.textContent).not.toContain('••••test')
     expect(within(catalog).getByText('Coding · Writing · Image analysis')).toBeTruthy()
-    expect(within(catalog).getByText('Image creation not available in Fathom yet')).toBeTruthy()
+    expect(within(catalog).getByText('Image endpoint unverified')).toBeTruthy()
     expect((within(catalog).getByRole('button',{name:/New Creator, AgentRouter/}) as HTMLButtonElement).disabled).toBe(true)
     expect(within(catalog).getByText('Image input: No · Image generation: Yes')).toBeTruthy()
     expect(within(catalog).getByText('Image input: Unknown · Image generation: Unknown')).toBeTruthy()
@@ -445,4 +447,37 @@ it('marks models with explicit negative capability metadata as unavailable for w
   fireEvent.click(screen.getByRole('button', { name: 'Tools' }))
   expect(screen.getByText(/does not support native tools/)).toBeTruthy()
   expect(screen.getByLabelText('Web search and reading').hasAttribute('disabled')).toBe(true)
+})
+
+it('uses an explicitly selected image model for creation and editing, then returns to chat', async () => {
+  const { fetcher } = await signedInChat(false, undefined, false, { catalog: {
+    defaultModel: 'connected', favoriteModels: [], connections: [
+      { id: 'a', provider: 'openai', mask: '••••test', models: [
+        { id: 'gpt-4o', ref: 'connected', name: 'Test model', capabilities: [] },
+        { id: 'gpt-image-1', ref: 'paint', name: 'Painter', capabilities: [] },
+      ] },
+    ],
+  } })
+  const toggle = () => fireEvent.click(screen.getByRole('button', { name: 'Image' }))
+  toggle()
+  const select = screen.getByLabelText('Image model') as HTMLSelectElement
+  expect(select.value).toBe('')
+  expect(select.options.length).toBe(2)
+  fireEvent.change(select, { target: { value: 'paint' } })
+  const submit = (value: string) => {
+    fireEvent.change(screen.getByLabelText('Message Fathom'), { target: { value } })
+    fireEvent.click(screen.getByTitle('Send'))
+  }
+  submit('Sunset')
+  const download = await screen.findByRole('link', { name: 'Download' })
+  expect(download.getAttribute('download')).toMatch(/\.png$/)
+  const turns = () => fetcher.mock.calls.filter(([url]) => url.endsWith('/turn')).map(([, opts]) => JSON.parse(String(opts.body)))
+  expect(turns()[0]).toMatchObject({ model: 'paint', action: { type: 'image', text: 'Sunset' } })
+  fireEvent.click(screen.getByText('Edit image'))
+  submit('Add a boat')
+  await waitFor(() => expect(turns()[1]?.action.referenceId).toBe(turns()[0].requestId))
+  await screen.findByText('Edit image')
+  toggle()
+  expect(screen.getByText('Test model')).toBeTruthy()
+  expect(fetcher.mock.calls.some(([url, opts]) => url === '/api/providers' && opts.method === 'POST')).toBe(false)
 })

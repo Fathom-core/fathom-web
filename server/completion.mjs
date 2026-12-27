@@ -3,7 +3,7 @@ import { collectCalls, explicitSearch, nativeResults, nativeTools, webInstructio
 import { request } from 'node:https'
 import { baseFor, resolvePublic } from './discovery.mjs'
 import { unseal } from './providers.mjs'
-import { canChat, toolSupport, visionSupport } from '../shared/chat-models.mjs'
+import { imageOperations, canChat, toolSupport, visionSupport } from '../shared/chat-models.mjs'
 
 // Load once from the backend deployment. Never derive this from a chat or summary.
 const protocol = readFileSync(new URL('./system_protocol.txt', import.meta.url), 'utf8')
@@ -32,7 +32,7 @@ export class ChatError extends Error {
   }
 }
 
-export async function routeModel(sql, user, ref) {
+export async function routeModel(sql, user, ref, operation) {
   const [row] = await sql`SELECT p.registry, u.preferences->>'instructions' AS instructions
     FROM fathom_app.provider_accounts p LEFT JOIN fathom_app.user_preferences u ON u.user_id = p.user_id
     WHERE p.user_id = ${user}`
@@ -40,7 +40,9 @@ export async function routeModel(sql, user, ref) {
     const model = connection.models.find(m => m.ref === ref)
     if (!model) continue
     const { provider, endpoint } = connection
-    if (!canChat(model, provider))
+    if (operation && !imageOperations(model, provider)[operation])
+      throw new ChatError('This connection does not support the requested image operation.')
+    if (!operation && !canChat(model, provider))
       throw new ChatError('This model does not support text chat. Choose a text model.')
     return { provider, base: baseFor(provider, endpoint), model, instructions: row.instructions || '',
       credential: () => unseal(user, connection) }
@@ -77,7 +79,7 @@ export function contextFor(route, history) {
   let truncated = false
   for (let i = history.length - 2; i > 0; i -= 2) {
     const reply = history[i], prompt = history[i - 1]
-    if (reply.state || reply.role !== 'assistant' || prompt.role !== 'user') continue
+    if (reply.imageOperation || reply.state || reply.role !== 'assistant' || prompt.role !== 'user') continue
     remaining -= Buffer.byteLength(turnText(prompt)) + Buffer.byteLength(turnText(reply)) + 24 + imageCost(prompt)
     if (remaining < 0) { truncated = true; break }
     if (vision === 'no' && prompt.attachments?.length) truncated = true
@@ -87,16 +89,20 @@ export function contextFor(route, history) {
 }
 
 async function post(url, headers, body, signal) {
+  return postBytes(url, { ...headers, Accept: 'text/event-stream', 'Content-Type': 'application/json' }, JSON.stringify(body), signal)
+}
+
+export async function postBytes(url, headers, body, signal) {
   const { address, family } = await resolvePublic(url.hostname)
   signal.throwIfAborted()
   return new Promise((resolve, reject) => {
     const req = request(url, {
-      method: 'POST', headers: { ...headers, Accept: 'text/event-stream', 'Content-Type': 'application/json' },
+      method: 'POST', headers,
       agent: false, family, autoSelectFamily: false, signal,
       lookup: (_name, _options, done) => done(null, address, family),
     }, resolve)
     req.on('error', reject)
-    req.end(JSON.stringify(body))
+    req.end(body)
   })
 }
 

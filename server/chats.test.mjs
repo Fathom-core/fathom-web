@@ -9,6 +9,7 @@ import express from 'express'
 import { accountMiddleware } from './auth.mjs'
 import { providerRouter } from './providers.mjs'
 import { createWeb, webAllowance } from './web.mjs'
+import sharp from 'sharp'
 import { chatRouter } from './chats.mjs'
 import { complete, contextFor } from './completion.mjs'
 import { visionSupport } from '../shared/chat-models.mjs'
@@ -18,6 +19,14 @@ const db = new PGlite()
 const alice = randomUUID(), bob = randomUUID(), secret = randomUUID()
 const origin = new URL('https://auth.example.test')
 let server, authA, authB, model, other, mode
+const objects = new Map()
+const storage = vi.fn(async (method, key, signal, bytes) => {
+  signal.throwIfAborted()
+  if (method === 'PUT') objects.set(key, bytes)
+  if (method === 'DELETE') objects.delete(key)
+  if (method === 'GET') return objects.get(key)
+})
+const render = vi.fn(async () => ({ mime: 'image/png', bytes: Buffer.from('stored pixels') }))
 const iconsFor = vi.fn(async () => ({'weather.example.org':'data:image/png;base64,AAAA'}))
 const delta = content => 'data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\r\n\r\n'
 const response = (parts, statusCode = 200) => Object.assign(Readable.from(parts), { statusCode })
@@ -57,7 +66,7 @@ beforeAll(async () => {
   vi.stubEnv('PROVIDER_ENCRYPTION_KEY', randomBytes(32).toString('base64'))
   await db.exec('create schema neon_auth; create table neon_auth."user" (id uuid primary key)')
   await db.query('insert into neon_auth."user" values ($1), ($2)', [alice, bob])
-  for (const name of ['001-account-preferences', '002-provider-engine', '003-text-chat', '004-web-tools'])
+  for (const name of ['001-account-preferences', '002-provider-engine', '003-text-chat', '004-web-tools', '005-images'])
     await db.exec(await readFile('migrations/' + name + '.sql', 'utf8'))
   await db.query('insert into fathom_app.user_preferences(user_id,preferences) values ($1,$2)', [alice, '{"instructions":"Concise"}'])
   const sql = async (strings, ...args) => (await db.query(strings.reduce((s, v, i) => s + '$' + i + v), args)).rows
@@ -68,12 +77,15 @@ beforeAll(async () => {
   authB = await token(bob)
   const app = express()
   app.use(express.json(), accountMiddleware(origin, publicKey))
-  app.use('/providers', providerRouter(sql, async () => [{ id: 'shared', capabilities: [], context: '' }]))
+  app.use('/providers', providerRouter(sql, async () => [
+    { id: 'shared', capabilities: [], context: '' },
+    { id: 'creator', capabilities: ['Endpoint: /images/generations', 'Endpoint: /images/edits'], context: '' },
+  ]))
   app.use('/chats', chatRouter(sql, (route, context, signal) => complete(route, context, signal, send),
     prompt => createWeb(prompt, {
       resolve: async () => ({ address: '8.8.8.8', family: 4 }),
       read: async () => ({ body: JSON.stringify({ results: [{ title: 'Weather', url: 'https://weather.example.org/', content: 'private transient snippet' }] }) }),
-    }), iconsFor))
+    }), iconsFor, () => storage, render))
   server = app.listen(0, '127.0.0.1')
   await once(server, 'listening')
   for (const [provider, key] of [['evomap_gateway', secret], ['evomap', randomUUID()]]) {
@@ -367,4 +379,77 @@ it.each(['gemini', 'groq'])('requires native system instructions even when %s re
   const body = wire.mock.lastCall[2]
   if (provider === 'gemini') expect(body.systemInstruction.parts[0].text).toBe(protocol)
   else expect(body.messages[0]).toEqual({ role: 'system', content: protocol })
+})
+
+it('reserves image turns once, scopes private files and edits to a chat, preserves text selection and cleans up', async () => {
+  const catalog = await (await call(authA, '/providers')).json()
+  const creator = catalog.connections[0].models[1].ref
+  const id = randomUUID(), path = '/chats/' + id
+  mode = ''
+  const initial = (await events(authA, id, { ...input(), model: other }))[0].chat
+  const job = { ...input(initial.revision), model: creator, action: { type: 'image', text: 'A lighthouse' } }
+  expect((await call(authA, path + '/turn', { ...job, model: other })).status).toBe(422)
+  expect((await call(authB, path + '/turn', { ...job, revision: null })).status).toBe(422)
+  storage.mockRejectedValueOnce(new Error('no bucket'))
+  expect((await call(authA, path + '/turn', job)).status).toBe(503)
+  expect(render).not.toHaveBeenCalled()
+  const frames = await events(authA, id, job)
+  expect(frames[0].chat.model).toBe(other)
+  expect(frames.at(-1).reply.imageId).toBe(job.requestId)
+  expect((await call(authA, path + '/turn', job)).status).toBe(409)
+  expect(render).toHaveBeenCalledTimes(1)
+  const url = path + '/images/' + job.requestId
+  expect((await call(authB, url)).status).toBe(404)
+  expect((await call('bad', url)).status).toBe(401)
+  const download = await call(authA, url)
+  expect(download.headers.get('cache-control')).toContain('no-store')
+  expect(await download.text()).toBe('stored pixels')
+  const edit = { ...input(frames[0].chat.revision), model: creator,
+    action: { type: 'image', text: 'Make it red', referenceId: job.requestId } }
+  expect((await call(authA, '/chats/' + randomUUID() + '/turn', { ...edit, revision: null })).status).toBe(404)
+  const changed = await events(authA, id, edit)
+  expect(render.mock.lastCall[2].bytes.toString()).toBe('stored pixels')
+  expect(changed.at(-1).reply.imageOperation).toBe('edit')
+  const jpeg = await sharp({ create: { width: 3, height: 3, channels: 3, background: 'red' } }).jpeg().toBuffer()
+  const reference = { id: randomUUID(), name: 'a.jpg', size: jpeg.length, type: 'image/jpeg', url: 'data:image/jpeg;base64,' + jpeg.toString('base64') }
+  const upload = await events(authA, id, { ...input(changed[0].chat.revision), model: creator,
+    action: { type: 'image', text: 'Make it blue', reference } })
+  expect(render.mock.lastCall[2].bytes).toEqual(jpeg)
+  expect(JSON.stringify(upload)).not.toContain(reference.url)
+  expect(JSON.stringify(await history(authA))).not.toContain(reference.url)
+  expect((await call(authA, path, { revision: upload[0].chat.revision }, 'DELETE')).status).toBe(200)
+  expect((await call(authA, url)).status).toBe(404)
+  await vi.waitFor(() => expect(objects.size).toBe(0))
+})
+
+it('stops an in-flight image without uploading or falling back to chat', async () => {
+  const catalog = await (await call(authA, '/providers')).json()
+  const job = { ...input(), model: catalog.connections[0].models[1].ref, action: { type: 'image', text: 'Sky' } }
+  const id = randomUUID(), started = Promise.withResolvers()
+  const before = send.mock.calls.length
+  render.mockImplementationOnce(async (_route, _text, _source, signal) => {
+    started.resolve()
+    await once(signal, 'abort')
+    signal.throwIfAborted()
+  })
+  const frames = events(authA, id, job)
+  await started.promise
+  await call(authA, '/chats/' + id + '/stop', { requestId: job.requestId })
+  expect((await frames).at(-1).reply.state).toBe('stopped')
+  expect(objects.size).toBe(0)
+  expect(send.mock.calls.length).toBe(before)
+})
+
+it('does not expose a result or retry a provider when the private upload fails', async () => {
+  const catalog = await (await call(authA, '/providers')).json()
+  const job = { ...input(), model: catalog.connections[0].models[1].ref, action: { type: 'image', text: 'Sea' } }
+  const id = randomUUID()
+  const before = render.mock.calls.length
+  storage.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error(secret))
+  const frames = await events(authA, id, job)
+  expect(frames.at(-2).savingImage).toBe(true)
+  expect(frames.at(-1).reply.error).toMatch(/storage unavailable/)
+  expect(frames.at(-1).reply.imageId).toBeUndefined()
+  expect(render.mock.calls.length).toBe(before + 1)
+  expect((await call(authA, '/chats/' + id + '/images/' + job.requestId)).status).toBe(404)
 })

@@ -2,9 +2,18 @@ import { useState } from 'react'
 import { ArrowRight, Brain, Image as ImageIcon, Plus, Trash2 } from 'lucide-react'
 import type { State } from './domain'
 
-export function ImagesPage({ images, startChat }: { images: State['generatedImages']; startChat: () => void }) {
-  return <section className="fc-section fc-explore-page"><span className="fc-overline">FATHOM / EXPLORE</span><h1>Images</h1><p className="fc-section-subtitle">Images generated in Fathom will live here.</p>
-    {images.length ? <div className="fc-image-grid">{images.map(image => <figure key={image.id}><img src={image.url} alt={image.prompt} loading="lazy" /><figcaption><strong>{image.prompt}</strong><small>{new Date(image.created).toLocaleDateString()}</small></figcaption></figure>)}</div> : <div className="fc-explore-empty"><ImageIcon size={30} /><h2>No generated images yet</h2><p>Image generation is not connected in this local preview. Nothing has been generated or saved to this gallery.</p><button className="fc-button" onClick={startChat}>Open chat <ArrowRight size={16} /></button></div>}
+import ImageResult from './ImageResult'
+
+export function ImagesPage({ chats, startChat }: { chats: State['conversations']; startChat: () => void }) {
+  const images = chats.flatMap(chat => chat.messages.flatMap((m, index) => m.imageId ?
+    [{ id: m.imageId, chat: chat.id, prompt: chat.messages[index-1]?.text || '', created: m.at }] : []))
+    .sort((a,b) => b.created - a.created)
+  const [count, setCount] = useState(12)
+  return <section className="fc-section fc-explore-page"><span className="fc-overline">FATHOM / EXPLORE</span><h1>Images</h1>
+    {images.length ? <><div className="fc-image-grid">{images.slice(0,count).map(image => <figure key={image.id}>
+      <ImageResult {...image}/><figcaption><strong>{image.prompt}</strong><small>{new Date(image.created).toLocaleDateString()}</small></figcaption>
+    </figure>)}</div>{count < images.length && <button className="fc-button" onClick={() => setCount(count+12)}>Show more</button>}</> :
+    <div className="fc-explore-empty"><ImageIcon size={30} /><h2>No generated images yet</h2><p>Images from your saved chats appear here.</p><button className="fc-button" onClick={startChat}>Open chat <ArrowRight size={16} /></button></div>}
   </section>
 }
 

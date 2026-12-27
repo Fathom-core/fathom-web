@@ -25,6 +25,7 @@ export function canChat(model, provider) {
   const id = model.category || model.id || ''
   const missing = (prefix, required) => caps.some(c => c.startsWith(prefix)) && !caps.includes(prefix + required)
   return !imageFamily(model) &&
+    !(caps.includes('endpoint: /images/edits') && !caps.includes('output: text')) &&
     !(imageGenerationSupport(model) === 'yes' && !caps.includes('output: text')) &&
     !(provider === 'gemini' && (!/^[\w.-]+$/.test(id) || !caps.includes('generatecontent'))) &&
     !missing('input: ', 'text') && !missing('output: ', 'text') &&
@@ -53,10 +54,11 @@ export function visionSupport(model, provider) {
 
 export function imageGenerationSupport(model) {
   const caps = capsOf(model)
+  if (caps.includes('no image generation')) return 'no'
   if (caps.includes('output: image')) return 'yes'
   if (caps.some(c => c.startsWith('output: '))) return 'no'
   if (caps.some(c => /^(generateimages|image generation|image_generation|image-generation)$/.test(c))) return 'yes'
-  if (caps.includes('no image generation')) return 'no'
+  if (caps.includes('endpoint: /images/generations')) return 'yes'
   if (imageFamily(model)) return 'yes'
   if (glm51(model) || glmVision(model) || geminiChat(model) || claude(model) || gptChat(model) || qwenVision(model) || llamaVision(model) || llamaText(model) || gptOss(model) || grokVision(model) || pixtral(model) || matches(model, /(?:^|[/-])deepseek-(?:flash|chat|reasoner|v[34](?:[.\d]+)?)(?=$|[:/-])/)) return 'no'
   return 'unknown'
@@ -86,6 +88,23 @@ export function focusFromMetadata(...values) {
   return focusRules.filter(([, pattern]) => pattern.test(words)).map(([label]) => label)
 }
 
+// A model's modalities alone cannot establish a gateway's HTTP routes.
+export function imageOperations(model, provider) {
+  const caps = capsOf(model)
+  const id = model.category || model.id
+  const native = provider === 'gemini'
+    ? caps.includes('generatecontent') && /^gemini-(?:[\w.-]+-image(?:-[\w.-]+)?|nano-banana-[\w.-]+)$/.test(id)
+    : provider === 'openai' && /^gpt-image-\d[\w.-]*$/.test(id)
+  const compatible = !['openai', 'gemini'].includes(provider)
+  const endpoint = path => compatible && caps.includes('endpoint: /images/' + path)
+  const output = !caps.includes('no image generation') && imageGenerationSupport(model) !== 'no'
+  const generate = output && (native || endpoint('generations')) &&
+    (!caps.some(c => c.startsWith('input: ')) || caps.includes('input: text'))
+  const edit = output && (native || endpoint('edits')) && !caps.includes('no image editing') &&
+    !caps.includes('no image input') && visionSupport(model, provider) !== 'no'
+  return { generate, edit }
+}
+
 export function describeModel(model, provider) {
   const caps = capsOf(model)
   const vision = visionSupport(model, provider)
@@ -96,7 +115,10 @@ export function describeModel(model, provider) {
   // First-party model families: use only broad, documented use cases, not
   // unverifiable scores or claims that a gateway offers a given feature.
   if (imageGeneration === 'yes') focus.add('Image creation')
-  if (imageFamily(model) && vision === 'yes') focus.add('Image editing')
+  else if (imageGeneration === 'no') focus.delete('Image creation')
+  const operations = imageOperations(model, provider)
+  if (operations.edit) focus.add('Image editing')
+  else focus.delete('Image editing')
   if (glm51(model) || glmVision(model)) ['Coding','Reasoning','Planning','Writing'].forEach(x => focus.add(x))
   if (geminiChat(model)) ['Reasoning','Coding','Data analysis','Writing'].forEach(x => focus.add(x))
   if (gptChat(model)) ['Coding','Reasoning','Planning','Writing'].forEach(x => focus.add(x))
@@ -111,12 +133,13 @@ export function describeModel(model, provider) {
   if (matches(model, /(?:^|[/-])(?:coder|codex)(?:-|$)/)) focus.add('Coding')
   if (matches(model, /(?:^|[/-])(?:reasoner|thinking)(?:-|$)/)) focus.add('Reasoning')
   if (vision === 'yes' && available) focus.add('Image analysis')
+  else focus.delete('Image analysis')
   if (caps.includes('output: embeddings') || matches(model, /(?:embedding|embed)(?:s|-|$)/)) focus.add('Embeddings')
   if (caps.includes('output: video') || matches(model, /(?:^|[/-])veo(?:-|$)/)) focus.add('Video creation')
   if (caps.includes('output: speech') || matches(model, /(?:^|[/-])tts(?:-|$)/)) focus.add('Speech')
   if (caps.includes('output: transcription') || matches(model, /whisper|transcribe/)) focus.add('Transcription')
   if (!focus.size && available) focus.add('General chat')
-  return { available, vision, imageGeneration, focus: [...focus].slice(0, 5), specialtiesReported: focus.size > 0 && !focus.has('General chat') }
+  return { available, vision, imageGeneration, operations, focus: [...focus].slice(0, 5), specialtiesReported: focus.size > 0 && !focus.has('General chat') }
 }
 export function chooseDefault(models, preferred, favorites = []) {
   const eligible = models.filter(m => m.available !== false)
