@@ -52,20 +52,10 @@ Select the matching provider after pasting your inference API key in settings. M
 
 Free allowances are limited, account-wide, and may change. Monitor provider balances and usage, avoid sending confidential prompts to volunteer/community routes, and do not enable shared public access until the provider confirms eligibility and terms for the intended application. See [Malibu API docs](https://malibu.tech/docs/api/models) and [Kitani free tier](https://kitani.ai/docs/free-tier).
 
-### Personal model groups
+### Personal provider selections
 
-With a connected personal Kitani or Malibu key, Fathom adds an optional
-**Kitani AI** or **Malibu AI** model entry. Each is scoped to its own connection;
-individual model entries, defaults and favorites are preserved. The Kitani group
-includes the three listed Qwen routes only when present in the provider catalog.
-The Malibu group includes the exact `glm-5.3-flash-free` route only when listed;
-the separately available GLM route is never selected automatically.
-
-Fathom chooses one eligible member before sending a request, using its reported
-capabilities and catalog availability. It records the actual selected model in
-the reply. No retries after a quota, access, policy, or other upstream failure;
-the gateway's policy and account limits continue to apply. Free eligibility
-depends on the account and provider, and Fathom does not promise that a displayed
-route has quota left. These personal groups do not share keys with other users.
-Set `FATHOM_MODEL_GROUPS=off` to hide and disable the groups. No new migration or
-shared credit pool is required.
+Personal API keys retain every individual model returned by their gateway.
+Temporary personal group IDs from the initial rollout are preserved in saved
+defaults and existing chats, labelled retired, and never submitted for
+inference. Choose an individual model explicitly to continue; history,
+connection keys and existing default values are not silently switched.
