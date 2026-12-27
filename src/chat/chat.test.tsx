@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { playback } from './speech'
 import ChatApp from './ChatApp'
 import AuthPage from './AuthPage'
 import * as accountModule from './account'
@@ -23,7 +24,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 // The UI exercises the HTTP boundary. The server suite separately checks signed
 // tokens, real SQL, provider routing and the raw upstream stream parser.
-async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = false, options: { noDefault?: boolean; initial?: Conversation; modelId?: string; catalog?: object } = {}) {
+async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = false, options: { withRecall?: boolean; noDefault?: boolean; initial?: Conversation; modelId?: string; catalog?: object } = {}) {
   const client = { token: async () => ({ data: { token: 'test' } }) }
   vi.spyOn(accountModule, 'useAccount').mockReturnValue({
     client: client as unknown as ReturnType<typeof accountModule.useAccount>['client'],
@@ -31,9 +32,21 @@ async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = f
   })
   const model = { id: options.modelId || 'test', ref: 'connected', name: 'Test model', capabilities: [] }
   let chat: Conversation | undefined = options.initial
+  const withRecall = options.withRecall
+  const entry = { id: 'm1', version: 'v1', content: 'Front center is private', created: 1 }
+  let memory = { enabled: !!withRecall, entries: withRecall ? [entry] : [], revision: 'initial' }
   const noDefault = options.noDefault
   const customCatalog = options.catalog
   const fetcher = vi.fn(async (url: string, options: RequestInit) => {
+    if (url === '/api/memory') {
+      if (options.body) {
+        const op = JSON.parse(String(options.body))
+        if (op.type === 'import' || op.type === 'add') memory.entries = [{...entry,content:op.items?.[0] ?? op.content}]
+        if (op.type === 'recall') memory.enabled = op.enabled
+        memory = {...memory,revision:'next'}
+      }
+      return Response.json(memory)
+    }
     if (url === '/api/providers') return Response.json(customCatalog ?? { defaultModel: noDefault ? '' : model.ref, favoriteModels: [],
       connections: [{ id: 'provider', provider: 'groq', mask: '••••test', models: [model] }] })
     if (url === '/api/chats') return Response.json({ chats: chat ? [chat] : [], webAvailable: true })
@@ -49,6 +62,7 @@ async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = f
     if (beforeAck) await beforeAck
     if (reject) return Response.json({ error: 'Model rejected this request.' }, { status: 422 })
     const reply: Message = { id: body.requestId, text: '', role: 'assistant', state: 'streaming', at: 1 }
+    if (withRecall) reply.memoryRefs = [{id:'m1',version:'v1'}]
     chat = { id: url.split('/')[3], title: 'Saved chat', updated: 1, reasoning: 'Fast', tools: [],
       model: body.model, revision: 'rev', projectId: body.projectId,
       messages: [{ id: 'user', text: body.action.text, role: 'user', at: 1, branch: body.action.type === 'edit' ? 2 : 1, attachments: body.action.images }, reply] }
@@ -619,5 +633,74 @@ it('loops real chat submissions into one saved conversation, interrupts and rele
   expect(track.stop).not.toHaveBeenCalled()
   expect(getUserMedia).not.toHaveBeenCalled()
   expect(screen.getByText('result')).toBeTruthy()
+  Reflect.deleteProperty(navigator,'mediaDevices')
+})
+
+it('previews browser entries before explicit import, keeps originals and enables recall separately', async () => {
+  const state = initialState()
+  state.memories = [{ id:'local', content:'<img src=x onerror=bad()>', created:1 }]
+  saveState(state)
+  saveState({...state, memories:[{id:'foreign',content:'Other account',created:1}]}, 'fathom-chat-v1:account:other')
+  const { fetcher } = await signedInChat()
+  const writes = () => fetcher.mock.calls.filter(([url, init]) => url === '/api/memory' && init.method === 'POST')
+  fireEvent.click(screen.getByRole('button',{name:'Explore'}))
+  fireEvent.click(screen.getByRole('button',{name:'Memory'}))
+  await screen.findByText('No saved memories yet.')
+  expect(screen.queryByText(state.memories[0].content)).toBeNull()
+  fireEvent.click(screen.getByText('Preview browser memories'))
+  expect(screen.queryByText('Other account')).toBeNull()
+  fireEvent.click(screen.getByLabelText(state.memories[0].content))
+  expect(writes()).toHaveLength(0)
+  fireEvent.click(screen.getByText('Import selected'))
+  await screen.findByText('Edit')
+  expect(JSON.parse(String(writes()[0][1].body))).toEqual({revision:'initial',type:'import',confirmed:true,items:[state.memories[0].content]})
+  expect(document.querySelector('.fc-memory-list img')).toBeNull()
+  expect(loadState().memories).toEqual(state.memories)
+  expect(loadState('fathom-chat-v1:account:account').memories).toEqual([])
+  const toggle = screen.getByLabelText('Use memory in chats') as HTMLInputElement
+  expect(toggle.checked).toBe(false)
+  fireEvent.click(toggle)
+  await waitFor(()=>expect(toggle.checked).toBe(true))
+})
+
+it('only saves a suggested memory after review and confirmation', async () => {
+  const {fetcher} = await signedInChat()
+  fireEvent.change(screen.getByLabelText('Message Fathom'),{target:{value:'Remember that I prefer tea'}})
+  fireEvent.click(screen.getByTitle('Send'))
+  await screen.findByText('result')
+  expect(fetcher.mock.calls.some(([url]) => url === '/api/memory')).toBe(false)
+  fireEvent.click(screen.getByText('Review suggested memory'))
+  const confirm = screen.getByText('Confirm save') as HTMLButtonElement
+  await waitFor(()=>expect(confirm.disabled).toBe(false))
+  expect(fetcher.mock.calls.some(([url,init]) => url === '/api/memory' && init.body)).toBe(false)
+  fireEvent.change(screen.getByLabelText('Suggested memory'),{target:{value:'Green tea'}})
+  fireEvent.click(confirm)
+  await screen.findByText('Saved to Memory')
+  const write = fetcher.mock.calls.find(([url,init]) => url === '/api/memory' && init.body)
+  expect(JSON.parse(String(write![1].body))).toEqual({revision:'initial',type:'add',content:'Green tea'})
+})
+
+it('handles recalled voice turns and read-aloud with on-device speech only', async () => {
+  const {sessions,synth} = speechBrowser()
+  const local = {voiceURI:'offline',localService:true}
+  Object.assign(synth,{getVoices:()=>[{voiceURI:'cloud',localService:false},local]})
+  const {fetcher} = await signedInChat(false,undefined,false,{withRecall:true})
+  const click = (name:string)=>fireEvent.click(screen.getByRole('button',{name}))
+  click('Start voice mode')
+  click('Enable microphone')
+  await waitFor(()=>expect(sessions.length).toBe(1))
+  click('Finish turn')
+  await waitFor(()=>expect(synth.speak).toHaveBeenCalledOnce())
+  expect(synth.speak.mock.lastCall![0].voice).toBe(local)
+  click('End voice session')
+  click('Memories used (1)')
+  await screen.findByText('Front center is private')
+  click('Read aloud')
+  expect(synth.speak.mock.lastCall![0].voice).toBe(local)
+  click('Stop reading')
+  Object.assign(synth,{getVoices:()=>[{voiceURI:'cloud',localService:false}]})
+  const settings = {...initialState().settings,synthesis:'paid',voice:'cloud'}
+  await expect(playback('Private reply',{settings,client:accountModule.useAccount().client},true).done).rejects.toThrow(/on-device/)
+  expect(fetcher.mock.calls.some(([url]) => url.includes('/api/speech'))).toBe(false)
   Reflect.deleteProperty(navigator,'mediaDevices')
 })

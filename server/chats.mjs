@@ -1,3 +1,4 @@
+import { recall } from './memory.mjs'
 import { ground } from './documents.mjs'
 import { imageStore, prepareImageJob, requestImage, saveImage, readImage, objectKey } from './images.mjs'
 import { createWeb, searchEndpoint, webAllowance } from './web.mjs'
@@ -222,7 +223,9 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
       route.web = webFactory(chat.messages.at(-2).text)
     }
     if (!input.operation) await ground(sql, user, chat, input, route, reply)
+    if (!input.operation && !input.web) route.memories = await recall(sql, user, chat.messages.at(-2).text)
     const context = !input.operation && contextFor(route, chat.messages.slice(0, -1))
+    if (context.memoryRefs?.length) reply.memoryRefs = context.memoryRefs
     if (context.truncated) reply.truncated = true
     const key = [user, id, input.requestId].join(':')
     if (res.destroyed) return
