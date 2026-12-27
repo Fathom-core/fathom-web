@@ -548,7 +548,8 @@ it('queues multiple documents instead of exhausting concurrent workers',async()=
 function speechBrowser() {
   const track = Object.assign(new EventTarget(), {enabled:true,readyState:'live',stop:vi.fn()})
   const stream = {getAudioTracks:()=>[track],getTracks:()=>[track]}
-  Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:async()=>stream}})
+  const getUserMedia=vi.fn(async()=>stream)
+  Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia}})
   const sessions:Recognition[] = []
   class Recognition {
     start(){sessions.push(this)}
@@ -562,11 +563,11 @@ function speechBrowser() {
   vi.stubGlobal('SpeechRecognition',Recognition)
   vi.stubGlobal('speechSynthesis',synth)
   vi.stubGlobal('SpeechSynthesisUtterance',class { constructor(public text:string){} })
-  return {track,sessions,synth}
+  return {track,sessions,synth,getUserMedia}
 }
 
 it('keeps dictated text editable, cancels safely and controls Markdown-free playback',async()=>{
-  const {sessions,synth} = speechBrowser()
+  const {sessions,synth,getUserMedia} = speechBrowser()
   const {fetcher} = await signedInChat()
   const button = (name:string)=>screen.getByRole('button',{name})
   fireEvent.click(button('Dictate message'))
@@ -578,6 +579,7 @@ it('keeps dictated text editable, cancels safely and controls Markdown-free play
   fireEvent.click(button('Stop recording'))
   const box = await screen.findByDisplayValue('Front center')
   expect(fetcher.mock.calls.some(([url])=>url.endsWith('/turn'))).toBe(false)
+  expect(getUserMedia).not.toHaveBeenCalled()
   fireEvent.change(box,{target:{value:'Edited transcript'}})
   fireEvent.click(screen.getByTitle('Send'))
   fireEvent.click(await screen.findByRole('button',{name:'Read aloud'}))
@@ -592,7 +594,7 @@ it('keeps dictated text editable, cancels safely and controls Markdown-free play
 })
 
 it('loops real chat submissions into one saved conversation, interrupts and releases the microphone',async()=>{
-  const {sessions,synth,track} = speechBrowser()
+  const {sessions,synth,track,getUserMedia} = speechBrowser()
   const {fetcher} = await signedInChat()
   const click = (name:string)=>fireEvent.click(screen.getByRole('button',{name}))
   click('Start voice mode')
@@ -614,7 +616,8 @@ it('loops real chat submissions into one saved conversation, interrupts and rele
   expect(turns[0][0]).toBe(turns[1][0])
   expect(JSON.parse(String(turns[1][1].body))).toMatchObject({revision:'rev',model:'connected',action:{type:'send',text:'Front center'}})
   expect(location.pathname).toBe('/app/chat/'+turns[0][0].split('/')[3])
-  expect(track.stop).toHaveBeenCalled()
+  expect(track.stop).not.toHaveBeenCalled()
+  expect(getUserMedia).not.toHaveBeenCalled()
   expect(screen.getByText('result')).toBeTruthy()
   Reflect.deleteProperty(navigator,'mediaDevices')
 })

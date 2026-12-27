@@ -22,6 +22,7 @@ type Props = {
   online: boolean
   addFiles(files: FileList | File[], imagesOnly?: boolean): string
   removeFile(file: Attachment): void
+  nativeRecognition?: boolean
   transport?: VoiceTransport
   onTurn?: (turn: VoiceTurn) => void
 }
@@ -49,7 +50,7 @@ function Preview({ file, close }: { file: Attachment; close: () => void }) {
   </div>
 }
 
-export default function VoiceMode({ models, close, context, selectModel, favorites, reducedMotion, outputVolume, online, addFiles, removeFile, transport, onTurn }: Props) {
+export default function VoiceMode({ models, close, context, selectModel, favorites, reducedMotion, outputVolume, online, addFiles, removeFile, transport, onTurn, nativeRecognition = false }: Props) {
   const [open, setOpen] = useState<'attach' | 'model' | null>(null)
   const [query, setQuery] = useState('')
   const [camera, setCamera] = useState(false)
@@ -69,8 +70,11 @@ export default function VoiceMode({ models, close, context, selectModel, favorit
   const modelMenu = useId()
   const attachMenu = useId()
   const mic = useVoiceMicrophone()
+  const [nativeEnabled,setNativeEnabled] = useState(false)
+  const [nativeStarted,setNativeStarted] = useState(false)
+  const micState = nativeRecognition ? nativeEnabled ? 'live' : nativeStarted ? 'muted' : 'idle' : mic.state
   const heard = useRef(false)
-  const voice = useVoiceConnection(transport, mic.stream.current, online, context, onTurn)
+  const voice = useVoiceConnection(transport, mic.stream.current, online, context, onTurn, nativeRecognition && nativeEnabled)
   useEffect(()=>{
     voice.working.current?.setSpeakerMuted?.(speakerMuted)
   },[speakerMuted,voice.phase])
@@ -80,18 +84,18 @@ export default function VoiceMode({ models, close, context, selectModel, favorit
     heard.current = true
   },[mic.speaking,voice.phase,transport])
   useEffect(()=>{
-    if (voice.phase!=='listening' || mic.state!=='live') { heard.current=false; return }
+    if (voice.phase!=='listening' || micState!=='live') { heard.current=false; return }
     if (!heard.current || mic.speaking) return
     const timer = window.setTimeout(()=>voice.working.current?.finishInput?.(),800)
     return ()=>clearTimeout(timer)
-  },[mic.speaking,mic.state,voice.phase])
+  },[mic.speaking,micState,voice.phase])
   useEffect(()=>{
-    if (mic.state!=='requesting') return
+    if (micState!=='requesting') return
     const timer = window.setTimeout(mic.timeout,20000)
     return ()=>clearTimeout(timer)
-  },[mic.state])
+  },[micState])
   useEffect(()=>{
-    if (voice.phase==='error' && mic.state==='live') mic.toggle()
+    if (!nativeRecognition && voice.phase==='error' && micState==='live') mic.toggle()
   },[voice.phase])
   useEffect(()=>{
     const hide = ()=>{ if (document.hidden) { mic.stop(); close() } }
@@ -149,8 +153,12 @@ export default function VoiceMode({ models, close, context, selectModel, favorit
     event.currentTarget.value = ''
   }
   const toggleMic = async () => {
+    if (nativeRecognition) {
+      if (voice.phase==='error') { setNativeEnabled(true); voice.retry(); return }
+      setNativeStarted(true);setNativeEnabled(v=>!v);return
+    }
     if (voice.phase==='error') {
-      if (mic.state==='muted') mic.toggle()
+      if (micState==='muted') mic.toggle()
       voice.retry()
       return
     }
@@ -159,26 +167,26 @@ export default function VoiceMode({ models, close, context, selectModel, favorit
     else voice.working.current?.setMicrophoneEnabled(enabled)
   }
 
-  const mode = mic.state === 'requesting' || voice.phase === 'connecting' ? 'connecting'
-    : mic.state === 'error' || voice.phase === 'error' ? 'error'
-    : mic.state === 'muted' && voice.phase!=='speaking' && voice.phase!=='processing' ? 'muted'
+  const mode = micState === 'requesting' || voice.phase === 'connecting' ? 'connecting'
+    : micState === 'error' || voice.phase === 'error' ? 'error'
+    : micState === 'muted' && voice.phase!=='speaking' && voice.phase!=='processing' ? 'muted'
     : transport && voice.phase === 'speaking' ? 'speaking'
     : transport && voice.phase === 'transcribing' ? 'transcribing'
     : transport && voice.phase === 'processing' ? 'processing'
-    : mic.state === 'muted' ? 'muted'
+    : micState === 'muted' ? 'muted'
     : mic.speaking ? 'input'
-    : mic.state === 'live' ? 'listening' : 'idle'
+    : micState === 'live' ? 'listening' : 'idle'
   const headline = {
-    idle: 'Ready when you are', connecting: mic.state === 'requesting' ? 'Allow microphone access' : 'Connecting to Fathom',
+    idle: 'Ready when you are', connecting: micState === 'requesting' ? 'Allow microphone access' : 'Connecting to Fathom',
     listening: transport && voice.phase === 'listening' ? 'Listening' : 'Listening on this device',
     transcribing:'Transcribing…', input: 'You’re speaking', muted: 'Microphone muted', processing: 'Fathom is thinking',
-    speaking: 'Fathom is speaking', error: mic.state === 'error' ? 'Microphone unavailable' : 'Voice paused',
+    speaking: 'Fathom is speaking', error: micState === 'error' ? 'Microphone unavailable' : 'Voice paused',
   }[mode]
   const detail = mic.error || voice.error || (!online
     ? 'You’re offline. Local controls and attachments still work.'
-    : !transport ? 'AI voice isn’t connected. Audio stays on this device.' : mic.state==='idle' ? 'Tap the mic to start. Speech is sent automatically. Selected providers may charge. Browser speech may use online services.' :
+    : !transport ? 'AI voice isn’t connected. Audio stays on this device.' : micState==='idle' ? 'Tap the mic to start. Speech is sent automatically. Selected providers may charge. Browser speech may use online services.' :
       context.attachments.length ? 'Draft attachments stay in the composer. Only speech is sent.' : 'Pause to send. Tap Interrupt to speak again.')
-  const micLabel = { idle: 'Enable microphone', requesting: 'Waiting for microphone', live: 'Mute microphone', muted: 'Unmute microphone', error: 'Retry microphone' }[mic.state]
+  const micLabel = { idle: 'Enable microphone', requesting: 'Waiting for microphone', live: 'Mute microphone', muted: 'Unmute microphone', error: 'Retry microphone' }[micState]
 
   return <div className="fc-overlay fv-overlay">
     <section className="fv-panel" ref={dialog} role="dialog" aria-modal="true" aria-label="Voice mode" tabIndex={-1}
@@ -210,8 +218,8 @@ export default function VoiceMode({ models, close, context, selectModel, favorit
           </button>
           {open === 'model' && <div className="fc-model-dropdown fv-model-dropdown" id={modelMenu} aria-label="Voice models">
             <input autoFocus aria-label="Search models" placeholder="Search models or providers" value={query} onChange={event => setQuery(event.target.value)} />
-            {transport && mic.state==='live' && <p>Mute the microphone to switch models.</p>}
-            {options.map(model => <button type="button" key={model.id} className="fc-option" disabled={!model.available || (!!transport && mic.state==='live')} title={transport && mic.state==='live' ? 'Mute the microphone before changing the model' : undefined} aria-current={model.id === context.model || undefined}
+            {transport && micState==='live' && <p>Mute the microphone to switch models.</p>}
+            {options.map(model => <button type="button" key={model.id} className="fc-option" disabled={!model.available || (!!transport && micState==='live')} title={transport && micState==='live' ? 'Mute the microphone before changing the model' : undefined} aria-current={model.id === context.model || undefined}
               onClick={() => { selectModel(model.id); setOpen(null); modelAnchor.current?.querySelector('button')?.focus() }}>
               <span><strong>{model.name}</strong><small>{model.provider} · {model.category}</small></span>
               {model.id === context.model ? <Check size={16} aria-label="Selected" /> : !model.available && <small>Not connected</small>}
@@ -226,7 +234,7 @@ export default function VoiceMode({ models, close, context, selectModel, favorit
         <p>{detail}</p>
         {voice.phase === 'error' && transport && <button type="button" onClick={toggleMic}>Retry connection</button>}
         {transport && voice.phase === "speaking" && <button type="button" onClick={() => voice.working.current?.interrupt()}>Interrupt response</button>}
-        {voice.phase==='listening' && mic.state==='live' && voice.working.current?.finishInput && <button type="button" onClick={()=>voice.working.current?.finishInput?.()}>Finish turn</button>}
+        {voice.phase==='listening' && micState==='live' && voice.working.current?.finishInput && <button type="button" onClick={()=>voice.working.current?.finishInput?.()}>Finish turn</button>}
         {playBlocked && !speakerMuted && <button type="button" onClick={playOutput}>Enable audio playback</button>}
         {camera && <VoiceCamera close={closeCamera} capture={file => { setNotice(addFiles([file], true)); closeCamera() }} />}
         {activeFile && <Preview key={activeFile.id} file={activeFile} close={closePreview} />}
@@ -259,8 +267,8 @@ export default function VoiceMode({ models, close, context, selectModel, favorit
               {speakerMuted ? <VolumeX size={19} /> : <Volume2 size={19} />}
             </button>
           </div>
-          <button type="button" className="fv-control fv-mic" ref={micButton} aria-label={micLabel} title={micLabel} aria-pressed={mic.state === 'muted'} disabled={mic.state === 'requesting'} onClick={() => void toggleMic()}>
-            {mic.state === 'live' || mic.state === 'idle' || mic.state === 'requesting' ? <Mic size={23} /> : <MicOff size={23} />}
+          <button type="button" className="fv-control fv-mic" ref={micButton} aria-label={micLabel} title={micLabel} aria-pressed={micState === 'muted'} disabled={micState === 'requesting'} onClick={() => void toggleMic()}>
+            {micState === 'live' || micState === 'idle' || micState === 'requesting' ? <Mic size={23} /> : <MicOff size={23} />}
           </button>
           <button type="button" className="fv-control fv-end" aria-label="End voice session" title="End voice session" onClick={closeSession}><PhoneOff size={18} /><span>End</span></button>
         </div>

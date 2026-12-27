@@ -5,8 +5,9 @@ import type { VoiceTransport } from './voice-transport'
 
 export type SpeechConfig = { client: ReturnType<typeof useAccount>['client']; settings: Preferences }
 type Recognition = {
-  start(): void; stop(): void; abort(): void; lang: string
-  onresult(e: { results: ArrayLike<ArrayLike<{transcript:string}>> }): void
+  start(): void; stop(): void; abort(): void; lang: string; interimResults: boolean; continuous: boolean
+  onstart?:()=>void; onspeechstart?:()=>void; onspeechend?:()=>void
+  onresult(e: { results: ArrayLike<ArrayLike<{transcript:string}> & {isFinal?:boolean}> }): void
   onerror(e: { error:string }): void
   onend(): void
 }
@@ -37,7 +38,7 @@ async function request(config:SpeechConfig, path:string, body:Blob|string, signa
 
 // One utterance. Only the selected provider receives bytes. Native recognition
 // owns its own input and never goes through the upload path.
-export function capture(stream:MediaStream, config:SpeechConfig, signal:AbortSignal, processing:()=>void, automatic=false) {
+export function capture(stream:MediaStream|null, config:SpeechConfig, signal:AbortSignal, processing:()=>void, automatic=false) {
   let finish = ()=>{}
   const ref = config.settings.recognition
   const text = new Promise<string>((resolve,reject)=>{
@@ -69,16 +70,22 @@ export function capture(stream:MediaStream, config:SpeechConfig, signal:AbortSig
         const Native = recognitionAPI()
         if (!Native) throw Error('Browser recognition unavailable. Choose a transcription model in Settings.')
         const rec = new Native()
-        rec.lang = navigator.language
+        rec.lang = navigator.language || 'en-US'
+        rec.continuous = false
+        rec.interimResults = true
         let result = ''
-        rec.onresult = e => { result = Array.from(e.results,r=>r[0].transcript).join(' ') }
+        rec.onresult = e => { result = Array.from(e.results).filter(r=>r.isFinal!==false).map(r=>r[0].transcript).join(' ') }
+        rec.onspeechend = ()=>{ if (automatic) processing() }
         rec.onend = ()=>end(result)
         rec.onerror = e=>end('',Error(e.error==='not-allowed' ? 'Allow speech recognition in browser settings.' :
-          e.error==='no-speech' ? 'No speech detected. Try again.' : 'Browser transcription failed: '+e.error))
+          e.error==='no-speech' ? 'No speech detected. Check your microphone and speak after recognition starts.' :
+          e.error==='network' ? 'Browser transcription failed: network. Your browser speech service may be unavailable. Try Chrome with internet access, or choose a connected transcription model in Settings.' :
+          e.error==='audio-capture' ? 'Browser speech could not access the microphone. Close other apps using it.' : 'Browser transcription failed: '+e.error))
         dispose = ()=>{ try { rec.abort() } catch { /* already closed */ } }
         finish = ()=>stop(()=>rec.stop())
         rec.start()
       } else {
+        if (!stream) throw Error('Microphone unavailable. Enable it and try again.')
         if (!window.MediaRecorder) throw Error('Recording unavailable in this browser.')
         const mimeType = ['audio/webm;codecs=opus','audio/webm','audio/mp4'].find(m=>MediaRecorder.isTypeSupported(m))
         if (!mimeType) throw Error('This browser cannot record WebM or MP4 audio.')
@@ -198,15 +205,16 @@ export function playback(text:string, config:SpeechConfig) {
               utterance.voice = synth.getVoices().find(v=>v.voiceURI===voice) || null
               if (!utterance.voice) return finish('Saved voice unavailable on this device. Select another voice.')
             }
+            utterance.lang = utterance.voice?.lang || navigator.language || 'en-US'
             utterance.volume = volume/100
             utterance.onend = ()=>finish()
-            utterance.onerror = ()=>finish('Browser speech interrupted. Check voice settings.')
+            utterance.onerror = (event)=>finish('Browser speech failed: '+event.error+'. Check Settings → Voice & audio, device volume and installed text-to-speech voices.')
             let started = false
             clean = ()=>{ if (started) { synth.cancel(); if (paused) synth.resume() } }
             toggle = pause=>{
               if (pause) { if (started) synth.pause() }
               else if (started) synth.resume()
-              else { started=true; synth.resume(); synth.speak(utterance) }
+              else { started=true; synth.cancel(); synth.resume(); synth.speak(utterance) }
             }
           }
           toggle(paused)
