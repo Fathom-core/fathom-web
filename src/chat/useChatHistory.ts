@@ -5,7 +5,7 @@ import { id } from './domain'
 import type { ChatImage } from './chat-images'
 import type { Conversation, Message, State } from './domain'
 
-type Action = { type: 'image'; text: string; reference?: ChatImage; referenceId?: string } | { type: 'send'; text: string; images?: ChatImage[] } | { type: 'edit'; messageId: string; text: string; images?: ChatImage[] } | { type: 'regenerate'; messageId: string }
+type Action = { type: 'image'; text: string; reference?: ChatImage; referenceId?: string } | { type: 'send'; text: string; images?: ChatImage[]; documents?: string[] } | { type: 'edit'; messageId: string; text: string; images?: ChatImage[]; documents?: string[] } | { type: 'regenerate'; messageId: string }
 type Event = { savingImage?: boolean; web?: Pick<Message, 'activity' | 'citations'>; chat?: Conversation; delta?: string; done?: boolean; reply?: Message }
 type Task = { controller: AbortController; chatId: string; requestId: string }
 const interrupted = 'Connection interrupted. Check history before retrying. The provider may have charged for this request.'
