@@ -38,9 +38,9 @@ const preferences = z.strictObject({
   favoriteModels: z.array(z.string().max(160)).max(100),
 });
 const requireAccount = accountMiddleware(authUrl, jwks);
-app.get('/api/config', (_req, res) => res.json({ authUrl: authUrl.href, authEnabled: true, phase: 5, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, malibuLatencyTuning: true, modelGroups: process.env.FATHOM_MODEL_GROUPS !== 'off' }));
+app.get('/api/config', (_req, res) => res.json({ authUrl: authUrl.href, authEnabled: true, phase: 5, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, malibuLatencyTuning: true, modelGroups: false, personalModelGroups: false }));
 app.get('/api/health', async (_req, res) => {
-  try { await sql`select 1 from fathom_app.user_preferences limit 1`; res.json({ status: 'ok', database: true, phase: 5, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, malibuLatencyTuning: true, modelGroups: process.env.FATHOM_MODEL_GROUPS !== 'off' }); }
+  try { await sql`select 1 from fathom_app.user_preferences limit 1`; res.json({ status: 'ok', database: true, phase: 5, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, malibuLatencyTuning: true, modelGroups: false, personalModelGroups: false }); }
   catch { res.status(503).json({ status: 'unavailable', database: false }); }
 });
 app.use('/api/chats', requireAccount, express.json({ limit: '512kb' }), chatRouter(sql));
