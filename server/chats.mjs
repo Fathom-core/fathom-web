@@ -21,8 +21,9 @@ const image = z.strictObject({
     bytes[0] === 255 && bytes[1] === 216 && bytes.at(-2) === 255 && bytes.at(-1) === 217
 }, 'Invalid JPEG image')
 const images = z.array(image).max(3).optional()
+const reasoning = z.enum(['Fast', 'Balanced', 'Deep'])
 const turn = z.strictObject({
-  web: z.boolean().optional(), requestId: uuid, revision: uuid.nullable(), model: ref, projectId: uuid.optional(),
+  reasoning: reasoning.optional(), web: z.boolean().optional(), requestId: uuid, revision: uuid.nullable(), model: ref, projectId: uuid.optional(),
   action: z.discriminatedUnion('type', [
     z.strictObject({ type: z.literal('image'), text: text.refine(Boolean), reference: image.optional(), referenceId: uuid.optional() }),
     z.strictObject({ type: z.literal('send'), text, images }),
@@ -33,7 +34,7 @@ const turn = z.strictObject({
 const patch = z.strictObject({
   revision: uuid, title: z.string().trim().min(1).max(160).regex(/^[^\x00]+$/).optional(),
   pinned: z.boolean().optional(), archived: z.boolean().optional(),
-  projectId: uuid.nullable().optional(), model: ref.optional(), clear: z.literal(true).optional(),
+  projectId: uuid.nullable().optional(), model: ref.optional(), reasoning: reasoning.optional(), clear: z.literal(true).optional(),
 })
 const conflict = () => new ChatError('Conversation changed or generation already submitted. Reload before retrying.', 409)
 const expired = 'The stream was interrupted. Retry manually to request a new reply.'
@@ -194,9 +195,11 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
     if (!input.revision && !input.operation && action.type !== 'send') throw conflict()
     const chat = input.revision ? await current(req, input.revision) : {
       id, title: [...input.action.text].slice(0, 55).join('') || 'Image attachment', messages: [], projectId: input.projectId,
-      reasoning: 'Balanced', tools: [], pinned: false, archived: false,
+      reasoning: input.reasoning ?? 'Balanced', tools: [], pinned: false, archived: false,
     }
+    if (input.reasoning) chat.reasoning = input.reasoning
     const route = await routeModel(sql, user, input.model, input.operation)
+    route.reasoning = chat.reasoning
     const previous = action.type === 'edit' ? chat.messages.slice() : []
     const controller = new AbortController()
     res.once('close', () => controller.abort())
@@ -259,7 +262,7 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
       if (reply.imageId) { void discard(user, id, [reply]); delete reply.imageId }
       reply.state = controller.signal.aborted ? 'stopped' : 'error'
       for (const step of reply.activity ?? []) if (step.status === 'running') step.status = reply.state === 'stopped' ? 'stopped' : 'failed'
-      if (reply.state === 'error') reply.error = signal.aborted ? 'The provider timed out. Retry manually.' : error instanceof ChatError ? error.message : input.operation ? 'Image service interrupted. Check provider usage before retrying.' : expired
+      if (reply.state === 'error') reply.error = signal.aborted ? (route.provider === 'malibu' ? 'Malibu did not finish within two minutes. Try Fast reasoning or a shorter request.' : 'The provider timed out. Retry manually.') : error instanceof ChatError ? error.message : input.operation ? 'Image service interrupted. Check provider usage before retrying.' : expired
     } finally {
       clearInterval(heartbeat)
       active.delete(key)
