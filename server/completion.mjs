@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { collectCalls, explicitSearch, nativeResults, nativeTools, webInstructions } from './native-tools.mjs'
 import { request } from 'node:https'
-import { baseFor, resolvePublic } from './discovery.mjs'
+import { baseFor, resolvePublicWithSignal } from './discovery.mjs'
 import { unseal } from './providers.mjs'
 import { legacyModelGroup } from './model-groups.mjs'
 import { imageOperations, canChat, toolSupport, visionSupport } from '../shared/chat-models.mjs'
@@ -119,7 +119,7 @@ async function post(url, headers, body, signal) {
 }
 
 export async function postBytes(url, headers, body, signal) {
-  const { address, family } = await resolvePublic(url.hostname)
+  const { address, family } = await resolvePublicWithSignal(url.hostname, signal)
   signal.throwIfAborted()
   return new Promise((resolve, reject) => {
     const req = request(url, {

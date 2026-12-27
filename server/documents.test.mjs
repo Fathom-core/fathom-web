@@ -98,3 +98,35 @@ it('admits only one extraction worker on a memory-limited runtime',async()=>{
   expect((await first)[0].text).toBe('one')
   expect((await extract('second.txt',Buffer.from('two')))[0].text).toBe('two')
 })
+
+it('cleans only an unclaimed upload when client disconnects during storage or metadata commit',async()=>{
+  const {persistStagedDocument}=await import('./documents.mjs')
+  for (const disconnectAt of ['put','insert']) {
+    let disconnected=false
+    const operations=[]
+    const store=async(method,key)=>{operations.push([method,key]);if(disconnectAt==='put')disconnected=true}
+    const sql=async(strings,...values)=>{
+      const statement=strings.join('?')
+      operations.push([statement,values])
+      if(disconnectAt==='insert'&&statement.includes('INSERT INTO fathom_app.documents'))disconnected=true
+      return []
+    }
+    expect(await persistStagedDocument(sql,store,'test-user','fixture-id','fixture.txt',Buffer.from('sample'),[{label:'L1',text:'sample'}],()=>disconnected)).toBe(false)
+    expect(operations[0]).toEqual(['PUT','documents/test-user/fixture-id'])
+    expect(operations[1][0]).toContain('INSERT INTO fathom_app.documents')
+    expect(operations[2][0]).toContain('DELETE FROM fathom_app.documents WHERE user_id=? AND id=? AND chat_id IS NULL')
+    expect(operations[2][1]).toEqual(['test-user','fixture-id'])
+  }
+})
+
+it('does not delete successful staged uploads or store already aborted ones',async()=>{
+  const {persistStagedDocument}=await import('./documents.mjs')
+  let operations=0
+  const sql=async()=>{operations++;return []}
+  const store=async()=>{operations++}
+  const args=[sql,store,'test-user','fixture-id','fixture.txt',Buffer.from('sample'),[{label:'L1',text:'sample'}]]
+  expect(await persistStagedDocument(...args,()=>true)).toBe(false)
+  expect(operations).toBe(0)
+  expect(await persistStagedDocument(...args,()=>false)).toBe(true)
+  expect(operations).toBe(2)
+})

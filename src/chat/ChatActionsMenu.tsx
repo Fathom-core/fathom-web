@@ -12,22 +12,54 @@ export default function ChatActionsMenu({ conversation, onAction, onModal }: {
 }) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
+  const focusLast = useRef(false)
+  const trigger = () => root.current?.querySelector<HTMLButtonElement>('.fc-actions-trigger')
+  const items = () => Array.from(root.current?.querySelectorAll<HTMLButtonElement>('[role=menuitem]') ?? [])
   useEffect(() => { setOpen(false) }, [conversation?.id])
   useEffect(() => {
     if (!open) return
     const outside = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false) }
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.stopPropagation(); setOpen(false); root.current?.querySelector<HTMLButtonElement>('.fc-actions-trigger')?.focus() } }
+    const outsideFocus = (event: FocusEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false) }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && root.current?.contains(document.activeElement)) {
+        event.preventDefault(); event.stopPropagation(); setOpen(false); trigger()?.focus()
+      }
+    }
     document.addEventListener('pointerdown', outside)
+    document.addEventListener('focusin', outsideFocus)
     document.addEventListener('keydown', escape, true)
-    root.current?.querySelector<HTMLButtonElement>('[role=menuitem]')?.focus()
-    return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape, true) }
+    const buttons = items()
+    buttons[focusLast.current ? buttons.length - 1 : 0]?.focus()
+    focusLast.current = false
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('focusin', outsideFocus)
+      document.removeEventListener('keydown', escape, true)
+    }
   }, [open])
-  const run = (fn: () => void) => { setOpen(false); fn() }
-  const item = (label: string, Icon: typeof Pin, fn: () => void, danger = false) => <button key={label} role="menuitem" className={danger ? 'fc-actions-danger' : ''} onClick={() => run(fn)}><Icon size={17} aria-hidden="true" /><span>{label}</span></button>
+  const run = (fn: () => void) => { setOpen(false); trigger()?.focus(); fn() }
+  const item = (label: string, Icon: typeof Pin, fn: () => void, danger = false) => <button type="button" key={label} role="menuitem" tabIndex={-1} className={danger ? 'fc-actions-danger' : ''} onClick={() => run(fn)}><Icon size={17} aria-hidden="true" /><span>{label}</span></button>
 
   return <div className="fc-actions" ref={root}>
-    <button className="fc-actions-trigger" aria-label="Conversation actions" aria-haspopup="menu" aria-expanded={open} title="Conversation actions" onClick={() => setOpen(value => !value)}><MoreVertical size={20} /></button>
-    {open && <div className="fc-actions-popover" role="menu" aria-label={conversation ? `${conversation.title} actions` : 'Workspace actions'}>
+    <button type="button" className="fc-actions-trigger" aria-label="Conversation actions" aria-haspopup="menu" aria-expanded={open} title="Conversation actions" onClick={() => setOpen(value => !value)} onKeyDown={e => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+      e.preventDefault()
+      if (!open) { focusLast.current = e.key === 'ArrowUp'; setOpen(true) }
+      else { const buttons = items(); buttons[e.key === 'ArrowUp' ? buttons.length - 1 : 0]?.focus() }
+    }}><MoreVertical size={20} /></button>
+    {open && <div className="fc-actions-popover" role="menu" onKeyDown={e => {
+      const buttons = items()
+      const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
+      let next = index
+      if (e.key === 'ArrowDown') next = (index + 1) % buttons.length
+      else if (e.key === 'ArrowUp') next = (index - 1 + buttons.length) % buttons.length
+      else if (e.key === 'Home') next = 0
+      else if (e.key === 'End') next = buttons.length - 1
+      else if (e.key === 'Tab') { trigger()?.focus(); setOpen(false); return }
+      else return
+      e.preventDefault()
+      buttons[next]?.focus()
+    }} aria-label={conversation ? `${conversation.title} actions` : 'Workspace actions'}>
       <div className="fc-actions-heading" title={conversation?.title}>{conversation?.title || 'Conversation actions'}</div>
       {conversation ? <>
         {item('Share or export', Share2, () => onModal('share'))}

@@ -291,3 +291,23 @@ it('never automatically submits canceled or empty conversational turns',async()=
   expect(ask).not.toHaveBeenCalled()
   connection.close()
 })
+
+it('native microphone mute during a spoken response preserves the transport and speaker output',async()=>{
+  const connection={setContext:vi.fn(async()=>{}),setMicrophoneEnabled:vi.fn(),setSpeakerMuted:vi.fn(),interrupt:vi.fn(),close:vi.fn()}
+  let event!:(e:VoiceEvent)=>void
+  let signal!:AbortSignal
+  const transport:VoiceTransport={connect:vi.fn(async input=>{event=input.onEvent;signal=input.signal;return connection})}
+  render(<VoiceMode {...props()} nativeRecognition transport={transport}/>)
+  fireEvent.click(button('Enable microphone'))
+  await waitFor(()=>expect(connection.setMicrophoneEnabled).toHaveBeenCalledWith(true))
+  act(()=>event({type:'phase',phase:'speaking'}))
+  fireEvent.click(button('Mute microphone'))
+  await waitFor(()=>expect(connection.setMicrophoneEnabled).toHaveBeenLastCalledWith(false))
+  expect(screen.getByText('Fathom is speaking')).toBeTruthy()
+  expect(signal.aborted).toBe(false)
+  expect(transport.connect).toHaveBeenCalledTimes(1)
+  expect(connection.close).not.toHaveBeenCalled()
+  fireEvent.click(button('Unmute microphone'))
+  await waitFor(()=>expect(connection.setMicrophoneEnabled).toHaveBeenLastCalledWith(true))
+  expect(transport.connect).toHaveBeenCalledTimes(1)
+})
