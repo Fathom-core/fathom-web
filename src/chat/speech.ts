@@ -154,7 +154,7 @@ export function speechParts(markdown:string, max:number) {
   return grouped
 }
 
-export function playback(text:string, config:SpeechConfig, privateReply=false) {
+export function playback(text:string, config:SpeechConfig, privateReply=false, onBlocked?:(blocked:boolean)=>void) {
   const controller = new AbortController()
   const {signal} = controller
   let paused = false
@@ -174,7 +174,8 @@ export function playback(text:string, config:SpeechConfig, privateReply=false) {
       signal.throwIfAborted()
       await new Promise<void>((resolve,reject)=>{
         let clean = ()=>{}
-        let ended = false, elapsed = 0
+        let ended = false, elapsed = 0, blocked=false
+        const report=(value:boolean)=>{if(blocked!==value){blocked=value;onBlocked?.(value)}}
         const timer = window.setInterval(()=>{ if (!paused && ++elapsed>180) finish('Playback timed out.') },1000)
         function finish(error?:string) {
           if (ended) return
@@ -183,6 +184,7 @@ export function playback(text:string, config:SpeechConfig, privateReply=false) {
           signal.removeEventListener('abort',cancel)
           toggle = ()=>{}
           clean()
+          report(false)
           if (error) reject(Error(error))
           else resolve()
         }
@@ -197,7 +199,22 @@ export function playback(text:string, config:SpeechConfig, privateReply=false) {
             audio.onerror = ()=>finish('Could not decode provider audio.')
             audio.volume = volume/100
             audio.src = url
-            toggle = pause=>{ if (pause) audio.pause(); else void audio.play().catch(()=>finish('Playback blocked. Enable audio and try Read aloud.')) }
+            let generation=0
+            toggle = pause=>{
+              const attempt=++generation
+              if(pause){audio.pause();return}
+              void audio.play().then(()=>{
+                if(!ended&&attempt===generation)report(false)
+              },error=>{
+                if(ended||attempt!==generation)return
+                if(error?.name==='NotAllowedError'&&onBlocked){
+                  // Keep the same already-fetched audio. A new user gesture
+                  // resumes this object URL, never a second provider request.
+                  paused=true;report(true);return
+                }
+                finish('Could not play provider audio. Check device audio settings.')
+              })
+            }
           } else {
             const synth = window.speechSynthesis
             const local = privateReply ? synth?.getVoices().filter(v => v.localService) : undefined
@@ -241,7 +258,7 @@ export function pipeline(get:()=>ConversationSpeech):VoiceTransport {
     let player:ReturnType<typeof playback>|undefined
     let recording:ReturnType<typeof capture>|undefined
     let interrupted = false
-    const phase = (value:'listening'|'transcribing'|'processing'|'speaking')=>onEvent({type:'phase',phase:value})
+    const phase = (value:'listening'|'transcribing'|'processing'|'speaking'|'playback-blocked')=>onEvent({type:'phase',phase:value})
     const listen = async ()=>{
       if (closed || !active || session || signal.aborted) return
       session = new AbortController()
@@ -265,7 +282,7 @@ export function pipeline(get:()=>ConversationSpeech):VoiceTransport {
         if (!muted) {
           phase('speaking')
           interrupted = false
-          player = playback(reply.text,config,reply.privateReply)
+          player = playback(reply.text,config,reply.privateReply,blocked=>{if(!closed&&!turn.signal.aborted)phase(blocked?'playback-blocked':'speaking')})
           await player.done
         }
       } catch (error) {
@@ -293,6 +310,7 @@ export function pipeline(get:()=>ConversationSpeech):VoiceTransport {
         if (enabled) void listen()
       },
       finishInput:()=>recording?.stop(),
+      resumeOutput:()=>player?.pause(false),
       setSpeakerMuted(value){ muted=value; if (value) interrupt() },
       interrupt, close,
     }
