@@ -456,7 +456,7 @@ export default function ChatApp() {
     {activeArtifact && <ArtifactPanel artifact={activeArtifact} close={() => setArtifactId(null)} update={patch => update(s => ({ ...s, artifacts: s.artifacts.map(a => a.id === activeArtifact.id ? { ...a, ...patch } : a) }))} />}
     {docs.preview}
     {selectedFile && <FileView file={selectedFile} onClose={() => setSelectedFile(null)} onEdit={() => { if (!selectedFile) return; if (route !== '/app' && !conversation) go('/app'); setFiles([selectedFile]); setEditing(null); setImageMode(true); setReference(''); setWebSelection(''); setDraft(''); setSelectedFile(null); setTimeout(() => input.current?.focus(), 10) }} />}
-    {voice && <VoiceMode models={models} transport={account.user ? transport : undefined} close={endVoice}
+    {voice && <VoiceMode nativeRecognition={!!account.user && !state.settings.recognition} models={models} transport={account.user ? transport : undefined} close={endVoice}
       context={{ conversationId, messages: conversation?.messages || [], model: activeModel || '', attachments: files }}
       selectModel={selectModel} favorites={favoriteModels} reducedMotion={state.settings.reducedMotion}
       outputVolume={state.settings.volume} online={online} addFiles={addFiles} removeFile={removeDraftFile} />}

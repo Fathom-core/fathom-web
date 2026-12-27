@@ -26,7 +26,7 @@ export type VoiceConnection = {
 export type VoiceTransport = {
   connect(input: {
     context: VoiceContext
-    microphone: MediaStream
+    microphone: MediaStream | null
     signal: AbortSignal
     getFile(attachment: Attachment): File | undefined
     onEvent(event: VoiceEvent): void

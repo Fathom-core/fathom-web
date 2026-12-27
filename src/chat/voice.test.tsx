@@ -206,3 +206,15 @@ it('does not send or retry speech after a transcription failure', async()=>{
   expect(ask).not.toHaveBeenCalled()
   connection.close()
 })
+
+it('does not submit partial native transcripts if recognition ends before a final result', async()=>{
+  const {capture} = await import('./speech')
+  vi.stubGlobal('SpeechRecognition',class {
+    onresult=(_event:unknown)=>{}
+    onend=()=>{}
+    start(){queueMicrotask(()=>{this.onresult({results:[Object.assign([{transcript:'partial'}],{isFinal:false})]});this.onend()})}
+    abort(){}
+  })
+  const job=capture(null,{settings:initialState().settings,client:null},new AbortController().signal,vi.fn(),true)
+  await expect(job.text).rejects.toThrow('No speech detected')
+})
