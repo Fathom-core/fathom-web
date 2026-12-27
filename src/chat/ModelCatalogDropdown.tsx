@@ -35,7 +35,7 @@ export default function ModelCatalogDropdown({models,query,setQuery,activeModel,
           <strong>{m.name}</strong>
           <small title={m.provider+' · '+m.category}>{m.providerLabel}</small>
           {m.group && <small>Automatic selection · {m.group.members.length} {m.platform ? 'shared' : 'connected'} {m.group.members.length === 1 ? 'model' : 'models'}</small>}
-          {m.platform && <small>Free · {m.platform.daily} requests/day per account · {m.platform.sharedDaily}/day shared across all Fathom users. Text only. Avoid confidential prompts.</small>}
+          {m.platform && <small>Free · No individual daily cap · {m.platform.sharedDaily}/day and {m.platform.sharedMinute}/min shared across Fathom users. Resets 00:00 UTC. Text only; avoid confidential prompts.</small>}
           <small>{m.focus.length ? m.focus.join(' · ') : 'Use cases not reported'}{m.focus.length>0 && !m.specialtiesReported && ' · Specialties not reported'}</small>
           <small>Image input: {supportText(m.vision)} · Image generation: {supportText(m.imageGeneration)}</small>
           {m.available && <small>Native tools · {supportText(toolSupport(m, m.providerId))}</small>}

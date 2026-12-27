@@ -52,23 +52,14 @@ Select the matching provider after pasting your inference API key in settings. M
 
 Free allowances are limited, account-wide, and may change. Monitor provider balances and usage, avoid sending confidential prompts to volunteer/community routes, and do not enable shared public access until the provider confirms eligibility and terms for the intended application. See [Malibu API docs](https://malibu.tech/docs/api/models) and [Kitani free tier](https://kitani.ai/docs/free-tier).
 
-### Personal model groups
+### Personal provider selections
 
-With a connected personal Kitani or Malibu key, Fathom adds an optional
-**Kitani AI** or **Malibu AI** model entry. Each is scoped to its own connection;
-individual model entries, defaults and favorites are preserved. The Kitani group
-includes the three listed Qwen routes only when present in the provider catalog.
-The Malibu group includes the exact `glm-5.3-flash-free` route only when listed;
-the separately available GLM route is never selected automatically.
-
-Fathom chooses one eligible member before sending a request, using its reported
-capabilities and catalog availability. It records the actual selected model in
-the reply. No retries after a quota, access, policy, or other upstream failure;
-the gateway's policy and account limits continue to apply. Free eligibility
-depends on the account and provider, and Fathom does not promise that a displayed
-route has quota left. These personal groups do not share keys with other users.
-Set `FATHOM_MODEL_GROUPS=off` to hide and disable the groups. No new migration or
-shared credit pool is required.
+Personal API keys retain every individual model returned by their own gateway.
+Only the built-in Fathom free providers use grouped model entries. Temporary
+personal group IDs from the initial rollout are preserved in saved defaults
+and existing chats, labelled retired, and never submitted for inference.
+Choose an individual model explicitly to continue; history, connection keys
+and existing default values are not silently switched.
 
 ### Optional platform-managed free preview (disabled by default)
 
@@ -81,7 +72,7 @@ actual provider model. Initial preview supports text and ordinary chat only
 (no image input/generation or Web tools); prompts are processed by external
 providers and users should avoid confidential content.
 
-**Before activation:** Apply `migrations/006-platform-models.sql` to Neon and
+**Before activation:** Apply `migrations/007-platform-models.sql` to Neon and
 grant the existing runtime role SELECT, INSERT and UPDATE on
 `fathom_app.platform_model_usage`. Obtain written provider authorization
 specifically for a public third-party application using a shared free allowance.
@@ -113,13 +104,14 @@ missing metadata hides the alias. The paid-alternative route is never called.
 A catalog's eligibility indication is not proof that quota remains.
 
 Fathom reserves each upstream attempt under one atomic, durable provider counter
-before any inference. Kitani: 190/day and 10 per fixed minute shared, 5/day per
-signed-in Fathom account. Malibu: 20/day and 2/minute shared, 2/day/account.
-Daily limits reset at midnight UTC. A failed or cancelled attempt consumes its
-reservation conservatively; no automatic retry, quota bypass, or key rotation.
+before any inference. Kitani: 190/day and 10 per fixed minute shared.
+Malibu: 20/day and 2/minute shared. There is no individual daily message cap;
+all signed-in users draw from the same limited provider pool. Daily limits
+reset at midnight UTC. A failed or cancelled attempt consumes its reservation
+conservatively; no automatic retry, quota bypass, or key rotation.
 Provider limits still apply independently. Limits intentionally leave headroom.
-The database stores only bounded per-provider counters and daily account counts,
-no keys/prompts. Removing the global/per-provider flags immediately hides the
+The database stores only bounded per-provider counters, no keys, prompts or
+account identifiers. Removing the global/per-provider flags immediately hides the
 group on next catalog load and rejects future requests; existing chats and
 personal connections remain. Do not enable publicly until provider permission,
 billing control verification, migration, and explicit production smoke-test
@@ -133,7 +125,7 @@ without operator approval):
 > using one dedicated Fathom API account and server-side key for your provider.
 > Users would not receive the key, create additional provider accounts, or
 > bypass your policies. Only the documented free model IDs would be used,
-> with per-user and account-wide limits below your published quota and no
+> with account-wide limits below your published quota and no
 > retries on denial or paid fallback. Does your free-tier agreement explicitly
 > permit this shared third-party usage? Please confirm the approved models,
 > required account/key settings and any additional restrictions, including
@@ -141,9 +133,9 @@ without operator approval):
 > without removing free eligibility. We will leave the integration disabled
 > until we receive written permission and verify the billing controls.
 
-The selector states both per-Fathom-account daily limit and the total daily
-shared pool, not a guaranteed per-user allocation. If the shared pool fills,
-no extra provider request is sent even if a person's own counter has room.
+The selector states there is no individual daily cap and shows the total
+shared daily/minute allowance, not a guaranteed per-user allocation. If the
+shared pool fills, no extra provider request is sent until the relevant reset.
 The migration is additive and does not alter any existing table. If it has
 not been applied or runtime grants are missing, the server returns a free
 usage service unavailable error and sends no inference request.

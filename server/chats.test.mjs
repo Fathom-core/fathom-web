@@ -71,7 +71,7 @@ beforeAll(async () => {
   vi.stubEnv('PROVIDER_ENCRYPTION_KEY', randomBytes(32).toString('base64'))
   await db.exec('create schema neon_auth; create table neon_auth."user" (id uuid primary key)')
   await db.query('insert into neon_auth."user" values ($1), ($2)', [alice, bob])
-  for (const name of ['001-account-preferences', '002-provider-engine', '003-text-chat', '004-web-tools', '005-images', '006-platform-models'])
+  for (const name of ['001-account-preferences', '002-provider-engine', '003-text-chat', '004-web-tools', '005-images', '007-platform-models'])
     await db.exec(await readFile('migrations/' + name + '.sql', 'utf8'))
   await db.query('insert into fathom_app.user_preferences(user_id,preferences) values ($1,$2)', [alice, '{"instructions":"Concise"}'])
   sql = async (strings, ...args) => (await db.query(strings.reduce((s, v, i) => s + '$' + i + v), args)).rows
@@ -484,7 +484,7 @@ it.each([['Fast', 'none', 1024], ['Balanced','low',2048], ['Deep','high',4096]])
   expect(wire.mock.lastCall[2].reasoning_effort).toBeUndefined()
 })
 
-it('offers personal model groups, routes a single permitted member and never retries denials', async () => {
+it('lists only individual personal models and preserves retired defaults and chats without sending grouped requests', async () => {
   const key = randomUUID()
   for (const provider of ['kitani', 'malibu']) {
     expect((await call(authA, '/providers', { action: 'connect', provider, key })).status).toBe(200)
@@ -492,59 +492,55 @@ it('offers personal model groups, routes a single permitted member and never ret
   const catalog = await (await call(authA, '/providers')).json()
   const k = catalog.connections.find(c => c.provider === 'kitani')
   const m = catalog.connections.find(c => c.provider === 'malibu')
-  const kg = k.models.find(m => m.group)
-  const mg = m.models.find(m => m.group)
-  expect(kg.name).toBe('Kitani AI')
-  expect(kg.group.members).toHaveLength(3)
-  expect(k.models.find(m => m.id === 'unlisted-paid-model')).toBeTruthy()
-  expect(mg.group.members).toEqual(['glm-5.3-flash-free'])
+  const kg = catalog.legacyModels.find(c => c.provider==='kitani').model
+  const mg = catalog.legacyModels.find(c => c.provider==='malibu').model
+  expect(kg.name).toMatch(/retired personal group/)
+  expect(mg.legacy).toBe(true)
+  expect(k.models.map(m => m.id)).toEqual([
+    'qwen/qwen4-35b-a3b-uncensored','qwen/qwen4-35b-a3b-abliterated',
+    'qwen/qwen3.8-27b-uncensored','unlisted-paid-model'])
+  expect(m.models.map(m=>m.id)).toEqual(['glm-5.3-flash-free','glm-5.3-flash-uncensored'])
+  expect(catalog.connections.flatMap(c=>c.models).some(m=>m.group || m.legacy)).toBe(false)
   expect(JSON.stringify(catalog)).not.toContain(key)
-  expect((await call(authA, '/providers', { action: 'default', model: kg.ref })).status).toBe(200)
-  expect((await (await call(authA, '/providers')).json()).defaultModel).toBe(kg.ref)
-  expect((await call(authB, '/chats/' + randomUUID() + '/turn', { ...input(), model: kg.ref })).status).toBe(422)
+  const baseline = send.mock.calls.length
+  for (const group of [kg,mg]) {
+    expect((await call(authA,'/providers',{action:'default',model:group.ref})).status).toBe(422)
+    expect((await call(authA,'/providers',{action:'favorite',model:group.ref,enabled:true})).status).toBe(422)
+    expect((await call(authA,'/chats/'+randomUUID()+'/turn',{...input(),model:group.ref})).status).toBe(422)
+  }
+  expect((await call(authB,'/chats/'+randomUUID()+'/turn',{...input(),model:kg.ref})).status).toBe(422)
+  expect(send.mock.calls.length).toBe(baseline)
 
   try {
-    for (const group of [kg, mg]) {
-      mode = 'ok'
-      const before = send.mock.calls.length
-      const frames = await events(authA, randomUUID(), { ...input(), model: group.ref })
-      const actual = send.mock.lastCall[2].model
-      expect(group.group.members).toContain(actual)
-      expect(frames.at(-1).reply.resolvedModel).toBe(actual)
-      expect(send.mock.calls.length - before).toBe(1)
-      expect(send.mock.lastCall[1].Authorization).toBe('Bearer ' + key)
-    }
-    for (const failed of ['denied','limit']) {
-      mode = failed
-      const before = send.mock.calls.length
-      const frames = await events(authA, randomUUID(), { ...input(), model: kg.ref })
-      expect(frames.at(-1).reply.state).toBe('error')
-      expect(send.mock.calls.length - before).toBe(1)
-    }
-    // Image-bearing requests are routed only to verified vision members.
-    mode = 'ok'
-    const bytes = await sharp({ create: { width: 2, height: 2, channels: 3, background: 'red' } }).jpeg().toBuffer()
-    const frames = await events(authA, randomUUID(), { ...input(), model: kg.ref,
-      action: { type: 'send', text: 'Describe', images: [{id: randomUUID(), name: 'test.jpg',
-        type: 'image/jpeg', size: bytes.length, url: 'data:image/jpeg;base64,' + bytes.toString('base64')}] } })
-    expect(frames.at(-1).reply.resolvedModel).toBe('qwen/qwen4-35b-a3b-uncensored')
-    vi.stubEnv('FATHOM_MODEL_GROUPS', 'off')
-    const disabled = await (await call(authA, '/providers')).json()
-    expect(disabled.connections.flatMap(c => c.models).some(m => m.group)).toBe(false)
-    expect((await call(authA, '/chats/' + randomUUID() + '/turn', { ...input(), model: kg.ref })).status).toBe(422)
-    vi.stubEnv('FATHOM_MODEL_GROUPS', '')
-    await call(authA, '/providers', { action: 'remove', id: k.id })
-    const removed = await (await call(authA, '/providers')).json()
-    expect(removed.defaultModel).toBe('')
-    expect((await call(authA, '/chats/' + randomUUID() + '/turn', { ...input(), model: kg.ref })).status).toBe(422)
+    // Simulate a default and history saved during the old live alias rollout.
+    await db.query("update fathom_app.provider_accounts set registry=jsonb_set(registry,'{defaultModel}',to_jsonb($1::text)) where user_id=$2",[kg.ref,alice])
+    expect((await (await call(authA,'/providers')).json()).defaultModel).toBe(kg.ref)
+    await call(authA,'/providers',{action:'reconnect',id:k.id})
+    expect((await (await call(authA,'/providers')).json()).defaultModel).toBe(kg.ref)
+    mode='ok'
+    const individual = k.models[0], id=randomUUID()
+    await events(authA,id,{...input(),model:individual.ref})
+    expect(send.mock.lastCall[2].model).toBe(individual.id)
+    expect(send.mock.lastCall[1].Authorization).toBe('Bearer '+key)
+    await db.query("update fathom_app.conversations set document=jsonb_set(document,'{model}',to_jsonb($1::text)) where id=$2 AND user_id=$3",[kg.ref,id,alice])
+    const existing=(await history(authA)).find(c=>c.id===id)
+    const before=send.mock.calls.length
+    expect((await call(authA,'/chats/'+id+'/turn',{...input(existing.revision),model:kg.ref})).status).toBe(422)
+    expect(send.mock.calls.length).toBe(before)
+    expect((await history(authA)).find(c=>c.id===id)).toEqual(existing)
+    expect((await call(authA,'/providers',{action:'default',model:individual.ref})).status).toBe(200)
+    expect((await (await call(authA,'/providers')).json()).defaultModel).toBe(individual.ref)
+    // Explicit individual model selection continues using the original provider.
+    await events(authA,id,{...input(existing.revision),model:individual.ref})
+    expect(send.mock.lastCall[2].model).toBe(individual.id)
   } finally {
-    mode = 'ok'
-    vi.stubEnv('FATHOM_MODEL_GROUPS', '')
-    await call(authA, '/providers', { action: 'remove', id: m.id })
+    mode='ok'
+    await call(authA,'/providers',{action:'remove',id:k.id})
+    await call(authA,'/providers',{action:'remove',id:m.id})
   }
 })
 
-it('serves dedicated shared free models without personal keys and enforces global and account quotas', async () => {
+it('serves dedicated shared free models without personal keys and enforces only global quotas', async () => {
   expect((await (await call(authB, '/providers')).json()).platformModels).toBeUndefined()
   const config = {
     FATHOM_PLATFORM_MODELS: 'on',
@@ -571,7 +567,7 @@ it('serves dedicated shared free models without personal keys and enforces globa
     expect((await call('bad','/chats/' + randomUUID() + '/turn', { ...input(), model:kg.ref })).status).toBe(401)
     expect((await call(authB,'/chats/' + randomUUID() + '/turn', { ...input(), model:kg.ref, web:true })).status).toBe(422)
     expect(send.mock.calls.length).toBe(start)
-    for (mode of ['ok','denied','ok']) {
+    for (mode of ['ok','denied','ok','ok','ok','ok']) {
       const frames = await events(authB, randomUUID(), { ...input(), model:kg.ref })
       const actual = send.mock.lastCall[2].model
       expect(kg.group.members).toContain(actual)
@@ -581,7 +577,7 @@ it('serves dedicated shared free models without personal keys and enforces globa
       expect(send.mock.lastCall[2].kitani).toEqual({max_price_per_million_output_tokens:0})
       expect(JSON.stringify(frames)).not.toContain(platformKey)
     }
-    expect(send.mock.calls.length - start).toBe(3)
+    expect(send.mock.calls.length - start).toBe(6)
     expect(new Set(send.mock.calls.slice(start).map(c => c[2].model)).size).toBe(1)
     mode = 'ok'
     for (let i=0;i<3;i++) {
@@ -596,20 +592,25 @@ it('serves dedicated shared free models without personal keys and enforces globa
         expect(frames.at(-1).reply.error).toMatch(/free usage limit/)
       }
     }
+    // After minute reset, same account can send a third Malibu message; no
+    // individual daily ceiling exists.
+    await db.query("update fathom_app.platform_model_usage set minute_key=now()-interval '2 minutes' where provider='malibu'")
+    await events(authB,randomUUID(),{...input(),model:mg.ref})
+    expect(send.mock.lastCall[2].model).toBe('glm-5.3-flash-free')
     const sharedRows = await db.query('select provider,day_count,minute_count from fathom_app.platform_model_usage order by provider')
     expect(sharedRows.rows).toEqual([
-      {provider:'kitani', day_count:3, minute_count:3},
-      {provider:'malibu', day_count:2, minute_count:2},
+      {provider:'kitani', day_count:6, minute_count:6},
+      {provider:'malibu', day_count:3, minute_count:1},
     ])
     // Global limit applies across different accounts, and rolls over minutes.
-    const pool = {provider:'kitani', daily:4, minute:10, perUser:5}
-    const accepted = await Promise.all([alice,bob].map(user => reservePlatformUsage(sql,user,pool)))
+    const pool = {provider:'kitani', daily:7, minute:10}
+    const accepted = await Promise.all([alice,bob].map(() => reservePlatformUsage(sql,pool)))
     expect(accepted.filter(Boolean)).toHaveLength(1)
-    expect(await reservePlatformUsage(sql,randomUUID(),pool)).toBe(false)
+    expect(await reservePlatformUsage(sql,pool)).toBe(false)
     await db.query("update fathom_app.platform_model_usage set day_key=day_key-1,minute_key=now()-interval '2 minutes' where provider='kitani'")
-    expect(await reservePlatformUsage(sql,bob,pool)).toBe(true)
-    const rows = (await db.query("select day_count,minute_count,users from fathom_app.platform_model_usage where provider='kitani'")).rows
-    expect(rows[0]).toEqual({day_count:1,minute_count:1,users:{[bob]:1}})
+    expect(await reservePlatformUsage(sql,pool)).toBe(true)
+    const rows = (await db.query("select day_count,minute_count from fathom_app.platform_model_usage where provider='kitani'")).rows
+    expect(rows[0]).toEqual({day_count:1,minute_count:1})
     // A deployment with no migration/table must stop before inference.
     await db.query('alter table fathom_app.platform_model_usage rename to platform_model_usage_hidden')
     try {

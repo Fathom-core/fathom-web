@@ -4,9 +4,9 @@ import { identify, providers } from '../../shared/providers.mjs'
 import { accountRequest, useAccount } from './account'
 import './providers.css'
 
-type Model = { id: string; ref: string; name: string; capabilities: string[]; context: string; focus?: string[]; group?: { members: string[] }; platform?: { daily: number; sharedDaily: number } }
+type Model = { id: string; ref: string; name: string; capabilities: string[]; context: string; focus?: string[]; group?: { members: string[] }; legacy?: boolean; platform?: { sharedDaily: number; sharedMinute: number } }
 type Connection = { id: string; provider: string; mask: string; endpoint: string; models: Model[]; checkedAt: string }
-type Catalog = { platformModels?: {provider: string; model: Model}[]; connections: Connection[]; favoriteModels: string[]; defaultModel: string }
+type Catalog = { legacyModels?: {provider: string; model: Model; mask: string}[]; platformModels?: {provider: string; model: Model}[]; connections: Connection[]; favoriteModels: string[]; defaultModel: string }
 const empty: Catalog = { connections: [], favoriteModels: [], defaultModel: '' }
 
 export function useProviders() {
@@ -39,19 +39,25 @@ export function useProviders() {
     void run()
     return () => { current.current++ }
   }, [run])
-  const catalogModels = useMemo(() => {
+  const {catalogModels, legacyModels} = useMemo(() => {
     const option = (m: Model, providerId: string, mask: string) => ({
       id: m.ref, name: m.name, provider: (providers[providerId] || providerId) + ' ' + mask,
       providerLabel: m.platform ? 'Fathom free · ' + (providers[providerId] || providerId)
         : ({gemini:'Google',evomap:'EvoMap',evomap_gateway:'EvoMap',freeai:'FreeAI',custom:'Custom API'} as Record<string,string>)[providerId] || providers[providerId] || providerId,
-      category: m.id, group: m.group, platform: m.platform, providerId, capabilities: m.capabilities, context: m.context,
+      category: m.id, group: m.group, platform: m.platform, legacy: m.legacy, providerId, capabilities: m.capabilities, context: m.context,
       ...describeModel(m, providerId),
     })
-    return [...catalog.connections.flatMap(c => c.models.map(m => option(m, c.provider, c.mask))),
-      ...(catalog.platformModels || []).map(c => option(c.model, c.provider, '· Fathom free'))]
+    return {
+      // Do not offer legacy or pre-upgrade personal alias rows as choices.
+      catalogModels: [...catalog.connections.flatMap(c => c.models.filter(m => !m.group && !m.legacy && !m.id.startsWith('fathom-group/')).map(m => option(m, c.provider, c.mask))),
+        ...(catalog.platformModels || []).map(c => option(c.model, c.provider, '· Fathom free'))],
+      legacyModels: (catalog.legacyModels || []).map(c => option(c.model, c.provider, c.mask)),
+    }
   }, [catalog])
   const models = useMemo(() => catalogModels.filter(m => m.available), [catalogModels])
-  return { ...catalog, defaultModel: chooseDefault(models, catalog.defaultModel, catalog.favoriteModels), models, catalogModels, run, error, busy, signedIn: !!user }
+  // Respect a saved default even if retired or currently unavailable: choosing
+  // an arbitrary personal/paid provider instead could surprise the user.
+  return { ...catalog, defaultModel: catalog.defaultModel || chooseDefault(models, '', catalog.favoriteModels), models, catalogModels, legacyModels, run, error, busy, signedIn: !!user }
 }
 
 type Engine = ReturnType<typeof useProviders>

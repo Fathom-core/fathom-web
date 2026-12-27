@@ -9,9 +9,9 @@ const pools = {
       'qwen/qwen4-35b-a3b-uncensored',
       'qwen/qwen4-35b-a3b-abliterated',
       'qwen/qwen3.8-27b-uncensored',
-    ], daily: 190, minute: 10, perUser: 5,
+    ], daily: 190, minute: 10,
   },
-  malibu: { name: 'Malibu AI', ids: ['glm-5.3-flash-free'], daily: 20, minute: 2, perUser: 2 },
+  malibu: { name: 'Malibu AI', ids: ['glm-5.3-flash-free'], daily: 20, minute: 2 },
 }
 const refFor = provider => createHash('sha256').update('fathom/platform-free/v1/' + provider).digest('base64url')
 const caps = ['Input: text', 'Output: text', 'No image input', 'No image generation', 'No tools']
@@ -46,7 +46,7 @@ export function createPlatformModels({ env = process.env, load = discoverPlatfor
     const pool = pools[provider]
     const group = { id: 'fathom-platform/' + provider, ref: refFor(provider), name: pool.name,
       capabilities: caps, context: '16384 context tokens', group: { members: ids },
-      platform: { daily: pool.perUser, sharedDaily: pool.daily } }
+      platform: { sharedDaily: pool.daily, sharedMinute: pool.minute } }
     return { key, ids, group }
   }
   return {
@@ -75,30 +75,25 @@ export function createPlatformModels({ env = process.env, load = discoverPlatfor
       }, credential: () => {
         if (configFor(env, provider) !== ready.key) throw new Error('Platform model disabled')
         return ready.key
-      }, platform: { provider, daily: pool.daily, minute: pool.minute, perUser: pool.perUser } }
+      }, platform: { provider, daily: pool.daily, minute: pool.minute } }
     },
   }
 }
 export const platformModels = createPlatformModels()
 
 // One PostgreSQL row per provider, shared by every Render worker and account.
-// The upsert locks the row and checks/increments all counters in one statement.
-// UTC days; fixed minute window half Kitani's documented rolling rate.
-export async function reservePlatformUsage(sql, user, pool) {
+// The upsert locks the row and checks/increments both global counters in one
+// statement. There is no individual daily ceiling; provider quotas still apply.
+export async function reservePlatformUsage(sql, pool) {
   const rows = await sql`INSERT INTO fathom_app.platform_model_usage AS usage
-    (provider, day_key, day_count, minute_key, minute_count, users)
-    VALUES (${pool.provider}, (now() AT TIME ZONE 'UTC')::date, 1, date_trunc('minute', now()), 1,
-      jsonb_build_object(${user}::text, 1))
+    (provider, day_key, day_count, minute_key, minute_count)
+    VALUES (${pool.provider}, (now() AT TIME ZONE 'UTC')::date, 1, date_trunc('minute', now()), 1)
     ON CONFLICT (provider) DO UPDATE SET
       day_key=EXCLUDED.day_key,
       minute_key=EXCLUDED.minute_key,
       day_count=CASE WHEN usage.day_key=EXCLUDED.day_key THEN usage.day_count+1 ELSE 1 END,
-      minute_count=CASE WHEN usage.minute_key=EXCLUDED.minute_key THEN usage.minute_count+1 ELSE 1 END,
-      users=CASE WHEN usage.day_key=EXCLUDED.day_key
-        THEN jsonb_set(usage.users, ARRAY[${user}::text], to_jsonb(COALESCE((usage.users->>${user}::text)::integer,0)+1))
-        ELSE EXCLUDED.users END
-    WHERE (usage.day_key<>EXCLUDED.day_key OR (usage.day_count<${pool.daily}
-      AND COALESCE((usage.users->>${user}::text)::integer,0)<${pool.perUser}))
+      minute_count=CASE WHEN usage.minute_key=EXCLUDED.minute_key THEN usage.minute_count+1 ELSE 1 END
+    WHERE (usage.day_key<>EXCLUDED.day_key OR usage.day_count<${pool.daily})
       AND (usage.minute_key<>EXCLUDED.minute_key OR usage.minute_count<${pool.minute})
     RETURNING provider`
   return rows.length === 1

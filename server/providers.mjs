@@ -3,7 +3,7 @@ import { Router } from 'express'
 import { z } from 'zod'
 import { providers } from '../shared/providers.mjs'
 import { baseFor, discover, ProviderError } from './discovery.mjs'
-import { catalogModels } from './model-groups.mjs'
+import { legacyModelGroup } from './model-groups.mjs'
 import { platformModels } from './platform-models.mjs'
 
 const key = z.string().trim().min(8).max(2048).regex(/^[!-~]+$/)
@@ -48,11 +48,16 @@ export function unseal(user, c) {
 
 // Explicit output projection. Never spread stored connection objects into a response.
 function present({ connections, defaultModel, favoriteModels }, platformCatalog) {
+  const legacyModels = connections.flatMap(c => {
+    const model = legacyModelGroup(c)
+    return model ? [{provider: c.provider, model, mask: c.mask}] : []
+  })
   return {
     defaultModel, favoriteModels,
+    ...(legacyModels.length ? { legacyModels } : {}),
     ...(platformCatalog.length ? { platformModels: platformCatalog } : {}),
     connections: connections.map(c => ({ id: c.id, provider: c.provider, endpoint: c.endpoint,
-      mask: c.mask, models: catalogModels(c), checkedAt: c.checkedAt })),
+      mask: c.mask, models: c.models, checkedAt: c.checkedAt })),
   }
 }
 
@@ -60,7 +65,8 @@ async function apply(user, registry, input, load, platformCatalog, platform) {
   const { connections } = registry
   const { action } = input
   if (action === 'default' || action === 'favorite') {
-    if (input.model && !connections.some(c => catalogModels(c).some(m => m.ref === input.model)) &&
+    const removeOldFavorite = action === 'favorite' && !input.enabled && registry.favoriteModels.includes(input.model)
+    if (input.model && !removeOldFavorite && !connections.some(c => c.models.some(m => m.ref === input.model)) &&
         !platformCatalog.some(c => c.model.ref === input.model))
       throw new ProviderError('Model unavailable. Reload your connections.')
     if (action === 'default') registry.defaultModel = input.model
@@ -97,7 +103,7 @@ async function apply(user, registry, input, load, platformCatalog, platform) {
     }))
     c.checkedAt = new Date().toISOString()
   }
-  const refs = new Set(connections.flatMap(row => catalogModels(row).map(m => m.ref)))
+  const refs = new Set(connections.flatMap(row => [...row.models.map(m => m.ref), legacyModelGroup(row)?.ref].filter(Boolean)))
   registry.favoriteModels = registry.favoriteModels.filter(ref => refs.has(ref) || platform.known(ref))
   if (!refs.has(registry.defaultModel) && !platform.known(registry.defaultModel)) registry.defaultModel = ''
 }
