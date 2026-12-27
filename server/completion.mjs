@@ -3,7 +3,7 @@ import { collectCalls, explicitSearch, nativeResults, nativeTools, webInstructio
 import { request } from 'node:https'
 import { baseFor, resolvePublic } from './discovery.mjs'
 import { unseal } from './providers.mjs'
-import { resolveGroup } from './model-groups.mjs'
+import { legacyModelGroup } from './model-groups.mjs'
 import { imageOperations, canChat, toolSupport, visionSupport } from '../shared/chat-models.mjs'
 
 // Load once from the backend deployment. Never derive this from a chat or summary.
@@ -39,10 +39,9 @@ export async function routeModel(sql, user, ref, operation, options) {
     FROM fathom_app.provider_accounts p LEFT JOIN fathom_app.user_preferences u ON u.user_id = p.user_id
     WHERE p.user_id = ${user}`
   for (const connection of row?.registry.connections ?? []) {
-    const group = resolveGroup(connection, ref, options)
-    const model = group ? group.model : connection.models.find(m => m.ref === ref)
-    if (group && operation) throw new ChatError('Choose a dedicated image generation model.')
-    if (group && !model) throw new ChatError('No model in this group supports the requested attachments or web tools.')
+    if (legacyModelGroup(connection)?.ref === ref)
+      throw new ChatError('Personal model groups are retired. Choose an individual model from your provider before sending.')
+    const model = connection.models.find(m => m.ref === ref)
     if (!model) continue
     const { provider, endpoint } = connection
     if (operation && !imageOperations(model, provider)[operation])
@@ -51,7 +50,7 @@ export async function routeModel(sql, user, ref, operation, options) {
       throw new ChatError('Venice inference is unavailable. Check your balance or key spending limit, then refresh models.')
     if (!operation && !canChat(model, provider))
       throw new ChatError('This model does not support text chat. Choose a text model.')
-    return { provider, base: baseFor(provider, endpoint), model, group: group?.group, instructions: row.instructions || '',
+    return { provider, base: baseFor(provider, endpoint), model, instructions: row.instructions || '',
       credential: () => unseal(user, connection) }
   }
   throw new ChatError('Model unavailable. Check your provider connection and select a model.')
