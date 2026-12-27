@@ -217,3 +217,33 @@ it('verifies Venice keys separately from the public catalog without inference or
     : { status: 200, body: { data: [fixture] } })
   expect(unfunded[0].capabilities).toContain('No inference access')
 })
+
+it('discovers Malibu authenticated text routes and excludes media and offline models', async () => {
+  const send = vi.fn(async (url, headers) => {
+    expect(url.href).toBe('https://api.malibu.tech/v1/models')
+    if (headers.Authorization !== 'Bearer ' + first) return { status: 401 }
+    return { status: 200, body: { data: [
+      { id: 'demo-chat', max_context_tokens: 200000, provider_count: 1, capabilities: { tool_calling: true } },
+      { id: 'demo-video', modality: 'video' },
+      { id: 'demo-offline', provider_count: 0 },
+    ] } }
+  })
+  const models = await discover('malibu', '', first, send)
+  expect(models).toHaveLength(1)
+  expect(models[0]).toMatchObject({ id: 'demo-chat', context: '200000 context tokens' })
+  expect(models[0].capabilities).toContain('Tool use')
+  expect(send).toHaveBeenCalledTimes(2)
+  await expect(discover('malibu', '', first, async () => ({ status: 200 }))).rejects.toThrow('must reject invalid')
+})
+it('labels Kitani public catalog as unverified and never calls metered inference on connect', async () => {
+  const send = vi.fn(async (url, headers) => {
+    expect(url.href).toBe('https://api.kitani.ai/v1/models')
+    expect(headers.Authorization).toBe('Bearer ' + first)
+    return { status: 200, body: { data: [{ id: 'demo-chat', capabilities: ['reasoning','tool_calling'] }, { id: 'demo-image', modality: 'image' }] } }
+  })
+  const models = await discover('kitani', '', first, send)
+  expect(models).toHaveLength(1)
+  expect(models[0].capabilities).toContain('Catalog only; key not verified')
+  expect(send).toHaveBeenCalledTimes(1)
+  await expect(discover('kitani', '', first, async () => ({ status: 401 }))).rejects.toThrow('Access denied')
+})

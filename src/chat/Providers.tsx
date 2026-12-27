@@ -83,7 +83,7 @@ export function ProviderSettings({ engine }: { engine: Engine }) {
         const ok = await run(replace ? { action: 'replace', id: replace.id, key }
           : { action: 'connect', provider, key, ...(endpoint ? { endpoint: String(endpoint).trim() } : {}) })
         if (ok) {
-          setNotice(replace ? 'Key replaced and models refreshed.' : 'Provider connected.')
+          setNotice(provider === 'kitani' ? 'Catalog loaded. Kitani validates the key on your first chat request.' : replace ? 'Key replaced and models refreshed.' : 'Provider connected.')
           setReplace(undefined)
           choose('')
         }
@@ -119,6 +119,7 @@ export function ProviderSettings({ engine }: { engine: Engine }) {
           <input required type="url" name="endpoint" maxLength={300} placeholder="https://api.example.com/v1" />
           Only use a trusted service. It will receive this key.
         </label>}
+        {['malibu', 'kitani'].includes(provider) && <small>Free quotas have limits. Provider routes may be billed outside the free allowance and community operators may process prompts. Do not send confidential information. Check your provider's balance and limits.</small>}
         <div className="fc-inline-actions">
           <button className="fc-button" disabled={busy || !provider || !hasKey}>{busy ? 'Working…' : replace ? 'Save replacement' : 'Connect provider'}</button>
           {replace && <button type="button" disabled={busy} onClick={() => { clearKey(); setReplace(undefined) }}>Cancel</button>}
@@ -130,7 +131,8 @@ export function ProviderSettings({ engine }: { engine: Engine }) {
         <strong>{providers[c.provider]} · {c.mask}</strong>
         {c.endpoint && <small>{c.endpoint}</small>}
         {c.provider === 'venice' && c.models.some(m => m.capabilities.includes('No inference access')) && <small>Key verified. Venice reports no inference access. Check balance or key limit, then reconnect.</small>}
-        <small>{c.models.length} models · Last verified {new Date(c.checkedAt).toLocaleString()}</small>
+        {c.provider === 'kitani' && <small>Public catalog loaded. The API key is checked only when you send a chat.</small>}
+        <small>{c.models.length} models · {c.provider === 'kitani' ? 'Catalog refreshed' : 'Last verified'} {new Date(c.checkedAt).toLocaleString()}</small>
         <div className="fc-inline-actions">
           {remove === c.id ? <>
             <button disabled={busy} onClick={async () => {
