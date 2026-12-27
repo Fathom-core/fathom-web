@@ -147,7 +147,25 @@
 .fv-wave { gap:2px; height:32px; justify-content:center; flex:1; min-width:42px }
 .fv-wave i { background:currentColor; height:3px; width:3px; border-radius:5px; transition:height 65ms linear }
 .fv-orb .fv-wave { position:absolute; color:white; max-width:60%; filter:drop-shadow(0 1px 3px #36146299) }
-.fv-recording { padding:7px 12px; border-radius:16px; color:var(--fc-accent); background:var(--fc-raised); margin-bottom:6px; font-size:13px; flex-wrap:wrap }
-.fv-recording button { min-height:38px; color:var(--fc-text) }
-@media(max-width:480px){.fv-recording .fv-wave{order:-1;flex-basis:100%}.fv-recording{justify-content:space-between}}
-@media(prefers-reduced-motion:reduce){.fv-wave i{transition:none}}
+.fv-composer-hidden {display:none!important}
+.fv-recording.fc-composer {display:flex;flex-direction:column;align-items:stretch;gap:12px;padding:15px;border-radius:24px;color:var(--fc-text);margin:0 0 6px}
+.fv-transcript {line-height:1.6;min-height:72px;max-height:170px;overflow:auto;font-size:15px;white-space:pre-wrap;overflow-wrap:anywhere}
+.fv-interim {color:var(--fc-muted);opacity:.72}
+.fv-recording-row {display:flex;align-items:center;gap:9px;min-width:0;width:100%}
+.fv-recording-row button {display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:50%;color:var(--fc-text)}
+.fv-recording-row button:disabled {opacity:.4}
+.fv-recording-row .fv-record-send {background:var(--fc-text);color:var(--fc-raised)}
+.fv-record-time {font-size:11px;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--fc-muted)}
+.fv-recording .fv-wave {color:var(--fc-text);flex:1;min-width:0;overflow:hidden}
+.fv-recording[data-listening=true][data-native=true] .fv-wave i {height:15px;animation:fv-listen 1.05s ease-in-out infinite alternate;transform-origin:center}
+.fv-recording[data-listening=true][data-native=true] .fv-wave i:nth-child(3n) {animation-delay:-.3s}
+.fv-recording[data-listening=true][data-native=true] .fv-wave i:nth-child(4n) {animation-delay:-.65s}
+.fv-recording[data-listening=true][data-native=true] .fv-wave i:nth-child(5n) {animation-delay:-.85s}
+@keyframes fv-listen {from{transform:scaleY(.25)} to{transform:scaleY(1.5)}}
+@media(max-width:480px){.fv-recording.fc-composer{padding:12px}.fv-recording-row{gap:5px}.fv-recording-row button{width:36px;height:36px}.fv-recording .fv-wave{gap:2px}.fv-recording .fv-wave i{width:2px;flex-shrink:1}}
+@media(prefers-reduced-motion:reduce){.fv-wave i{transition:none!important;animation:none!important}}
+
+.fv-panel[data-native=true][data-phase=listening] .fv-wave i {height:15px;animation:fv-listen 1.05s ease-in-out infinite alternate}
+.fv-panel[data-native=true][data-phase=listening] .fv-wave i:nth-child(3n){animation-delay:-.3s}
+.fv-panel[data-native=true][data-phase=listening] .fv-wave i:nth-child(4n){animation-delay:-.65s}
+.fv-panel[data-native=true][data-phase=listening] .fv-wave i:nth-child(5n){animation-delay:-.85s}
