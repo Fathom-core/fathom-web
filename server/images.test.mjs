@@ -85,3 +85,19 @@ it('sends CLōD one-image OpenAI-compatible generation and edit requests with st
   expect(Buffer.from(await form.get('image').arrayBuffer())).toEqual(bytes)
   expect(send).toHaveBeenCalledTimes(2)
 })
+
+
+it('accepts verified CLōD image response model identity and rejects other or unverified fallbacks', async () => {
+  const clod = {...route,provider:'clod',base:'https://api.clod.io/v1',model:{id:'clod/paint'}}
+  for (const [header, model, allowed] of [
+    ['clod/paint',undefined,true], ['false','clod/paint',true], ['0','clod/paint',true],
+    ['false',undefined,false], ['clod/paid','clod/paint',false], ['unknown','clod/paint',false],
+    ['clod/paint','clod/paid',false], [undefined,'clod/paid',false], [undefined,undefined,true],
+  ]) {
+    const send = vi.fn(async()=>Object.assign(respond({model,data:[{b64_json:data}]}),{headers:{'x-clod-fallback':header}}))
+    const result = requestImage(clod,'sky',null,signal,send)
+    if (allowed) expect(await result).toEqual(source)
+    else await expect(result).rejects.toThrow('provider-side fallback')
+    expect(send).toHaveBeenCalledTimes(1)
+  }
+})

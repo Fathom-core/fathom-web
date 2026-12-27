@@ -1,6 +1,6 @@
 import { AwsClient } from 'aws4fetch'
 import sharp from 'sharp'
-import { ChatError, postBytes } from './completion.mjs'
+import { ChatError, postBytes, clodResponseIdentity } from './completion.mjs'
 
 const limit = 16 * 1024 * 1024
 const storageError = () => new ChatError('Private image storage unavailable. Check the bucket and database configuration.', 503)
@@ -93,14 +93,17 @@ export async function requestImage(route, prompt, source, signal, send = postByt
       : [404, 405].includes(status) ? 'Image endpoint unavailable on this connection.'
       : 'Image request failed (HTTP ' + status + '). Check model, prompt and reference.')
   }
-  if (clod && response.headers?.['x-clod-fallback']) {
-    response.destroy()
-    throw new ChatError('CLōD reported a provider-side fallback. Disable project fallback routing before retrying.')
+  let identity
+  if (clod) {
+    try { identity = clodResponseIdentity(response.headers, model) }
+    catch (error) { response.destroy(); throw error }
   }
   const raw = await bounded(response, 24 * 1024 * 1024)
   let result
   try { result = JSON.parse(raw.toString()) }
   catch { throw new ChatError('The image endpoint returned an invalid response.') }
+  identity?.check(result.model)
+  identity?.requireVerified()
   const data = google ? result.candidates?.[0]?.content?.parts?.find(p => !p.thought && p.inlineData?.data)?.inlineData.data
     : result.data?.[0]?.b64_json
   if (typeof data !== 'string') throw new ChatError('No image returned. Check content restrictions and inline image support.')

@@ -93,7 +93,10 @@ are listed as unavailable for current chat/image workflows.
 
 Fathom never sends an alternative model or retries a denial. CLōD project
 routing may be configured to select fallback models independently; Fathom
-rejects a response with the provider's fallback header. Disable such routing
+rejects responses identifying a different or unknown fallback model. The
+header may explicitly identify the requested model, which is accepted. A
+false-like header (false, 0, none, null) requires matching response model
+metadata; contradictory model metadata is rejected. Disable such routing
 and use the sandbox key before testing free-only usage. CLōD may retain
 generated media and prompt data according to its project settings:
 [privacy documentation](https://app.clod.io/docs/privacy-and-retention).
