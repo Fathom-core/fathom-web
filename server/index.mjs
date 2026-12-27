@@ -63,13 +63,13 @@ async function documentReadiness() {
     return check?.ready === true;
   } catch { return false; }
 }
-app.get('/api/config', (_req, res) => res.json({ authUrl: authUrl.href, authEnabled: true, phase: 6, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, malibuLatencyTuning: true, modelGroups: false, personalModelGroups: false }));
+app.get('/api/config', (_req, res) => res.json({ authUrl: authUrl.href, authEnabled: true, phase: 6, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, clodProvider: true, malibuLatencyTuning: true, modelGroups: false, personalModelGroups: false }));
 app.get('/api/health', async (_req, res) => {
   try {
     await sql`select 1 from fathom_app.user_preferences limit 1`;
     const documentsReady = await documentReadiness();
     const ready = process.env.DOCUMENT_RUNTIME_REQUIRED !== '1' || documentsReady;
-    res.status(ready ? 200 : 503).json({ status: ready ? 'ok' : 'unavailable', database: true, documentsReady, phase: 6, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, malibuLatencyTuning: true, modelGroups: false, personalModelGroups: false }); }
+    res.status(ready ? 200 : 503).json({ status: ready ? 'ok' : 'unavailable', database: true, documentsReady, phase: 6, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, clodProvider: true, malibuLatencyTuning: true, modelGroups: false, personalModelGroups: false }); }
   catch { res.status(503).json({ status: 'unavailable', database: false }); }
 });
 app.use('/api/documents', requireAccount, documentRouter(sql));
