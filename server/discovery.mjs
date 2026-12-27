@@ -46,11 +46,27 @@ export async function resolvePublic(host, resolve = lookup) {
   return addresses.find(a => a.family === 4) || addresses[0]
 }
 
+// DNS is part of the request deadline, including a resolver that never returns.
+export async function resolvePublicWithSignal(host, signal, resolve = lookup) {
+  if (!signal) return resolvePublic(host, resolve)
+  signal.throwIfAborted()
+  let onAbort
+  const aborted = new Promise((_, reject) => {
+    onAbort = () => reject(signal.reason)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+  try {
+    const result = await Promise.race([resolvePublic(host, resolve), aborted])
+    signal.throwIfAborted()
+    return result
+  } finally { signal.removeEventListener('abort', onAbort) }
+}
+
 // Pin the checked address for this socket. TLS verification and Host still use
 // the original hostname. No pooling, redirects or proxy forwarding. Only
 // EvoMap auth failures get a bounded, privately parsed error body.
 async function request(url, headers, signal) {
-  const { address, family } = await resolvePublic(url.hostname)
+  const { address, family } = await resolvePublicWithSignal(url.hostname, signal)
   return new Promise((resolve, reject) => {
     const req = get(url, {
       headers, agent: false, signal, family, autoSelectFamily: false,

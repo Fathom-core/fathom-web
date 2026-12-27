@@ -191,97 +191,110 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
   router.post('/:id/turn', async (req, res) => {
     const input = read(req.body, turn)
     const user = req.accountId, id = req.params.id
-    const action = input.action
-    if (action.type === 'image') {
-      if (input.web || (action.reference && action.referenceId)) throw new ChatError('Use one reference and disable Web for images.')
-      input.operation = action.reference || action.referenceId ? 'edit' : 'generate'
-    }
-    if (!input.revision && !input.operation && action.type !== 'send') throw conflict()
-    const chat = input.revision ? await current(req, input.revision) : {
-      id, title: [...input.action.text].slice(0, 55).join('') || 'Image attachment', messages: [], projectId: input.projectId,
-      reasoning: input.reasoning ?? 'Balanced', tools: [], pinned: false, archived: false,
-    }
-    if (input.reasoning) chat.reasoning = input.reasoning
-    const target = action.type === 'regenerate' ? chat.messages.at(-2)
-      : action.type === 'edit' ? chat.messages.find(m => m.id === action.messageId && m.role === 'user') : null
-    const route = await routeModel(sql, user, input.model, input.operation, {
-      images: !!(action.images ?? target?.attachments)?.length, web: input.web, requestId: input.requestId,
-    })
-    route.reasoning = chat.reasoning
-    const previous = action.type === 'edit' ? chat.messages.slice() : []
-    const controller = new AbortController()
-    res.once('close', () => controller.abort())
-    if (res.destroyed) return
-    const store = input.operation && storage()
-    const source = store && await prepareImageJob(sql, store, user, id, action, AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]))
-    const reply = prepare(chat, input)
-    if (route.group) reply.resolvedModel = route.model.id
-    if (input.web) {
-      if (!searchEndpoint()) throw new ChatError('Web access is not configured on this server.')
-      if (toolSupport(route.model, route.provider) === 'no') throw new ChatError('This model does not support native web tools.')
-      route.web = webFactory(chat.messages.at(-2).text)
-    }
-    if (!input.operation) await ground(sql, user, chat, input, route, reply)
-    const context = !input.operation && contextFor(route, chat.messages.slice(0, -1))
-    if (context.truncated) reply.truncated = true
     const key = [user, id, input.requestId].join(':')
-    if (res.destroyed) return
-    await reserve(sql, user, chat, input)
-    if (action.type === 'edit') void discard(user, id, previous.slice(chat.messages.length - 2))
+    if (active.has(key)) throw conflict()
+    const controller = new AbortController()
     active.set(key, controller)
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120000)])
-    const emit = event => {
-      if (!res.destroyed) res.write(JSON.stringify(event) + '\n')
+    const onClose = () => controller.abort()
+    res.once('close', onClose)
+    const ensureActive = () => {
+      if (controller.signal.aborted) throw new ChatError('Request was stopped before generation.', 409)
     }
-    res.set({ 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' })
-    emit({ chat })
-    let checkpoint = Date.now(), outputBytes = 0
-    const heartbeat = setInterval(() => emit({ ping: true }), 8000)
     try {
-      signal.throwIfAborted()
-      if (route.web && !await webAllowance(sql, user)) throw new ChatError('Hourly web limit reached. Turn off Web or try again next hour.')
-      signal.throwIfAborted()
-      if (input.operation) {
-        const result = await render(route, action.text, source, signal)
-        signal.throwIfAborted()
-        emit({ savingImage: true })
-        await saveImage(sql, store, user, id, reply, result, signal)
-      } else for await (const delta of generate(route, context, signal)) {
-        signal.throwIfAborted()
-        if (typeof delta === 'string') {
-          outputBytes += Buffer.byteLength(JSON.stringify(delta)) - 2
-          if (outputBytes > (route.web ? 160000 : 210000)) throw new ChatError('Response reached the text size limit.')
-          reply.text += delta
-          emit({ delta })
-        } else {
-          if (!route.web || Buffer.byteLength(JSON.stringify(delta)) > 48000) throw new ChatError('Web activity limit reached.')
-          reply.activity = delta.activity
-          reply.citations = delta.citations
-          emit({ web: delta })
-        }
-        if (typeof delta !== 'string' || Date.now() - checkpoint > 2000) {
-          const rows = await sql`UPDATE fathom_app.conversations SET document=${serialize(chat)}::jsonb
-            WHERE user_id=${user} AND id=${id} AND active_request=${reply.id} RETURNING id`
-          if (!rows.length) { controller.abort(); break }
-          checkpoint = Date.now()
-        }
+      ensureActive()
+      const action = input.action
+      if (action.type === 'image') {
+        if (input.web || (action.reference && action.referenceId)) throw new ChatError('Use one reference and disable Web for images.')
+        input.operation = action.reference || action.referenceId ? 'edit' : 'generate'
       }
-      signal.throwIfAborted()
-      delete reply.state
-    } catch (error) {
-      if (reply.imageId) { void discard(user, id, [reply]); delete reply.imageId }
-      reply.state = controller.signal.aborted ? 'stopped' : 'error'
-      for (const step of reply.activity ?? []) if (step.status === 'running') step.status = reply.state === 'stopped' ? 'stopped' : 'failed'
-      if (reply.state === 'error') reply.error = signal.aborted ? (route.provider === 'malibu' ? 'Malibu did not finish within two minutes. Try Fast reasoning or a shorter request.' : 'The provider timed out. Retry manually.') : error instanceof ChatError ? error.message : input.operation ? 'Image service interrupted. Check provider usage before retrying.' : expired
+      if (!input.revision && !input.operation && action.type !== 'send') throw conflict()
+      const chat = input.revision ? await current(req, input.revision) : {
+        id, title: [...input.action.text].slice(0, 55).join('') || 'Image attachment', messages: [], projectId: input.projectId,
+        reasoning: input.reasoning ?? 'Balanced', tools: [], pinned: false, archived: false,
+      }
+      ensureActive()
+      if (input.reasoning) chat.reasoning = input.reasoning
+      const target = action.type === 'regenerate' ? chat.messages.at(-2)
+        : action.type === 'edit' ? chat.messages.find(m => m.id === action.messageId && m.role === 'user') : null
+      const route = await routeModel(sql, user, input.model, input.operation, {
+        images: !!(action.images ?? target?.attachments)?.length, web: input.web, requestId: input.requestId,
+      })
+      route.reasoning = chat.reasoning
+      const previous = action.type === 'edit' ? chat.messages.slice() : []
+      ensureActive()
+      if (res.destroyed) return
+      const store = input.operation && storage()
+      const source = store && await prepareImageJob(sql, store, user, id, action, AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]))
+      const reply = prepare(chat, input)
+      if (route.group) reply.resolvedModel = route.model.id
+      if (input.web) {
+        if (!searchEndpoint()) throw new ChatError('Web access is not configured on this server.')
+        if (toolSupport(route.model, route.provider) === 'no') throw new ChatError('This model does not support native web tools.')
+        route.web = webFactory(chat.messages.at(-2).text)
+      }
+      if (!input.operation) await ground(sql, user, chat, input, route, reply)
+      const context = !input.operation && contextFor(route, chat.messages.slice(0, -1))
+      if (context.truncated) reply.truncated = true
+      ensureActive()
+      if (res.destroyed) return
+      await reserve(sql, user, chat, input)
+      if (action.type === 'edit') void discard(user, id, previous.slice(chat.messages.length - 2))
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120000)])
+      const emit = event => {
+        if (!res.destroyed) res.write(JSON.stringify(event) + '\n')
+      }
+      res.set({ 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' })
+      emit({ chat })
+      let checkpoint = Date.now(), outputBytes = 0
+      const heartbeat = setInterval(() => emit({ ping: true }), 8000)
+      try {
+        signal.throwIfAborted()
+        if (route.web && !await webAllowance(sql, user)) throw new ChatError('Hourly web limit reached. Turn off Web or try again next hour.')
+        signal.throwIfAborted()
+        if (input.operation) {
+          const result = await render(route, action.text, source, signal)
+          signal.throwIfAborted()
+          emit({ savingImage: true })
+          await saveImage(sql, store, user, id, reply, result, signal)
+        } else for await (const delta of generate(route, context, signal)) {
+          signal.throwIfAborted()
+          if (typeof delta === 'string') {
+            outputBytes += Buffer.byteLength(JSON.stringify(delta)) - 2
+            if (outputBytes > (route.web ? 160000 : 210000)) throw new ChatError('Response reached the text size limit.')
+            reply.text += delta
+            emit({ delta })
+          } else {
+            if (!route.web || Buffer.byteLength(JSON.stringify(delta)) > 48000) throw new ChatError('Web activity limit reached.')
+            reply.activity = delta.activity
+            reply.citations = delta.citations
+            emit({ web: delta })
+          }
+          if (typeof delta !== 'string' || Date.now() - checkpoint > 2000) {
+            const rows = await sql`UPDATE fathom_app.conversations SET document=${serialize(chat)}::jsonb
+              WHERE user_id=${user} AND id=${id} AND active_request=${reply.id} RETURNING id`
+            if (!rows.length) { controller.abort(); break }
+            checkpoint = Date.now()
+          }
+        }
+        signal.throwIfAborted()
+        delete reply.state
+      } catch (error) {
+        if (reply.imageId) { void discard(user, id, [reply]); delete reply.imageId }
+        reply.state = controller.signal.aborted ? 'stopped' : 'error'
+        for (const step of reply.activity ?? []) if (step.status === 'running') step.status = reply.state === 'stopped' ? 'stopped' : 'failed'
+        if (reply.state === 'error') reply.error = signal.aborted ? (route.provider === 'malibu' ? 'Malibu did not finish within two minutes. Try Fast reasoning or a shorter request.' : 'The provider timed out. Retry manually.') : error instanceof ChatError ? error.message : input.operation ? 'Image service interrupted. Check provider usage before retrying.' : expired
+      } finally {
+        clearInterval(heartbeat)
+      }
+      const saved = await sql`UPDATE fathom_app.conversations SET document=${serialize(chat)}::jsonb,
+        active_request=NULL,lease_until=NULL WHERE user_id=${user} AND id=${id} AND active_request=${reply.id} RETURNING id`
+      if (!saved.length && reply.imageId) void discard(user, id, [reply])
+      if (saved.length) emit({ done: true, reply })
+      res.end()
     } finally {
-      clearInterval(heartbeat)
       active.delete(key)
+      res.off('close', onClose)
     }
-    const saved = await sql`UPDATE fathom_app.conversations SET document=${serialize(chat)}::jsonb,
-      active_request=NULL,lease_until=NULL WHERE user_id=${user} AND id=${id} AND active_request=${reply.id} RETURNING id`
-    if (!saved.length && reply.imageId) void discard(user, id, [reply])
-    if (saved.length) emit({ done: true, reply })
-    res.end()
   })
   router.use((error, _req, res, _next) => {
     if (res.headersSent) return res.end()
