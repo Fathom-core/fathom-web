@@ -83,15 +83,18 @@ export function useVoiceMicrophone() {
           void ctx.resume().catch(() => {})
           let lastVoice = -Infinity
           let wasSpeaking = false
+          let voicedSamples=0
           let smoothed = 0
           const samples = new Uint8Array(meter.fftSize)
           const levels = Array<number>(24).fill(0)
           timer = window.setInterval(() => {
             let amplitude = 0
+            if(muted.current || document.hidden)voicedSamples=0
             if (!muted.current && !document.hidden && ctx.state === 'running') {
               meter.getByteTimeDomainData(samples)
               const rms = Math.sqrt(samples.reduce((sum, n) => sum + ((n - 128) / 128) ** 2, 0) / samples.length)
-              if (rms > 0.025) lastVoice = performance.now()
+              voicedSamples = rms > 0.025 ? voicedSamples+1 : 0
+              if (voicedSamples >= 3) lastVoice = performance.now()
               amplitude = Math.min(1, rms * 5)
             }
             const active = !muted.current && !document.hidden && performance.now() - lastVoice < 350

@@ -558,6 +558,7 @@ function speechBrowser() {
     onresult!:(event:unknown)=>void
     onend!:()=>void
     finish(transcript:string){this.onresult({results:[[{transcript}]]}); this.onend()}
+    interim(transcript:string){this.onresult({results:[Object.assign([{transcript}],{isFinal:false})]})}
   }
   const synth = {getVoices:()=>[],speak:vi.fn(),cancel:vi.fn(),pause:vi.fn(),resume:vi.fn()}
   vi.stubGlobal('SpeechRecognition',Recognition)
@@ -619,5 +620,43 @@ it('loops real chat submissions into one saved conversation, interrupts and rele
   expect(track.stop).not.toHaveBeenCalled()
   expect(getUserMedia).not.toHaveBeenCalled()
   expect(screen.getByText('result')).toBeTruthy()
+  Reflect.deleteProperty(navigator,'mediaDevices')
+})
+
+it('displays live partial text, restarts on engine end and keeps each final segment once',async()=>{
+  const {sessions,getUserMedia}=speechBrowser()
+  const {fetcher}=await signedInChat()
+  const box=screen.getByRole('textbox',{name:'Message Fathom'})
+  fireEvent.change(box,{target:{value:'Existing draft'}})
+  fireEvent.click(screen.getByRole('button',{name:'Dictate message'}))
+  await waitFor(()=>expect(sessions.length).toBe(1))
+  sessions[0].interim('hello')
+  expect(await screen.findByText('hello',{exact:true})).toBeTruthy()
+  sessions[0].interim('hello world')
+  expect(await screen.findByText('hello world',{exact:true})).toBeTruthy()
+  sessions[0].finish('hello world')
+  await waitFor(()=>expect(sessions.length).toBe(2),{timeout:1500})
+  sessions[1].interim('second sentence')
+  expect(await screen.findByText('second sentence',{exact:true})).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'Stop recording'}))
+  expect(await screen.findByDisplayValue('Existing draft hello world Front center')).toBeTruthy()
+  expect(fetcher.mock.calls.some(([url])=>url.endsWith('/turn'))).toBe(false)
+  expect(getUserMedia).not.toHaveBeenCalled()
+  Reflect.deleteProperty(navigator,'mediaDevices')
+})
+
+it('only sends on explicit dictation send and preserves the typed draft',async()=>{
+  const {sessions}=speechBrowser()
+  const {fetcher}=await signedInChat()
+  fireEvent.change(screen.getByRole('textbox',{name:'Message Fathom'}),{target:{value:'Existing draft'}})
+  fireEvent.click(screen.getByRole('button',{name:'Dictate message'}))
+  await waitFor(()=>expect(sessions.length).toBe(1))
+  sessions[0].interim('Front center')
+  await screen.findByText('Front center',{exact:true})
+  expect(fetcher.mock.calls.some(([url])=>url.endsWith('/turn'))).toBe(false)
+  fireEvent.click(screen.getByRole('button',{name:'Send recording'}))
+  await waitFor(()=>expect(fetcher.mock.calls.some(([url])=>url.endsWith('/turn'))).toBe(true))
+  const turn=fetcher.mock.calls.find(([url])=>url.endsWith('/turn'))
+  expect(JSON.parse(String(turn![1].body))).toMatchObject({action:{type:'send',text:'Existing draft Front center'}})
   Reflect.deleteProperty(navigator,'mediaDevices')
 })

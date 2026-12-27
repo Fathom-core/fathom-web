@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { Pause, Play, Square, Volume2, X } from 'lucide-react'
+import { ArrowUp, Pause, Play, Square, Volume2, X } from 'lucide-react'
 import { speechCapability, voices } from '../../shared/speech.mjs'
 import type { CatalogModel } from './Providers'
 import type { Preferences } from './domain'
 import { useVoiceMicrophone } from './useVoiceMicrophone'
-import { capture, playback, problem, recognitionAPI, type SpeechConfig } from './speech'
+import { capture, continuousDictation, playback, problem, recognitionAPI, type SpeechConfig } from './speech'
 
 export function SpeechSettings({settings,models,change}:{settings:Preferences;models:CatalogModel[];change:(values:Partial<Preferences>)=>void}) {
   const [testStatus,setTestStatus] = useState('')
@@ -47,41 +47,59 @@ export function Wave() {
   return <span className="fv-wave" aria-hidden="true">{Array.from({length:24},(_,i)=><i key={i}/>)}</span>
 }
 
-export function Dictation({config,done,cancel,fail}:{config:SpeechConfig;done:(text:string)=>void;cancel:()=>void;fail:(reason:string)=>void}) {
+export function Dictation({config,draft,done,cancel,fail}:{config:SpeechConfig;draft:string;done:(text:string,send:boolean)=>void;cancel:()=>void;fail:(reason:string,text:string)=>void}) {
   const mic = useVoiceMicrophone()
   const current = useRef<ReturnType<typeof capture>|null>(null)
   const [phase,setPhase] = useState('Connecting…')
   const [seconds,setSeconds] = useState(0)
+  const [final,setFinal] = useState('')
+  const [interim,setInterim] = useState('')
+  const finalRef=useRef('')
+  const send=useRef(false)
+  const scroll=useRef<HTMLDivElement>(null)
+  const native=!config.settings.recognition
+  useEffect(()=>{if(scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight},[final,interim])
   useEffect(()=>{
     const controller = new AbortController()
     const hide = ()=>{ if (document.hidden) { controller.abort(); cancel() } }
     document.addEventListener('visibilitychange',hide)
-    const timeout = window.setTimeout(()=>fail('Microphone permission timed out.'),20000)
+    const timeout = window.setTimeout(()=>fail('Microphone permission timed out.',finalRef.current),20000)
     let interval = 0
-    void (config.settings.recognition ? mic.start() : Promise.resolve(null)).then(async stream=>{
+    void (native ? Promise.resolve(null) : mic.start()).then(async stream=>{
       clearTimeout(timeout)
-      if ((config.settings.recognition && !stream) || controller.signal.aborted) return
-      setPhase('Recording')
+      if ((!native && !stream) || controller.signal.aborted) return
+      setPhase('Listening')
       const start = Date.now()
       interval = window.setInterval(()=>setSeconds(Math.floor((Date.now()-start)/1000)),250)
-      current.current = capture(stream,config,controller.signal,()=>{
-        clearInterval(interval)
-        setPhase('Transcribing…')
-        if (config.settings.recognition) mic.stop()
+      current.current = native ? continuousDictation(controller.signal,(confirmed,partial)=>{
+        finalRef.current=confirmed;setFinal(confirmed);setInterim(partial)
+      }) : capture(stream,config,controller.signal,()=>{
+        clearInterval(interval);setPhase('Transcribing…');mic.stop()
       })
       try {
         const text = await current.current.text
-        if (!controller.signal.aborted) done(text)
-      } catch (e) { if (!controller.signal.aborted) fail(problem(e)) }
+        if (!controller.signal.aborted) done(text,send.current)
+      } catch (e) { if (!controller.signal.aborted) fail(problem(e),finalRef.current) }
     })
     return ()=>{ document.removeEventListener('visibilitychange',hide); controller.abort(); clearTimeout(timeout); clearInterval(interval) }
   },[])
-  useEffect(()=>{ if (mic.error) fail(mic.error) },[mic.error])
-  return <div className="fv-recording" ref={mic.canvas}>
-    <span role="status">{phase} {Math.floor(seconds/60)}:{String(seconds%60).padStart(2,'0')}</span>
-    <Wave/>
-    <button disabled={phase!=='Recording'} aria-label="Stop recording" onClick={()=>current.current?.stop()}><Square size={16}/> Stop</button>
-    <button aria-label="Cancel recording" onClick={cancel}><X size={16}/> Cancel</button>
+  useEffect(()=>{ if (mic.error) fail(mic.error,finalRef.current) },[mic.error])
+  const finish=(shouldSend:boolean)=>{
+    if(phase!=='Listening')return
+    send.current=shouldSend;setPhase('Transcribing…');current.current?.stop()
+  }
+  return <div className="fv-recording fc-composer" ref={mic.canvas} data-listening={phase==='Listening'} data-native={native}>
+    <div className="fv-transcript" ref={scroll} role="textbox" aria-label="Live transcript" aria-readonly="true">
+      {draft && <span>{draft} </span>}{final && <span>{final} </span>}{interim && <span className="fv-interim">{interim}</span>}
+      {!draft&&!final&&!interim&&<span className="fv-interim">{phase==='Listening'?(native?'Start speaking…':'Speak now. Transcript appears after you stop.'):phase}</span>}
+    </div>
+    <div className="fv-recording-row">
+      <button type="button" aria-label="Cancel recording" title="Cancel" onClick={cancel}><X size={22}/></button>
+      <Wave/>
+      <span className="fv-record-time" role="status" aria-label={phase}>{Math.floor(seconds/60)}:{String(seconds%60).padStart(2,'0')}</span>
+      <button type="button" disabled={phase!=='Listening'} aria-label="Stop recording" title="Stop and edit" onClick={()=>finish(false)}><Square size={20} fill="currentColor"/></button>
+      <button type="button" className="fv-record-send" disabled={phase!=='Listening'||(native&&!draft.trim()&&!final.trim()&&!interim.trim())} aria-label="Send recording" title="Finish and send" onClick={()=>finish(true)}><ArrowUp size={22}/></button>
+    </div>
   </div>
 }
 
