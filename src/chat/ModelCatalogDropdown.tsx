@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { toolSupport } from '../../shared/chat-models.mjs'
 import { Check } from 'lucide-react'
 import type { CatalogModel } from './Providers'
+import './model-catalog.css'
 
 const supportText = (value: CatalogModel['vision']) => value === 'yes' ? 'Yes' : value === 'no' ? 'No' : 'Unknown'
 type Props = {
