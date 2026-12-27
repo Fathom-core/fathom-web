@@ -17,6 +17,7 @@ Fathom’s public showcase, account-based text chat and Cloud workspace preview.
 | --- | --- |
 | **Showcase** | Explore the Fathom ecosystem and its interactive visuals. |
 | **Chat** | Choose a connected model and resume saved text conversations. |
+| **[Memory](MEMORY.md)** | Save facts across signed-in devices and opt in to relevant text and voice recall. |
 | **[Voice](VOICE_BACKEND_INTEGRATION.md)** | Dictate editable messages, hear replies and talk continuously with a connected chat model. |
 | **[Documents](DOCUMENTS.md)** | Ask questions across private files and inspect cited pages, lines and sheet cells. |
 | **[Images](IMAGES.md)** | Create and edit images in chat using a connected image model and private object storage. |
@@ -36,7 +37,7 @@ production bundle. `npm run preview` serves that bundle on port 4173;
 The development server previews the UI. For real chat, configure the Node server
 as described in [Providers](PROVIDERS.md) and [Phase 3](CHAT.md). Sign in at
 `/app`, connect a provider in Settings and choose a text model. Conversations
-sync through Neon. Projects and explicitly saved local notes stay on the device.
+sync through Neon. Apply [migration 007](MEMORY.md) for account memory. Projects and explicitly saved local notes stay on the device.
 See [Web tools](WEB_TOOLS.md) for the optional search and reading setup.
 
 `/login` and `/signup` connect to managed Neon Auth when served by the configured Node backend. The Vite-only preview remains available without sign-in. See [Phase 1 foundation](FOUNDATION.md) for environment variables, real-server startup and Render deployment.

@@ -154,12 +154,13 @@ export function speechParts(markdown:string, max:number) {
   return grouped
 }
 
-export function playback(text:string, config:SpeechConfig) {
+export function playback(text:string, config:SpeechConfig, privateReply=false) {
   const controller = new AbortController()
   const {signal} = controller
   let paused = false
   let toggle = (_pause:boolean)=>{}
-  const { synthesis, voice, volume } = config.settings
+  const { voice, volume } = config.settings
+  const synthesis = !privateReply && config.settings.synthesis
   async function run() {
     const parts = speechParts(text,synthesis ? 1400 : 210)
     if (!parts.length) throw Error('No readable text.')
@@ -199,9 +200,12 @@ export function playback(text:string, config:SpeechConfig) {
             toggle = pause=>{ if (pause) audio.pause(); else void audio.play().catch(()=>finish('Playback blocked. Enable audio and try Read aloud.')) }
           } else {
             const synth = window.speechSynthesis
+            const local = privateReply ? synth?.getVoices().filter(v => v.localService) : undefined
+            if (privateReply && !local?.length) return finish('This reply uses memory and needs an on-device voice. Read it in chat.')
             if (!synth || !window.SpeechSynthesisUtterance) return finish('Browser speech unavailable. Choose a speech model in Settings.')
             const utterance = new SpeechSynthesisUtterance(part)
-            if (voice && voice!=='Browser default') {
+            if (local) utterance.voice = local.find(v => v.voiceURI === voice) ?? local[0]
+            else if (voice && voice!=='Browser default') {
               utterance.voice = synth.getVoices().find(v=>v.voiceURI===voice) || null
               if (!utterance.voice) return finish('Saved voice unavailable on this device. Select another voice.')
             }
@@ -226,7 +230,7 @@ export function playback(text:string, config:SpeechConfig) {
 }
 
 export type ConversationSpeech = SpeechConfig & {
-  ask(text:string,signal:AbortSignal):Promise<string>
+  ask(text:string,signal:AbortSignal):Promise<{text:string;privateReply:boolean}>
   validate():void
 }
 export function pipeline(get:()=>ConversationSpeech):VoiceTransport {
@@ -261,7 +265,7 @@ export function pipeline(get:()=>ConversationSpeech):VoiceTransport {
         if (!muted) {
           phase('speaking')
           interrupted = false
-          player = playback(reply,config)
+          player = playback(reply.text,config,reply.privateReply)
           await player.done
         }
       } catch (error) {
