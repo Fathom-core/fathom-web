@@ -1,3 +1,4 @@
+import { prototype } from './prototype'
 import { useEffect, useRef, useState } from 'react'
 import { Download, Maximize2, X } from 'lucide-react'
 import type { Artifact, Attachment } from './domain'
@@ -10,7 +11,7 @@ import MessageCopy from './MessageCopy'
 // for remote images, styles or frames. Install the CSP before artifact markup is
 // parsed, allowing offline presentation only. A later meta tag cannot relax it.
 const OFFLINE_PREVIEW_POLICY = "default-src 'none'; script-src 'none'; connect-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; frame-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; media-src data:"
-export const offlineHtml = (content: string) => '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + OFFLINE_PREVIEW_POLICY + '"><meta name="referrer" content="no-referrer">' + content
+export const offlineHtml = (content: string) => '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + OFFLINE_PREVIEW_POLICY + '"><meta name="referrer" content="no-referrer">' + prototype(content).html
 
 function useOverlayFocus(onClose: () => void) {
   const ref = useRef<HTMLElement | null>(null)

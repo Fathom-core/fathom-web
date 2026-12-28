@@ -63,6 +63,11 @@ async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = f
       projects.push(project)
       return Response.json(project)
     }
+    if (url.startsWith('/api/artifacts')) {
+      const item={id:'file1',title:'Proposal',format:'md',chatId:chat?.id,projectId:null,version:1,snippet:'Test snippet'}
+      if (url.startsWith('/api/artifacts/file1/')) return Response.json({...item,selected:1,content:'# Heading\n![alt](https://outside.test)'})
+      return Response.json({items:[item]})
+    }
     if (url === '/api/chats') return Response.json({ projects, chats: chat ? [chat] : [], webAvailable: true })
     if (url.startsWith('/api/documents/')) return Response.json({chunks:[{label:'Page 1',text:'Verified excerpt'}]})
     if (url.includes('/images/')) return new Response('pixels', { headers: { 'Content-Type': 'image/png' } })
@@ -77,6 +82,7 @@ async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = f
     if (beforeAck) await beforeAck
     if (reject) return Response.json({ error: 'Model rejected this request.' }, { status: 422 })
     const reply: Message = { id: body.requestId, text: '', role: 'assistant', state: 'streaming', at: 1 }
+    if(body.artifact)Object.assign(reply,{artifactId:'file1',artifactVersion:1,artifactRequest:body.artifact})
     if (withRecall) reply.memoryRefs = [{id:'m1',version:'v1'}]
     chat = { id: url.split('/')[3], title: 'Saved chat', updated: 1, reasoning: 'Fast', tools: [],
       model: body.model, revision: 'rev', projectId: body.projectId,
@@ -139,6 +145,27 @@ describe('local chat workspace', () => {
     fireEvent.click(screen.getByTitle('Send'))
     expect(screen.getByRole('status').textContent).toContain('Sign in')
     expect(loadState().conversations).toHaveLength(0)
+  })
+
+  it('opens an inline artifact, edits the source and targets the selected version for revision',async()=>{
+    const {fetcher}=await signedInChat()
+    const sendText=(value:string)=>{
+      const input=screen.getByLabelText('Message Fathom')
+      fireEvent.change(input,{target:{value}})
+      fireEvent.keyDown(input,{key:'Enter'})
+    }
+    fireEvent.click(screen.getByRole('button',{name:'Artifact'}))
+    sendText('Draft a proposal')
+    fireEvent.click(await screen.findByLabelText('Preview Proposal'))
+    const panel=within(screen.getByLabelText('Artifact canvas'))
+    expect(await panel.findByRole('heading',{name:'Heading'})).toBeTruthy()
+    expect(panel.queryByRole('img')).toBeNull()
+    fireEvent.click(panel.getByText('Edit'))
+    expect((panel.getByLabelText('Edit artifact source') as HTMLTextAreaElement).value).toContain('# Heading')
+    fireEvent.click(panel.getByText('Cancel'))
+    fireEvent.click(panel.getByText('Ask for changes'))
+    sendText('Make it shorter')
+    await waitFor(()=>expect(fetcher.mock.calls.filter(([p])=>p.endsWith('/turn')).map(([,opts])=>JSON.parse(String(opts?.body)).artifact)).toEqual([true,{id:'file1',version:1}]))
   })
 
   it('sends once, renders Markdown and reloads account history without a local transcript', async () => {
@@ -442,7 +469,7 @@ describe('account frontend', () => {
 
 describe('artifact revisions', () => {
   it('keeps source history and restores an older version as a new edit', () => {
-    let artifact = initialState().artifacts[0]
+    let artifact: ReturnType<typeof initialState>['artifacts'][number] = {id:'plan',kind:'markdown',title:'Notes',content:'An idea worth exploring',version:1,saved:true}
     const update = (patch: Partial<typeof artifact>) => { artifact = { ...artifact, ...patch }; rendered.rerender(<ArtifactPanel artifact={artifact} close={() => {}} update={update} />) }
     const rendered = render(<ArtifactPanel artifact={artifact} close={() => {}} update={update} />)
     fireEvent.click(screen.getByText('Edit source'))
