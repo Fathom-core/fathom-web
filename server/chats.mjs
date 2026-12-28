@@ -1,5 +1,6 @@
 import { temporaryChatHandler } from './temporary-chat.mjs'
 import { removeChatFile } from '../shared/remove-chat-file.mjs'
+import { resolveSkill } from './skills.mjs'
 import { automaticPublicSearch, automaticPublicRead, automaticWebAllowed } from '../shared/explicit-search.mjs'
 import { projectsFor, activeProject } from './projects.mjs'
 import { recall } from './memory.mjs'
@@ -272,15 +273,17 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
       const reply = prepare(chat, input)
       if (route.group) reply.resolvedModel = route.model.id
       const prompt=chat.messages.at(-2)
+      route.skill = !input.operation && await resolveSkill(sql, user, prompt.text)
+      if (route.skill) reply.skillRef = { id: route.skill.id, version: route.skill.version }
       const directSearch=automaticPublicSearch(prompt.text), directRead=automaticPublicRead(prompt.text)
       const permissions=route.webPermissions??{search:true,read:true}
-      const hasPrivate=chat.messages.some(m=>m.documents?.length||m.attachments?.length)
+      const hasPrivate=!!route.skill||chat.messages.some(m=>m.documents?.length||m.attachments?.length||m.skillRef)
       // A direct public request authorizes retrieval only on this turn. An
       // ordinary chat keeps project/files/recall; native tools are available
       // automatically only when no private context will be supplied.
       const explicit=!!input.web || !!(input.webAuto && !hasPrivate && !input.operation && ((permissions.search&&directSearch&&!!searchEndpoint())||(permissions.read&&directRead)))
       if(explicit){
-        if(input.operation||hasPrivate)throw new ChatError('Use a separate text chat for public web search.')
+        if(input.operation||hasPrivate)throw new ChatError('Use a separate text chat without private files or skills for public web search.')
         if((directSearch&&!permissions.search)||(directRead&&!permissions.read)||(!permissions.search&&!permissions.read))throw new ChatError('Web tools are disabled in Settings.')
         if(!directRead&&!searchEndpoint())throw new ChatError('Web search is not configured on this server.')
         if(toolSupport(route.model,route.provider)==='no'&&!directSearch&&!directRead)throw new ChatError('Ask for a specific public online lookup with this model.')

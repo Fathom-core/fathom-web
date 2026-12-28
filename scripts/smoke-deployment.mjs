@@ -37,7 +37,7 @@ async function check(host, minPhase) {
   // Do not expose configuration values in QA logs (including auth URLs).
   assert.ok(typeof config.authUrl === 'string' && config.authUrl.startsWith('https://'), 'HTTPS auth URL')
 
-  const routes = [...privateRoutes, ...(health.phase >= 8 ? ['/api/memory'] : [])]
+  const routes = [...privateRoutes, ...(health.phase >= 8 ? ['/api/memory'] : []), ...(health.skills ? ['/api/skills'] : [])]
   for (const path of routes) {
     const response = await get(host, path)
     const body = await json(response, 401, path)

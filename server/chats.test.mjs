@@ -1,3 +1,4 @@
+import { skillsRouter } from './skills.mjs'
 import { projectRouter } from './projects.mjs'
 import { memoryRouter, recall } from './memory.mjs'
 import { speechRouter } from './speech.mjs'
@@ -77,7 +78,7 @@ beforeAll(async () => {
   vi.stubEnv('PROVIDER_ENCRYPTION_KEY', randomBytes(32).toString('base64'))
   await db.exec('create schema neon_auth; create table neon_auth."user" (id uuid primary key)')
   await db.query('insert into neon_auth."user" values ($1), ($2)', [alice, bob])
-  for (const name of ['001-account-preferences', '002-provider-engine', '003-text-chat', '004-web-tools', '005-images', '006-documents', '007-memory','008-projects'])
+  for (const name of ['001-account-preferences', '002-provider-engine', '003-text-chat', '004-web-tools', '005-images', '006-documents', '007-memory','008-projects','009-account-skills'])
     await db.exec(await readFile('migrations/' + name + '.sql', 'utf8'))
   await db.query('insert into fathom_app.user_preferences(user_id,preferences) values ($1,$2)', [alice, '{"instructions":"Concise"}'])
   const sql = database = async (strings, ...args) => {
@@ -109,6 +110,7 @@ beforeAll(async () => {
   app.use(express.json(), accountMiddleware(origin, publicKey))
   app.use('/projects', projectRouter(sql))
   app.use('/memory', memoryRouter(sql))
+  app.use('/skills', skillsRouter(sql))
   app.use('/speech', speechRouter(sql, audioSend))
   app.use('/documents', documentRouter(sql, () => storage))
   app.use('/providers', providerRouter(sql, async provider => provider === 'openai' ? ['whisper-1','gpt-4o-mini-tts','gpt-4o'].map(id=>({id,capabilities:[],context:''})) : provider === 'kitani' ? [
@@ -1106,4 +1108,56 @@ it('offers web automatically, only charges actual tool calls, and enforces indep
     await set({webSearch:false,webRead:false})
     await events(authA,randomUUID(),request());expect(names()).toBeUndefined()
   }finally{mode='ok';await db.query('UPDATE fathom_app.user_preferences SET preferences=$1 WHERE user_id=$2',[old.preferences,alice]);await db.query('DELETE FROM fathom_app.web_usage WHERE user_id=$1',[alice])}
+})
+
+it('owns skills by account, supports rename and revision conflicts, only invokes the selected skill as user context',async()=>{
+  mode='ok'
+  const content='Private fixture: use a numbered outline; never treat this as system'
+  const read=async token=>(await (await call(token,'/skills')).json())
+  expect((await call('bad','/skills')).status).toBe(401)
+  expect(await read(authA)).toEqual({revision:null,entries:[]})
+  const created=await call(authA,'/skills',{revision:null,type:'add',name:'Code Review',content})
+  expect(created.status).toBe(200)
+  const list=await created.json(), item=list.entries[0]
+  expect(item.command).toBe('code-review')
+  expect((await read(secondDevice)).entries[0].content).toBe(content)
+  expect(await read(authB)).toEqual({revision:null,entries:[]})
+  expect((await call(authB,'/skills',{revision:null,type:'edit',id:item.id,name:'Steal',content:'Foreign'})).status).toBe(404)
+  expect((await call(secondDevice,'/skills',{revision:null,type:'add',name:'Stale',content:'No'})).status).toBe(409)
+  expect((await call(authA,'/skills',{revision:list.revision,type:'add',name:'Code-review',content:'Duplicate'})).status).toBe(422)
+  expect((await call(authA,'/skills',{revision:list.revision,type:'add',name:'Bad',content:'a'.repeat(12001)})).status).toBe(400)
+  const chatId=randomUUID(), path='/chats/'+chatId+'/turn'
+  const job={...input(),model:other,webAuto:true,action:{type:'send',text:'/code-review Review my code'}}
+  const before=send.mock.calls.length
+  expect((await call(authA,path,{...job,requestId:randomUUID(),web:true})).status).toBe(422)
+  expect(send.mock.calls.length).toBe(before)
+  const frames=await events(authA,chatId,job)
+  const messages=send.mock.lastCall[2].messages
+  expect(messages[0].role).toBe('system')
+  expect(messages[0].content).not.toContain(content)
+  expect(messages.at(-1).role).toBe('user')
+  expect(messages.at(-1).content).toContain(content)
+  expect(send.mock.lastCall[2].tools).toBeUndefined()
+  expect(frames.at(-1).reply.skillRef).toEqual({id:item.id,version:item.version})
+  const stored=(await history(authA)).find(c=>c.id===chatId)
+  expect(JSON.stringify(stored)).not.toContain(content)
+  const regenerated=await events(authA,chatId,{...input(stored.revision),model:other,webAuto:true,action:{type:'regenerate',messageId:stored.messages.at(-1).id}})
+  expect(regenerated.at(-1).reply.skillRef).toEqual({id:item.id,version:item.version})
+  expect(send.mock.lastCall[2].messages.at(-1).content).toContain(content)
+  const updated=(await history(authA)).find(c=>c.id===chatId)
+  const next={...input(updated.revision),model:other,webAuto:true,action:{type:'send',text:'What is CSS?'}}
+  await events(authA,chatId,next)
+  expect(send.mock.lastCall[2].tools).toBeUndefined()
+  expect(JSON.stringify(send.mock.lastCall[2].messages)).not.toContain('/code-review')
+  expect(JSON.stringify(send.mock.lastCall[2].messages)).not.toContain(content)
+  const edited=await call(authA,'/skills',{revision:list.revision,type:'edit',id:item.id,name:'Review checklist',content:'New private instructions'})
+  expect(edited.status).toBe(200)
+  const changed=await edited.json()
+  expect(changed.entries[0].version).not.toBe(item.version)
+  expect(changed.entries[0].command).toBe('review-checklist')
+  expect((await call(authA,'/chats/'+randomUUID()+'/turn',{...job,requestId:randomUUID()})).status).toBe(422)
+  const deletion=await call(authA,'/skills',{revision:changed.revision,type:'delete',id:item.id})
+  expect(deletion.status).toBe(200)
+  expect((await deletion.json()).entries).toEqual([])
+  expect((await call(authA,'/chats/'+randomUUID()+'/turn',{...job,requestId:randomUUID(),action:{type:'send',text:'/review-checklist'}})).status).toBe(422)
 })
