@@ -388,6 +388,7 @@ describe('local chat workspace', () => {
     render(<ChatApp />)
     fireEvent.click(screen.getByRole('button', { name: 'Explore' }))
     fireEvent.click(screen.getByRole('button', { name: 'Images' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Your images' }))
     expect(screen.getByText('No generated images yet')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Memory' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Add a memory' }), { target: { value: 'I like concise explanations.' } })
@@ -527,6 +528,38 @@ it('uses an explicitly selected image model for creation and editing, then retur
   toggle()
   expect(screen.getByText('Test model')).toBeTruthy()
   expect(fetcher.mock.calls.some(([url, opts]) => url === '/api/providers' && opts.method === 'POST')).toBe(false)
+})
+
+
+it('opens a template as an editable image prompt and sends only after choosing a model', async () => {
+  const { fetcher } = await signedInChat(false, undefined, false, { catalog: {
+    defaultModel: 'connected', favoriteModels: [], connections: [{
+      id: 'a', provider: 'openai', mask: '••••test', models: [
+        { id: 'gpt-4o', ref: 'connected', name: 'Test model', capabilities: [] },
+        { id: 'gpt-image-1', ref: 'paint', name: 'Painter', capabilities: [] },
+      ],
+    }],
+  } })
+  fireEvent.change(screen.getByLabelText('Message Fathom'), { target: { value: 'Preserve this normal draft' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Explore' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Images' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Use Anime reaction template' }))
+  const prompt = screen.getByLabelText('Image prompt') as HTMLTextAreaElement
+  expect(prompt.value).toContain('expressive anime reaction')
+  fireEvent.change(prompt, { target: { value: 'A custom stylized anime scene' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Use prompt' }))
+  await waitFor(() => expect((screen.getByLabelText('Message Fathom') as HTMLTextAreaElement).value).toBe('A custom stylized anime scene'))
+  expect(location.pathname).toBe('/app/create-image')
+  expect(fetcher.mock.calls.filter(([url]) => url.endsWith('/turn'))).toHaveLength(0)
+  expect(screen.getByRole('button', { name: 'Image' }).getAttribute('aria-pressed')).toBe('true')
+  fireEvent.change(screen.getByLabelText('Image model'), { target: { value: 'paint' } })
+  fireEvent.click(screen.getByTitle('Send'))
+  await screen.findByRole('link', { name: 'Download' })
+  const turns = fetcher.mock.calls.filter(([url]) => url.endsWith('/turn')).map(([, opts]) => JSON.parse(String(opts.body)))
+  expect(turns[0]).toMatchObject({ model: 'paint', action: { type: 'image', text: 'A custom stylized anime scene' } })
+  expect(location.pathname).toMatch(/^\/app\/chat\//)
+  fireEvent.click(screen.getByRole('button', { name: /New conversation/ }))
+  expect((screen.getByLabelText('Message Fathom') as HTMLTextAreaElement).value).toBe('Preserve this normal draft')
 })
 
 it('retries file uploads, retains cards through navigation and opens only verified excerpt references',async()=>{
