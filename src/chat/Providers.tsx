@@ -213,7 +213,7 @@ export function ApiKeysUsageSettings({engine}: {engine: Engine}) {
     <div className="fc-settings-group fc-providers">
       <h2>General keys</h2>
       <label className="fc-general-keys"><span><strong>Use Fathom’s free general keys</strong><small>Show shared models alongside your personal API keys when available.</small></span><input type="checkbox" checked={sharedKeysEnabled} disabled={busy||!signedIn} onChange={e=>void run({action:'shared-keys',enabled:e.target.checked})}/></label>
-      <p>{engine.sharedModels?.length ? 'Apollo uses a shared allowance and your prompts are sent to Fathom’s hosted model. Availability depends on capacity and remaining credits.' : 'No platform-provided keys are currently available. Your own connected keys are unaffected.'}</p>
+      <p>{engine.sharedModels?.length ? 'Apollo uses a shared allowance. Your prompt and relevant chat context go to Fathom’s hosted model and a separate OpenAI text safety service; generated text is also checked before delivery. Availability depends on capacity and remaining credits.' : 'No platform-provided keys are currently available. Your own connected keys are unaffected.'}</p>
       <label>Default model<select disabled={busy || !models.length} value={defaultModel} onChange={e=>void run({action:'default',model:e.target.value})}>
         <option value="">{models.length ? 'Choose automatically' : 'Connect a provider first'}</option>
         {defaultModel&&!models.some(m=>m.id===defaultModel)&&<option value={defaultModel} disabled>{legacyModels.find(m=>m.id===defaultModel)?.name||'Saved model unavailable'}</option>}

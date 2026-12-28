@@ -9,6 +9,11 @@ Disabled by default. Before activation:
 - Confirm Modal's $0 overage spend limit and one GPU container maximum.
 - Provision a separate proxy credential for this integration, and store only
   in Render's secret environment. Do not reuse or export a user's BYOK token.
+- Configure a server-owned, restricted OpenAI key as APOLLO_MODERATION_KEY.
+  The free moderation endpoint independently checks bounded user context and
+  generated text before delivery. Disclose this additional processor to users
+  before activation; do not send account IDs, images, or credentials. Fail
+  closed if the moderation service cannot return a valid decision.
 - Set APOLLO_MONTHLY_REQUEST_LIMIT to a deliberately bounded global allowance.
 - Complete staging review, including independent public-use content safety
   checks, authentication, opt-out, quota, interruption, output handling, and

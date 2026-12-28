@@ -22,12 +22,14 @@ export const apolloProtocol = [
 export function apolloConfig(env = process.env) {
   if (env.APOLLO_ENABLED !== 'true') return null
   const key = env.APOLLO_MODAL_KEY
+  const moderationKey = env.APOLLO_MODERATION_KEY
   const limit = Number(env.APOLLO_MONTHLY_REQUEST_LIMIT)
   // Require an explicit, finite global quota in addition to the workspace's
   // separate no-overage spending limit. Never accept a browser-supplied host.
   if (!/^wk-[A-Za-z0-9_-]+\.ws-[A-Za-z0-9_-]+$/.test(key || '') ||
+      !/^sk-[A-Za-z0-9_-]{10,2048}$/.test(moderationKey || '') ||
       !Number.isSafeInteger(limit) || limit < 1 || limit > 10000) return null
-  return { key, limit, endpoint }
+  return { key, moderationKey, limit, endpoint }
 }
 
 export function sharedModels(registry, env = process.env) {
@@ -57,4 +59,22 @@ export async function acquireApollo(sql, limit, signal) {
     busy = false
     throw error
   }
+}
+
+// Use a separate text safety classifier. Never send the Modal credential,
+// account identifiers or images. No response may be displayed before checking it.
+export async function moderateApollo(key, content, signal, request = fetch) {
+  if (typeof content !== 'string' || !content.trim() || Buffer.byteLength(content) > 65536)
+    throw new Error('Invalid safety check input')
+  const response = await request('https://api.openai.com/v1/moderations', {
+    method: 'POST', redirect: 'error',
+    headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'omni-moderation-latest', input: content }),
+    signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(10000)]),
+  })
+  if (!response.ok) throw new Error('Safety check unavailable')
+  const data = await response.json()
+  if (data.results?.length !== 1 || typeof data.results[0].flagged !== 'boolean')
+    throw new Error('Safety check response invalid')
+  return !data.results[0].flagged
 }

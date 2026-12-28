@@ -6,7 +6,7 @@ import { request } from 'node:https'
 import { baseFor, resolvePublicWithSignal } from './discovery.mjs'
 import { unseal } from './providers.mjs'
 import { recordProviderUsage, reportedTokens } from './provider-usage.mjs'
-import { apolloModel, apolloConfig, apolloProtocol, acquireApollo } from './apollo.mjs'
+import { apolloModel, apolloConfig, apolloProtocol, acquireApollo, moderateApollo } from './apollo.mjs'
 import { legacyModelGroup } from './model-groups.mjs'
 import { imageOperations, canChat, toolSupport, visionSupport } from '../shared/chat-models.mjs'
 
@@ -52,7 +52,8 @@ export async function routeModel(sql, user, ref, operation, options) {
       instructions: row.instructions || '', resources: resourcePermissions(row.tool_preferences),
       webPermissions:{search:row.web_search!==false,read:row.web_read!==false},
       credential: () => config.key,
-      acquire: signal => acquireApollo(sql, config.limit, signal) }
+      acquire: signal => acquireApollo(sql, config.limit, signal),
+      moderate: (text, signal) => moderateApollo(config.moderationKey, text, signal) }
   }
   const [row] = await sql`SELECT p.registry, u.preferences->>'instructions' AS instructions, u.preferences->'webSearch' AS web_search, u.preferences->'webRead' AS web_read, u.preferences AS tool_preferences
     FROM fathom_app.provider_accounts p LEFT JOIN fathom_app.user_preferences u ON u.user_id = p.user_id
@@ -218,12 +219,33 @@ async function* events(response) {
 export async function* complete(route, context, signal, send = post) {
   if (!route.apollo) return yield* completeInternal(route, context, signal, send)
   if (context.messages.some(message => message.images?.length)) throw new ChatError('Apollo is text only.')
+  async function check(content) {
+    let allowed
+    try { allowed = await route.moderate(content, signal) }
+    catch { signal?.throwIfAborted(); throw new ChatError('Apollo safety check unavailable. Try again later.', 503) }
+    signal?.throwIfAborted()
+    if (allowed !== true) throw new ChatError('Apollo could not complete this request. Try a different, safe question.')
+  }
   const lease = await route.acquire(signal)
   if (lease.status !== 'ok') throw new ChatError(lease.status === 'busy'
     ? 'Apollo is busy. Try again in a moment.'
     : 'Apollo’s shared monthly allowance is exhausted. Try another connected model.', 429)
-  try { return yield* completeInternal(route, context, signal, send) }
-  finally { lease.release() }
+  try {
+    // Reserve shared capacity first so rejected or stalled moderation cannot
+    // create an unbounded second public endpoint.
+    await check(JSON.stringify({ preferences: route.instructions || '', messages: context.messages }))
+    const pending = []
+    let text = '', bytes = 0
+    for await (const piece of completeInternal(route, context, signal, send)) {
+      bytes += Buffer.byteLength(typeof piece === 'string' ? piece : JSON.stringify(piece))
+      if (bytes > 65536) throw new ChatError('Apollo response exceeded the safe delivery limit.')
+      pending.push(piece)
+      if (typeof piece === 'string') text += piece
+    }
+    // Do not release partial model output while an independent check is pending.
+    if (text.trim()) await check(text)
+    for (const piece of pending) { signal?.throwIfAborted(); yield piece }
+  } finally { lease.release() }
 }
 
 async function* completeInternal(route, context, signal, send) {
