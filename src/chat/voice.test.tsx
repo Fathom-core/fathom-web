@@ -250,7 +250,7 @@ it('submits one finalized conversational utterance after a natural pause without
     stop(){this.onend()}
     abort(){}
   })
-  const ask=vi.fn(async(_text:string)=> 'answer')
+  const ask=vi.fn(async(_text:string)=> ({text:'answer',privateReply:false}))
   const transport=pipeline(()=>({settings:initialState().settings,client:null,ask,validate:()=>{}}))
   const notify=vi.fn()
   const connection=await transport.connect({context,microphone:null,signal:new AbortController().signal,getFile:()=>undefined,onEvent:notify})
@@ -330,7 +330,7 @@ it('replays the same paid-provider audio after autoplay denial without another r
   })
   const notify=vi.fn()
   const client=fixtureClient('voice-test')
-  const job=playback('Test response.',{client,settings:{...initialState().settings,synthesis:'test:model'}},notify)
+  const job=playback('Test response.',{client,settings:{...initialState().settings,synthesis:'test:model'}},false,notify)
   await waitFor(()=>expect(notify).toHaveBeenCalledWith(true))
   expect(fetcher).toHaveBeenCalledTimes(1)
   expect(URL.revokeObjectURL).not.toHaveBeenCalled()
@@ -354,7 +354,7 @@ it('cancels audio blocked by autoplay and revokes its object URL without refetch
   })
   const notify=vi.fn()
   const client=fixtureClient('voice-test')
-  const job=playback('Test response.',{client,settings:{...initialState().settings,synthesis:'test:model'}},notify)
+  const job=playback('Test response.',{client,settings:{...initialState().settings,synthesis:'test:model'}},false,notify)
   await waitFor(()=>expect(notify).toHaveBeenCalledWith(true))
   job.stop()
   await expect(job.done).rejects.toThrow('Playback stopped')
