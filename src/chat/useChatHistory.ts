@@ -33,6 +33,7 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
   const saving = useRef(false)
   const uncertain = useRef(false)
   const reading = useRef(false)
+  const sync = useRef<AbortController|null>(null)
   const sequence = useRef(0)
   const [working, setWorking] = useState(false)
   const [loading, setLoading] = useState(!!user)
@@ -55,6 +56,9 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
   }, [client, user])
   const reload = useCallback(async () => {
     if (!client || !user || task.current || saving.current) return
+    sync.current?.abort()
+    const controller = new AbortController()
+    sync.current = controller
     reading.current = true
     const version = ++sequence.current
     const chats: Conversation[] = []
@@ -62,7 +66,7 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
     try {
       let after = ''
       do {
-        const page = await (await api(after ? '?after=' + encodeURIComponent(after) : '')).json()
+        const page = await (await api(after ? '?after=' + encodeURIComponent(after) : '', 'GET', undefined, AbortSignal.any([controller.signal,AbortSignal.timeout(30000)]))).json()
         if (version !== sequence.current) return
         if (!after) setWebAvailable(page.webAvailable === true)
         if (!after) projects = page.projects ?? []
@@ -81,13 +85,14 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
   }, [client, user, api, setState])
   useEffect(() => {
     void reload()
-    const refresh = () => { if (document.visibilityState === 'visible') void reload() }
+    const refresh = () => { if (!reading.current && document.visibilityState === 'visible') void reload() }
     document.addEventListener('visibilitychange', refresh)
     window.addEventListener('online', refresh)
     window.addEventListener('focus', refresh)
     const timer = window.setInterval(() => { if (!reading.current && location.pathname.startsWith('/app/projects')) refresh() }, 30000)
     return () => {
       sequence.current++
+      sync.current?.abort()
       task.current?.controller.abort()
       document.removeEventListener('visibilitychange', refresh)
       window.removeEventListener('online', refresh)
@@ -107,6 +112,7 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
   async function change(chat: Conversation, patch: object | null) {
     if (saving.current || task.current) { setProblem('Wait for the current request to finish.'); return false }
     sequence.current++
+    sync.current?.abort()
     reading.current = false
     saving.current = true
     setProblem('')
@@ -136,6 +142,7 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
     if (chat?.messages.at(-1)?.state === 'streaming') { setProblem('This conversation still has a pending reply.'); return }
     const live = { chatId: chat?.id ?? id(), requestId: id(), controller: new AbortController() }
     const { chatId, requestId, controller } = live
+    sync.current?.abort()
     reading.current = false
     task.current = live
     sequence.current++
@@ -147,6 +154,17 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
         messages: c.messages.map(m => m.id === requestId ? fn(m) : m),
       }),
     }))
+    // Collapse bursts into one update per paint window. Keep the first
+    // token immediate and flush pending text before recording an interruption.
+    let pending = '', first = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+    function flush() {
+      clearTimeout(timer)
+      timer = undefined
+      const chunk = pending
+      pending = ''
+      if (chunk) updateReply(m => ({ ...m, text: m.text + chunk }))
+    }
     let started = false
     try {
       const response = await api('/' + chatId + '/turn', 'POST',
@@ -163,7 +181,9 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
         } else if (started && event.web) {
           updateReply(m => ({ ...m, activity: event.web!.activity, citations: event.web!.citations }))
         } else if (started && event.delta) {
-          updateReply(m => ({ ...m, text: m.text + event.delta }))
+          pending += event.delta
+          if (first) { first = false; flush() }
+          else timer ??= setTimeout(flush, 32)
         } else if (started && event.done && event.reply?.id === requestId) {
           updateReply(() => event.reply!)
           return event.reply
@@ -171,6 +191,7 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
       }
       throw new Error(interrupted)
     } catch (err) {
+      flush()
       if (err instanceof RequestError) setProblem(err.message)
       else {
         const stopped = controller.signal.aborted
@@ -179,6 +200,7 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
         if (uncertain.current) setProblem(stopped ? 'Stopped before confirmation. Reload history before resending.' : interrupted)
       }
     } finally {
+      clearTimeout(timer)
       if (!started) callbacks.rejected()
       task.current = null
       setWorking(false)

@@ -28,8 +28,8 @@ beforeAll(async()=>{
   const app=express()
   app.use('/profile',accountMiddleware(origin,publicKey,async id=>(await sql`SELECT fathom_app.account_exists(${id}::uuid) AS present`)[0].present),profileRouter(sql))
   server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s))})
-})
-afterAll(async()=>{await new Promise(resolve=>server?.close(resolve));await db.close()})
+},30000)
+afterAll(async()=>{if(server)await new Promise(resolve=>server.close(resolve));await db.close()})
 const request=(token,method,body)=>fetch('http://127.0.0.1:'+server.address().port+'/profile/image',{method,headers:{Authorization:'Bearer '+token,'Content-Type':'application/octet-stream'},body})
 it('normalizes accepted raster data, rejects active content and oversized input',async()=>{
   const uri=await normalizedProfileImage(png)

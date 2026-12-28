@@ -25,6 +25,8 @@ Fathom’s public showcase, account-based text chat and Cloud workspace preview.
 | **[Images](IMAGES.md)** | Create and edit images in chat using a connected image model and private object storage. |
 | **Cloud** | Open the chat-first workspace and toggle its inspector. |
 
+See the [Phase 11 readiness review](READINESS.md) for verification results, remaining staging work and migration 014.
+
 ## Run locally
 
 ```sh

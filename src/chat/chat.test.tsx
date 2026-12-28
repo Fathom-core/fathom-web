@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { playback } from './speech'
 import ChatApp from './ChatApp'
 import AuthPage from './AuthPage'
+import * as libraryModule from './library-files'
 import * as accountModule from './account'
 import { ArtifactPanel } from './Media'
 import type { Conversation, Message } from './domain'
@@ -166,6 +167,46 @@ describe('local chat workspace', () => {
     fireEvent.click(panel.getByText('Ask for changes'))
     sendText('Make it shorter')
     await waitFor(()=>expect(fetcher.mock.calls.filter(([p])=>p.endsWith('/turn')).map(([,opts])=>JSON.parse(String(opts?.body)).artifact)).toEqual([true,{id:'file1',version:1}]))
+  })
+
+  it('does not rebuild the library on every keystroke or reply',async()=>{
+    const scan=vi.spyOn(libraryModule,'libraryFiles')
+    await signedInChat()
+    const input=screen.getByLabelText('Message Fathom')
+    fireEvent.change(input,{target:{value:'Message'}})
+    fireEvent.keyDown(input,{key:'Enter'})
+    await screen.findByText('result')
+    expect(scan).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('Library'))
+    await waitFor(()=>expect(scan).toHaveBeenCalled())
+  })
+
+  it('keeps pending deltas on disconnection and refuses automatic replay',async()=>{
+    const {fetcher}=await signedInChat()
+    const input=screen.getByLabelText('Message Fathom')
+    const send=()=>{
+      fireEvent.change(input,{target:{value:'Disconnect'}})
+      fireEvent.keyDown(input,{key:'Enter'})
+    }
+    fetcher.mockImplementationOnce(async(path,opts)=>{
+      const id=JSON.parse(String(opts.body)).requestId
+      const chat={id:path.split('/')[3],title:'Test',revision:'rev',model:'connected',messages:[{role:'assistant',id,state:'streaming',text:''}]}
+      return new Response([JSON.stringify({chat}),...['First ','second ','third'].map(delta=>JSON.stringify({delta}))].join('\n')+'\n',
+        {headers:{'Content-Type':'application/x-ndjson'}})
+    })
+    send()
+    expect(await screen.findByText('First second third')).toBeTruthy()
+    send()
+    expect(fetcher.mock.calls.filter(([url])=>url.endsWith('/turn'))).toHaveLength(1)
+  })
+
+  it('coalesces simultaneous focus and visibility history refreshes',async()=>{
+    const {fetcher}=await signedInChat()
+    const reads=()=>fetcher.mock.calls.filter(([url])=>url==='/api/chats').length
+    const before=reads()
+    fireEvent.focus(window)
+    fireEvent(document,new Event('visibilitychange'))
+    await waitFor(()=>expect(reads()).toBe(before+1))
   })
 
   it('sends once, renders Markdown and reloads account history without a local transcript', async () => {
@@ -1086,4 +1127,23 @@ it('keeps mobile Enter as a newline and preserves the sent multiline text', asyn
   const message='First line\nSecond line\n\nFourth line'
   expect(current()?.messages[0].text).toBe(message)
   expect(document.querySelector('.fc-message.user .fc-message-content p')?.textContent).toBe(message)
+})
+
+it('clears a temporary transcript and unsent draft before back-forward cache restoration',async()=>{
+  const {fetcher}=await signedInChat()
+  fireEvent.click(screen.getByRole('button',{name:'Temporary chat'}))
+  const write=(value:string)=>fireEvent.change(screen.getByLabelText('Message Fathom'),{target:{value}})
+  write('Ephemeral message')
+  fireEvent.click(screen.getByRole('button',{name:'Send'}))
+  await screen.findByText('Temporary response')
+  write('Secret draft')
+  fireEvent(window,new PageTransitionEvent('pagehide',{persisted:true}))
+  fireEvent(window,new PageTransitionEvent('pageshow',{persisted:true}))
+  expect(screen.queryByText('Temporary response')).toBeNull()
+  expect((screen.getByLabelText('Message Fathom') as HTMLTextAreaElement).value).toBe('')
+  write('New session')
+  fireEvent.click(screen.getByRole('button',{name:'Send'}))
+  await screen.findByText('Temporary response')
+  const last=fetcher.mock.calls.filter(([path])=>path.endsWith('/turn')).at(-1)!
+  expect(JSON.parse(String(last[1].body)).history).toEqual([])
 })

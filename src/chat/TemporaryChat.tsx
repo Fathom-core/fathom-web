@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowUp, ChevronDown, Sparkles, Square, Paperclip, X } from 'lucide-react'
 import { accountFetch, useAccount } from './account'
@@ -20,7 +21,20 @@ const greeting = () => { const hour = new Date().getHours(); return hour < 12 ? 
 const requestBudget = 480000
 const byteLength = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length
 const interrupted = 'Connection interrupted. The provider may have charged for this request; retry manually if necessary.'
-export default function TemporaryChat({ models, defaultModel, busy, settings, mobile, onConnect, favorites }: {
+// History navigation can freeze the whole document without a React unmount.
+// Drop the session before the snapshot, including pending image processing
+// and any stream. Switching tabs alone does not discard a conversation.
+export default function TemporaryChat(props: Parameters<typeof TemporarySession>[0]) {
+  const [epoch, reset] = useState(0)
+  useEffect(() => {
+    const leave = () => flushSync(() => reset(n => n + 1))
+    window.addEventListener('pagehide', leave)
+    return () => window.removeEventListener('pagehide', leave)
+  }, [])
+  return <TemporarySession key={epoch} {...props} />
+}
+
+function TemporarySession({ models, defaultModel, busy, settings, mobile, onConnect, favorites }: {
   models: CatalogModel[]; defaultModel: string; busy: boolean; settings: Preferences; mobile: boolean; onConnect: () => void; favorites: string[]
 }) {
   const account = useAccount()
@@ -186,7 +200,7 @@ export default function TemporaryChat({ models, defaultModel, busy, settings, mo
       </div>
       <div className="fc-composer" onDragOver={event => event.preventDefault()} onDrop={event => {event.preventDefault(); void addImages(event.dataTransfer.files)}}>
         {!!images.length && <div className="fc-attachments">{images.map(image => <div key={image.id} className="fc-attachment"><img src={image.url} alt=""/><span>{image.name}<small>{Math.ceil(image.size/1024)} KB</small></span><button aria-label={`Remove ${image.name}`} disabled={running || preparing} onClick={()=>setImages(previous=>previous.filter(item=>item.id!==image.id))}><X size={15}/></button></div>)}</div>}
-        <textarea ref={input} aria-label="Message Fathom" rows={1} maxLength={32000} enterKeyHint={mobile ? 'enter' : 'send'} readOnly={running || preparing} placeholder="Where should we begin?" value={draft} onChange={event=>setDraft(event.target.value)} onPaste={event => {const files=event.clipboardData.files; if(files.length){event.preventDefault(); void addImages(files)}}} onKeyDown={event => {
+        <textarea autoComplete="off" ref={input} aria-label="Message Fathom" rows={1} maxLength={32000} enterKeyHint={mobile ? 'enter' : 'send'} readOnly={running || preparing} placeholder="Where should we begin?" value={draft} onChange={event=>setDraft(event.target.value)} onPaste={event => {const files=event.clipboardData.files; if(files.length){event.preventDefault(); void addImages(files)}}} onKeyDown={event => {
           if (enterSends(event, 'enter', mobile)) { event.preventDefault(); void send() }
         }}/>
         <div className="fc-compose-bottom"><div>

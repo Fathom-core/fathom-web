@@ -104,8 +104,8 @@ app.use('/api/skills', requireAccount, skillsRouter(sql));
 app.use('/api/artifacts', requireAccount, express.json({limit:'512kb'}), artifactRouter(sql))
 setInterval(()=>sweepArtifacts(sql).catch(()=>console.warn('Artifact cleanup pending.')),300000).unref()
 app.use('/api/chats', requireAccount, express.json({ limit: '512kb' }), chatRouter(sql));
-app.use(express.json({ limit: '48kb' }));
-app.use('/api/providers', requireAccount, providerRouter(sql));
+const accountJson = express.json({ limit: '48kb' });
+app.use('/api/providers', requireAccount, accountJson, providerRouter(sql));
 app.get('/api/account', requireAccount, async (req, res) => {
   const [row] = await sql`SELECT
     (SELECT preferences FROM fathom_app.user_preferences WHERE user_id=${req.accountId}) AS preferences,
@@ -113,7 +113,7 @@ app.get('/api/account', requireAccount, async (req, res) => {
     (SELECT image FROM fathom_app.account_profiles WHERE user_id=${req.accountId}) AS image`;
   res.json({ userId: req.accountId, preferences: row?.preferences ?? null, updatedAt: row?.updated_at ?? null, profileImage: row?.image ?? null });
 });
-app.put('/api/account/settings', requireAccount, async (req, res) => {
+app.put('/api/account/settings', requireAccount, accountJson, async (req, res) => {
   const validation = preferences.safeParse(req.body);
   if (!validation.success) return res.status(400).json({ error: 'Invalid account preferences.' });
   const rows = await sql`insert into fathom_app.user_preferences AS prefs(user_id, preferences)
@@ -122,7 +122,7 @@ app.put('/api/account/settings', requireAccount, async (req, res) => {
     returning preferences, updated_at`;
   res.json({ preferences: rows[0].preferences, updatedAt: rows[0].updated_at });
 });
-app.patch('/api/account/web-settings', requireAccount, async (req,res) => {
+app.patch('/api/account/web-settings', requireAccount, accountJson, async (req,res) => {
   const validation=z.strictObject({webSearch:z.boolean(),webRead:z.boolean()}).safeParse(req.body)
   if(!validation.success)return res.status(400).json({error:'Invalid web settings.'})
   const rows=await sql`INSERT INTO fathom_app.user_preferences AS prefs(user_id,preferences) VALUES(${req.accountId},${JSON.stringify(validation.data)}::jsonb)
@@ -130,7 +130,7 @@ app.patch('/api/account/web-settings', requireAccount, async (req,res) => {
     RETURNING preferences->'webSearch' AS "webSearch",preferences->'webRead' AS "webRead"`
   res.json(rows[0])
 });
-app.patch('/api/account/resource-settings', requireAccount, async (req,res) => {
+app.patch('/api/account/resource-settings', requireAccount, accountJson, async (req,res) => {
   const validation=z.strictObject(Object.fromEntries(resourceKeys.map(key=>[key,z.boolean().optional()]))).safeParse(req.body)
   if(!validation.success || !Object.keys(validation.data).length)return res.status(400).json({error:'Invalid resource settings.'})
   const rows=await sql`INSERT INTO fathom_app.user_preferences AS prefs(user_id,preferences) VALUES(${req.accountId},${JSON.stringify(validation.data)}::jsonb)

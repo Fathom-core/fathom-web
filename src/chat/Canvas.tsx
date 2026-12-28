@@ -1,3 +1,4 @@
+import {useOverlayFocus} from './Media'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Check, Copy, Download, Expand, FileText, Minimize2, Pin, Trash2, X } from 'lucide-react'
 import { accountFetch, useAccount } from './account'
@@ -297,6 +298,15 @@ export function Canvas({
   const close = () => {
     if (draft === undefined || window.confirm('Discard unsaved changes?')) api.close()
   }
+  const [compact,setCompact]=useState(()=>matchMedia('(max-width: 900px)').matches)
+  const modal=expanded||compact
+  const panel=useOverlayFocus(close,modal)
+  useEffect(()=>{
+    const media=matchMedia('(max-width: 900px)')
+    const sync=()=>setCompact(media.matches)
+    media.addEventListener?.('change',sync)
+    return ()=>media.removeEventListener?.('change',sync)
+  },[])
   async function save() {
     setBusy(true)
     const version = await api.change(item, draft === undefined ? { restore: selected } : { content: draft })
@@ -314,6 +324,10 @@ export function Canvas({
   }
   return (
     <aside
+      ref={panel}
+      tabIndex={-1}
+      role={modal?'dialog':undefined}
+      aria-modal={modal||undefined}
       aria-label="Artifact canvas"
       className={'fc-live-canvas' + (expanded ? ' fullscreen' : '')}
       style={{ width: width + 'vw' }}
@@ -322,6 +336,8 @@ export function Canvas({
         role="separator"
         aria-label="Resize canvas"
         aria-orientation="vertical"
+        aria-valuemin={30}
+        aria-valuemax={66}
         aria-valuenow={width}
         tabIndex={0}
         onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}

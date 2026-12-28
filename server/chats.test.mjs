@@ -79,7 +79,7 @@ beforeAll(async () => {
   vi.stubEnv('PROVIDER_ENCRYPTION_KEY', randomBytes(32).toString('base64'))
   await db.exec('create schema neon_auth; create table neon_auth."user" (id uuid primary key)')
   await db.query('insert into neon_auth."user" values ($1), ($2)', [alice, bob])
-  for (const name of ['001-account-preferences', '002-provider-engine', '003-text-chat', '004-web-tools', '005-images', '006-documents', '007-memory','008-projects','009-account-skills','012-provider-usage','013-artifacts'])
+  for (const name of ['001-account-preferences', '002-provider-engine', '003-text-chat', '004-web-tools', '005-images', '006-documents', '007-memory','008-projects','009-account-skills','010-account-profile','012-provider-usage','013-artifacts','014-image-retention'])
     await db.exec(await readFile('migrations/' + name + '.sql', 'utf8'))
   await db.query('insert into fathom_app.user_preferences(user_id,preferences) values ($1,$2)', [alice, '{"instructions":"Concise"}'])
   const sql = database = async (strings, ...args) => {
@@ -1303,3 +1303,92 @@ it('versions real artifacts across sessions and isolates every operation by user
   expect(invalid.at(-1).reply.error).toMatch(/complete artifact/)
   expect((await (await call(authA,'/artifacts')).json()).items).toEqual([])
 },20000)
+
+it('revokes an in-flight image read and queues cleanup when storage is down during clear', async()=>{
+  const {sweepImages}=await import('./account-profile.mjs')
+  const creator=(await (await call(authA,'/providers')).json()).connections
+    .flatMap(c=>c.models).find(m=>m.id==='creator').ref
+  const chat=randomUUID()
+  const job={...input(),model:creator,action:{type:'image',text:'A bird'}}
+  const frames=await events(authA,chat,job)
+  const path='/chats/'+chat, url=path+'/images/'+job.requestId
+  const entered=Promise.withResolvers(), release=Promise.withResolvers()
+  storage.mockImplementationOnce(async(method,key)=>{
+    entered.resolve(key)
+    await release.promise
+    return objects.get(key)
+  })
+  const pending=call(secondDevice,url)
+  const key=await entered.promise
+  storage.mockRejectedValueOnce(new Error('offline'))
+  try {
+    expect((await call(authA,path,{revision:frames[0].chat.revision,clear:true},'PATCH')).status).toBe(200)
+  } finally { release.resolve() }
+  expect.soft((await pending).status).toBe(404)
+  expect((await call(authA,url)).status).toBe(404)
+  expect(objects.has(key)).toBe(true)
+  await sweepImages(database,()=>storage)
+  expect(objects.has(key)).toBe(false)
+},10000)
+
+it('paginates 325 conversations across devices without losing long histories or leaking records',async()=>{
+  const fixture=Array.from({length:600},(_,i)=>({id:randomUUID(),role:i%2?'assistant':'user',text:'x'.repeat(800)}))
+  await db.query(`INSERT INTO fathom_app.conversations(user_id,id,revision,document)
+    SELECT $1,id,gen_random_uuid(), jsonb_build_object('id',id,'title','load fixture','messages',
+      CASE WHEN n<=50 THEN $2::jsonb ELSE '[]'::jsonb END)
+    FROM (SELECT n,('00000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid AS id FROM generate_series(1,325) n) f`,
+    [alice,JSON.stringify(fixture)])
+  try {
+    const ids=new Set()
+    let after='',pages=0,long=0
+    do {
+      const result=await call(pages%2?secondDevice:authA,'/chats'+(after?'?after='+after:''))
+      const {chats,after:next}=await result.json()
+      expect(chats.length).toBeLessThanOrEqual(50)
+      expect(Buffer.byteLength(JSON.stringify(chats))).toBeLessThan(3100000)
+      for(const c of chats.filter(c=>c.title==='load fixture')){
+        ids.add(c.id)
+        if(c.messages.length){long++;expect(c.messages.at(-1)).toEqual(fixture.at(-1))}
+      }
+      after=next
+      expect(++pages).toBeLessThan(40)
+    } while(after)
+    expect(ids.size).toBe(325)
+    expect(long).toBe(50)
+    expect((await history(authB)).some(c=>ids.has(c.id))).toBe(false)
+  } finally {
+    await db.query("DELETE FROM fathom_app.conversations WHERE user_id=$1 AND document->>'title'='load fixture'",[alice])
+  }
+},30000)
+
+it('recovers interrupted private uploads after a restart without touching committed objects', async()=>{
+  const {persistStagedDocument}=await import('./documents.mjs')
+  const {saveImage}=await import('./images.mjs')
+  const chat=randomUUID(), image=randomUUID(), doc=randomUUID(), good=randomUUID()
+  const bytes=Buffer.from('private')
+  // Stop at the metadata boundary after PUT and lose all subsequent writes.
+  // The next worker gets only persistent SQL and storage, no in-memory jobs.
+  const offline=async(strings,...args)=>{
+    if(strings[0].includes('INSERT INTO fathom_app.artifact_cleanup'))return database(strings,...args)
+    throw Error('worker offline')
+  }
+  const bucket=async(method,...args)=>{
+    if(method==='DELETE')throw Error('offline')
+    return storage(method,...args)
+  }
+  const stage=(sql,store,id)=>persistStagedDocument(sql,store,alice,id,'private.txt',bytes,[],()=>false)
+  await expect(stage(offline,bucket,doc)).rejects.toThrow()
+  await expect(saveImage(offline,bucket,alice,chat,{id:image,model:other},
+    {mime:'image/png',bytes},AbortSignal.timeout(5000))).rejects.toThrow()
+  await stage(database,storage,good)
+  const live='documents/'+alice+'/'+good
+  const lost=['documents/'+alice+'/'+doc,'images/'+alice+'/'+chat+'/'+image]
+  for(const key of [live,...lost])expect(objects.has(key)).toBe(true)
+  await database`UPDATE fathom_app.artifact_cleanup SET due=now()`
+  await sweepArtifacts(database,()=>storage)
+  for(const key of lost)expect(objects.has(key)).toBe(false)
+  expect(objects.has(live)).toBe(true)
+  await database`DELETE FROM fathom_app.documents WHERE user_id=${alice} AND id=${good}`
+  await sweepDocuments(database,()=>storage)
+  expect(objects.has(live)).toBe(false)
+})

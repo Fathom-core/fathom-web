@@ -112,10 +112,12 @@ it('cleans only an unclaimed upload when client disconnects during storage or me
       return []
     }
     expect(await persistStagedDocument(sql,store,'test-user','fixture-id','fixture.txt',Buffer.from('sample'),[{label:'L1',text:'sample'}],()=>disconnected)).toBe(false)
-    expect(operations[0]).toEqual(['PUT','documents/test-user/fixture-id'])
-    expect(operations[1][0]).toContain('INSERT INTO fathom_app.documents')
-    expect(operations[2][0]).toContain('DELETE FROM fathom_app.documents WHERE user_id=? AND id=? AND chat_id IS NULL')
-    expect(operations[2][1]).toEqual(['test-user','fixture-id'])
+    expect(operations[0][0]).toContain('INSERT INTO fathom_app.artifact_cleanup')
+    expect(operations[2][0]).toContain('DELETE FROM fathom_app.artifact_cleanup')
+    expect(operations[1]).toEqual(['PUT','documents/test-user/fixture-id'])
+    expect(operations[2][0]).toContain('INSERT INTO fathom_app.documents')
+    expect(operations[3][0]).toContain('DELETE FROM fathom_app.documents WHERE user_id=? AND id=? AND chat_id IS NULL')
+    expect(operations[3][1]).toEqual(['test-user','fixture-id'])
   }
 })
 
@@ -128,5 +130,5 @@ it('does not delete successful staged uploads or store already aborted ones',asy
   expect(await persistStagedDocument(...args,()=>true)).toBe(false)
   expect(operations).toBe(0)
   expect(await persistStagedDocument(...args,()=>false)).toBe(true)
-  expect(operations).toBe(2)
+  expect(operations).toBe(3)
 })

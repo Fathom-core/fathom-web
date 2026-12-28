@@ -202,7 +202,7 @@ export default function ChatApp() {
   useEffect(() => { if (route.startsWith('/app/explore')) setExploreOpen(true) }, [route])
   useEffect(() => { const light = state.settings.appearance === 'light' || (state.settings.appearance === 'system' && matchMedia('(prefers-color-scheme: light)').matches); document.documentElement.dataset.chatTheme = light ? 'light' : 'dark'; return () => { delete document.documentElement.dataset.chatTheme } }, [state.settings.appearance])
   useEffect(() => { const onNetwork = () => setOnline(navigator.onLine); addEventListener('online', onNetwork); addEventListener('offline', onNetwork); return () => { removeEventListener('online', onNetwork); removeEventListener('offline', onNetwork) } }, [])
-  useEffect(() => { const onKey = (e: globalThis.KeyboardEvent) => { if (voice) return; if (e.key === 'Escape') { if (document.querySelector('dialog[open]')) return; setModal(null); setSidebar(false); setArtifactId(null) } if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setModal('palette') } if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'o') { e.preventDefault(); newChat() } }; addEventListener('keydown', onKey); return () => removeEventListener('keydown', onKey) }, [voice])
+  useEffect(() => { const onKey = (e: globalThis.KeyboardEvent) => { if (voice || document.querySelector('.fc-live-canvas[aria-modal=true]')) return; if (e.key === 'Escape') { if (document.querySelector('dialog[open]')) return; setModal(null); setSidebar(false); setArtifactId(null) } if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setModal('palette') } if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'o') { e.preventDefault(); newChat() } }; addEventListener('keydown', onKey); return () => removeEventListener('keydown', onKey) }, [voice])
   useLayoutEffect(() => {
     const el = scroller.current
     if (!el) { scrollView.current = ''; return }
@@ -392,7 +392,7 @@ export default function ChatApp() {
         setPendingView(null)
         // Restore an unsaved draft rather than silently discarding it. The
         // history hook still blocks retries if server acceptance is uncertain.
-        if (!regenerate) { setDraft(sentDraft); if (path() === route) { setFiles(sentFiles); setEditing(sentEdit) } }
+        if (!regenerate) { setDraft(current => current || sentDraft); if (path() === route) { setFiles(sentFiles); setEditing(sentEdit) } }
       },
     })
   }
@@ -535,7 +535,7 @@ export default function ChatApp() {
     updateChat(targetChat.id, c => ({ ...c, projectId: created.id }))
     setProjectName(''); setModal(null)
   }
-  const allFiles = libraryFiles(state)
+  const allFiles = useMemo(() => library ? libraryFiles(state) : [], [library, state.conversations, state.projects])
   const openLibraryFile = (file: LibraryFile) => account.user && file.kind !== 'attachment'
     ? docs.select({...file,bytes:file.size}) : setSelectedFile(file)
   const removeLibraryFile = (file: LibraryFile) => confirm(
