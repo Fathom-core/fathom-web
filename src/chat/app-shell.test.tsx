@@ -53,6 +53,7 @@ it('labels the native dialog, focuses its search field, restores opener on close
 it('dismisses a stale modal when browser navigation changes the route',()=>{
   render(<ChatApp/>)
   fireEvent.click(screen.getByRole('button',{name:'Open profile and settings'}))
+  fireEvent.click(screen.getByRole('link',{name:/Privacy & data/}))
   fireEvent.click(screen.getByRole('button',{name:'Clear local data'}))
   expect(screen.getByRole('dialog',{name:'Confirm action'})).toBeTruthy()
   act(()=>{

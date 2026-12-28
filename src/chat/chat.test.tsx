@@ -125,6 +125,8 @@ describe('local chat workspace', () => {
     expect(screen.queryByRole('button', { name: /^Settings$/ })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Open profile and settings' }))
     expect(location.pathname).toBe('/app/settings')
+    fireEvent.click(screen.getByRole('link', { name: /Profile & account/ }))
+    expect(location.pathname).toBe('/app/settings/profile')
     expect(screen.getByRole('link', { name: 'Log in' }).getAttribute('href')).toBe('/login')
     expect(screen.getByRole('link', { name: 'Create account' }).getAttribute('href')).toBe('/signup')
     expect(screen.getByRole('button', { name: /Sign out · no active session/ }).hasAttribute('disabled')).toBe(true)
@@ -904,6 +906,7 @@ it('automatically searches an explicitly public online lookup without opening To
 it('saves separate default-on web settings and disables automatic web for ordinary turns',async()=>{
   const {fetcher}=await signedInChat()
   fireEvent.click(screen.getByRole('button',{name:'Open profile and settings'}))
+  fireEvent.click(screen.getByRole('link',{name:/Web & tools/}))
   const search=screen.getByLabelText('Web search') as HTMLInputElement
   const read=screen.getByLabelText('Read public pages') as HTMLInputElement
   expect(search.checked).toBe(true)

@@ -1,0 +1,35 @@
+.fc-settings-shell{max-width:1150px;margin:0 auto;padding:42px clamp(18px,3vw,44px) 64px}
+.fc-settings-heading{margin-bottom:28px}
+.fc-settings-heading h1{font-size:clamp(29px,3.5vw,43px);font-weight:550;line-height:1.2;margin:7px 0}
+.fc-settings-heading h1:focus{outline:none}
+.fc-settings-heading p{color:var(--fc-muted);margin:0}
+.fc-settings-back{display:inline-flex;align-items:center;gap:8px;color:var(--fc-muted);font-size:13px;margin-bottom:12px;padding:5px 0}
+.fc-settings-back:hover{color:var(--fc-text)}
+.fc-settings-nav{display:grid;gap:4px;max-width:760px}
+.fc-settings-nav a{display:flex;align-items:center;gap:15px;min-width:0;padding:15px 16px;border:1px solid var(--fc-line);border-radius:10px;color:var(--fc-text);text-decoration:none;background:var(--fc-panel)}
+.fc-settings-nav a:hover,.fc-settings-nav a[aria-current=page]{background:var(--fc-raised);border-color:var(--fc-accent)}
+.fc-settings-nav a>svg:first-child{flex:none;color:var(--fc-accent)}
+.fc-settings-nav a>span{min-width:0;flex:1;display:grid;gap:2px}
+.fc-settings-nav a strong{font-weight:600;font-size:14px}
+.fc-settings-nav a small{font-family:inherit;font-size:12px;letter-spacing:0;line-height:1.5}
+.fc-settings-chevron{flex:none;color:var(--fc-muted)}
+.fc-settings-detail .fc-settings-layout{display:grid;grid-template-columns:minmax(190px,230px) minmax(0,1fr);gap:clamp(20px,3vw,36px);align-items:start}
+.fc-settings-detail .fc-settings-nav{position:sticky;top:14px;max-width:none;gap:5px}
+.fc-settings-detail .fc-settings-nav a{padding:10px;gap:10px;background:transparent;border-color:transparent}
+.fc-settings-detail .fc-settings-nav a:hover,.fc-settings-detail .fc-settings-nav a[aria-current=page]{background:var(--fc-raised);border-color:var(--fc-line)}
+.fc-settings-detail .fc-settings-nav a[aria-current=page]{box-shadow:inset 2px 0 var(--fc-accent)}
+.fc-settings-detail .fc-settings-nav a small,.fc-settings-detail .fc-settings-chevron{display:none}
+.fc-settings-page{min-width:0;border:1px solid var(--fc-line);border-radius:14px;padding:clamp(16px,2.7vw,26px);background:var(--fc-panel);overflow-wrap:anywhere}
+.fc-settings-page>.fc-settings-group:first-child{padding-top:0;border-top:0}
+.fc-settings-page>.fc-settings-group:last-child{padding-bottom:0}
+.fc-settings-page .fc-setting-line select,.fc-settings-page .fc-setting-line input{max-width:100%;min-width:0}
+.fc-settings-page .fc-setting-line select{width:min(360px,60%);text-overflow:ellipsis}
+.fc-settings-page .fc-setting-line input[type=range]{width:min(220px,60%)}
+.fc-settings-save{border-top:1px solid var(--fc-line);padding-top:18px;margin-top:18px;display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.fc-settings-save p{margin:0;color:var(--fc-muted)}
+.fc-settings-save .fc-button:disabled{opacity:.6;cursor:default}
+.fc-settings-page .fc-settings-group p:last-child{margin-bottom:0}
+@media(max-width:1050px) and (min-width:801px){.fc-settings-detail .fc-settings-layout{grid-template-columns:minmax(150px,180px) minmax(0,1fr);gap:16px}.fc-settings-detail .fc-settings-nav a{padding:9px 7px;gap:7px}}
+@media(max-width:800px){.fc-settings-shell{padding:24px 16px 48px}.fc-settings-heading{margin-bottom:22px}.fc-settings-detail .fc-settings-layout{display:block}.fc-settings-detail .fc-settings-nav{display:none}.fc-settings-nav a{padding:14px 12px;min-height:64px}.fc-settings-page{padding:16px}.fc-settings-page .fc-setting-line select{width:100%}}
+.fc-settings-save>small{flex-basis:100%;font-family:inherit;letter-spacing:0}
+@media(min-width:1100px){.fc-settings-shell:not(.fc-settings-detail) .fc-settings-nav{grid-template-columns:repeat(2,minmax(0,1fr));max-width:900px;gap:10px}}
