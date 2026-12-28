@@ -113,6 +113,10 @@ export function documentRouter(sql, storage = imageStore) {
     const [file] = await sql`SELECT name FROM fathom_app.documents WHERE user_id=${req.accountId} AND id=${req.params.id}`
     if (!file) return res.sendStatus(404)
     const url = await storage()('SIGN', key(req.accountId,req.params.id))
+    // Signing is asynchronous. A deletion in another tab must not mint a
+    // fresh capability after the file's ownership record has disappeared.
+    const [stillOwned] = await sql`SELECT id FROM fathom_app.documents WHERE user_id=${req.accountId} AND id=${req.params.id}`
+    if (!stillOwned) return res.sendStatus(404)
     res.json({url})
   })
   router.delete('/:id', async (req,res) => {
