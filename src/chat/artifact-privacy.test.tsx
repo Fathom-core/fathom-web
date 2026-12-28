@@ -27,7 +27,8 @@ it('prefixes HTML with an offline CSP, retains source and keeps the preview sand
   expect(frame.getAttribute('referrerpolicy')).toBe('no-referrer')
   const markup = frame.getAttribute('srcdoc')!
   expect(markup).toBe(offlineHtml(content))
-  expect(markup.indexOf('Content-Security-Policy')).toBeLessThan(markup.indexOf('https://example.test'))
+  expect(markup).not.toContain('https://example.test')
+  expect(markup.indexOf('Content-Security-Policy')).toBeLessThan(markup.indexOf('Preview text'))
   expect(markup).toContain("default-src 'none'")
   expect(markup).toContain("connect-src 'none'")
   expect(markup).toContain("frame-src 'none'")

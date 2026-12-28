@@ -1,3 +1,4 @@
+import { artifactRouter, sweepArtifacts } from './artifacts.mjs'
 import { resourceKeys } from '../shared/tool-permissions.mjs'
 import { profileRouter, sweepImages } from './account-profile.mjs'
 import { skillsRouter } from './skills.mjs'
@@ -73,7 +74,7 @@ async function documentReadiness() {
     return check?.ready === true;
   } catch { return false; }
 }
-app.get('/api/config', (_req, res) => res.json({ authUrl: authUrl.href, authEnabled: true, skills: true, profileSettings: true, resourceSettings: true, providerUsage: true, phase: 9, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, clodProvider: true, malibuLatencyTuning: true, modelGroups: false, personalModelGroups: false }));
+app.get('/api/config', (_req, res) => res.json({ authUrl: authUrl.href, authEnabled: true, skills: true, profileSettings: true, resourceSettings: true, providerUsage: true, phase: 10, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, clodProvider: true, malibuLatencyTuning: true, modelGroups: false, personalModelGroups: false }));
 app.get('/api/health', async (_req, res) => {
   try {
     await sql`select 1 from fathom_app.user_preferences limit 1`;
@@ -84,9 +85,10 @@ app.get('/api/health', async (_req, res) => {
     await sql`SELECT key_usage_id FROM fathom_app.provider_usage LIMIT 0`;
     await sql`SELECT fathom_app.account_exists('00000000-0000-0000-0000-000000000000'::uuid)`;
     await sql`SELECT id FROM fathom_app.image_deletions LIMIT 0`;
+    await sql`SELECT id FROM fathom_app.artifacts LIMIT 1`
     const documentsReady = await documentReadiness();
     const ready = process.env.DOCUMENT_RUNTIME_REQUIRED !== '1' || documentsReady;
-    res.status(ready ? 200 : 503).json({ status: ready ? 'ok' : 'unavailable', database: true, documentsReady, skills: true, profileSettings: true, resourceSettings: true, providerUsage: true, phase: 9, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, clodProvider: true, malibuLatencyTuning: true, modelGroups: false, personalModelGroups: false }); }
+    res.status(ready ? 200 : 503).json({ status: ready ? 'ok' : 'unavailable', database: true, documentsReady, skills: true, profileSettings: true, resourceSettings: true, providerUsage: true, phase: 10, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, clodProvider: true, malibuLatencyTuning: true, modelGroups: false, personalModelGroups: false }); }
   catch { res.status(503).json({ status: 'unavailable', database: false }); }
 });
 app.use('/api/account/profile', requireAccount, profileRouter(sql));
@@ -97,6 +99,8 @@ app.use('/api/speech', requireAccount, speechRouter(sql));
 app.use('/api/projects', requireAccount, express.json({limit:'32kb'}), projectRouter(sql));
 app.use('/api/memory', requireAccount, memoryRouter(sql));
 app.use('/api/skills', requireAccount, skillsRouter(sql));
+app.use('/api/artifacts', requireAccount, express.json({limit:'512kb'}), artifactRouter(sql))
+setInterval(()=>sweepArtifacts(sql).catch(()=>console.warn('Artifact cleanup pending.')),300000).unref()
 app.use('/api/chats', requireAccount, express.json({ limit: '512kb' }), chatRouter(sql));
 app.use(express.json({ limit: '48kb' }));
 app.use('/api/providers', requireAccount, providerRouter(sql));
@@ -112,7 +116,7 @@ app.put('/api/account/settings', requireAccount, async (req, res) => {
   if (!validation.success) return res.status(400).json({ error: 'Invalid account preferences.' });
   const rows = await sql`insert into fathom_app.user_preferences AS prefs(user_id, preferences)
     values (${req.accountId}, ${JSON.stringify(validation.data)}::jsonb)
-    on conflict(user_id) do update set preferences = prefs.preferences || (excluded.preferences - ARRAY['webSearch','webRead','imageGeneration','imageAnalysis','documentAnalysis','memoryRecall','projectResources','skillsEnabled']::text[]), updated_at = now()
+    on conflict(user_id) do update set preferences = prefs.preferences || (excluded.preferences - ARRAY['webSearch','webRead','imageGeneration','imageAnalysis','documentAnalysis','memoryRecall','projectResources','skillsEnabled','artifactsEnabled']::text[]), updated_at = now()
     returning preferences, updated_at`;
   res.json({ preferences: rows[0].preferences, updatedAt: rows[0].updated_at });
 });

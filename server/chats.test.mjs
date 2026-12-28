@@ -1,3 +1,4 @@
+import {artifactRouter,sweepArtifacts} from './artifacts.mjs'
 import { skillsRouter } from './skills.mjs'
 import { projectRouter } from './projects.mjs'
 import { memoryRouter, recall } from './memory.mjs'
@@ -78,7 +79,7 @@ beforeAll(async () => {
   vi.stubEnv('PROVIDER_ENCRYPTION_KEY', randomBytes(32).toString('base64'))
   await db.exec('create schema neon_auth; create table neon_auth."user" (id uuid primary key)')
   await db.query('insert into neon_auth."user" values ($1), ($2)', [alice, bob])
-  for (const name of ['001-account-preferences', '002-provider-engine', '003-text-chat', '004-web-tools', '005-images', '006-documents', '007-memory','008-projects','009-account-skills','012-provider-usage'])
+  for (const name of ['001-account-preferences', '002-provider-engine', '003-text-chat', '004-web-tools', '005-images', '006-documents', '007-memory','008-projects','009-account-skills','012-provider-usage','013-artifacts'])
     await db.exec(await readFile('migrations/' + name + '.sql', 'utf8'))
   await db.query('insert into fathom_app.user_preferences(user_id,preferences) values ($1,$2)', [alice, '{"instructions":"Concise"}'])
   const sql = database = async (strings, ...args) => {
@@ -108,6 +109,7 @@ beforeAll(async () => {
   authB = await token(bob)
   const app = express()
   app.use(express.json(), accountMiddleware(origin, publicKey))
+  app.use('/artifacts',artifactRouter(sql,()=>storage))
   app.use('/projects', projectRouter(sql))
   app.use('/memory', memoryRouter(sql))
   app.use('/skills', skillsRouter(sql))
@@ -148,6 +150,7 @@ it('streams temporary text using only its supplied history, with no saved conver
   mode=undefined
   const before=await history(authA)
   const request={requestId:randomUUID(),model,reasoning:'Balanced',text:'Temporary isolated follow-up',history:[{role:'user',text:'The ephemeral topic'},{role:'assistant',text:'First response'}]}
+  expect((await call(authA,'/chats/temporary/turn',{...request,artifact:true})).status).toBe(400)
   const result=await call(authA,'/chats/temporary/turn',request)
   const raw=await result.text()
   expect(result.status,raw).toBe(200)
@@ -396,6 +399,7 @@ it('rejects unsupported models and forged context before provider access', async
   await db.query(`update fathom_app.provider_accounts set registry=jsonb_set(registry,
     '{connections,0,models,0,capabilities}', '["Output: image"]'::jsonb) where user_id=$1`, [alice])
   expect((await call(authA, path, input())).status).toBe(422)
+  expect((await call(authA, path, {...input(),artifact:true})).status).toBe(422)
   expect(send.mock.calls).toHaveLength(calls)
 })
 
@@ -1232,3 +1236,70 @@ it('records accepted chat requests and only provider-reported tokens through the
   expect(BigInt(measured.reportedTokens)).toBe(BigInt(baseline.reportedTokens)+19n)
   expect(BigInt(measured.tokenReports)).toBe(BigInt(baseline.tokenReports)+1n)
 })
+
+it('versions real artifacts across sessions and isolates every operation by user, project and chat',async()=>{
+  const project=async name=>(await (await call(authA,'/projects',{name,description:''})).json()).id
+  const a=await project('Garden'),b=await project('Travel')
+  const chat=randomUUID()
+  const job=(revision=null)=>({...input(revision),model:other,artifact:true,webAuto:true})
+  const answer=content=>send.mockImplementationOnce(async()=>response([Buffer.from(
+    delta(JSON.stringify({title:'Budget',format:'md',content}))+'data: [DONE]\n\n')]))
+  answer('# Private budget')
+  const frames=await events(authA,chat,{...job(),projectId:a})
+  const reply=frames.at(-1).reply
+  expect(reply.error).toBeUndefined()
+  expect(frames.some(f=>f.artifactBytes>0)).toBe(true)
+  expect(JSON.stringify(frames)).not.toContain('Private budget')
+  expect(send.mock.lastCall[2].messages.at(-1).content).toContain('Artifact output contract')
+  expect(send.mock.lastCall[2].tools).toBeUndefined()
+  const id=reply.artifactId, path='/artifacts/'+id, scoped=path+'?project='+a
+  const version=v=>path+'/'+v+'?project='+a
+  expect((await (await call(secondDevice,'/artifacts')).json()).items).toContainEqual(expect.objectContaining({id,projectId:a,chatId:chat,version:1}))
+  expect((await (await call(authB,'/artifacts')).json()).items).toEqual([])
+  expect((await call('bad',version(1))).status).toBe(401)
+  for(const [token,scope] of [[authA,b],[authB,a]]) {
+    for(const suffix of ['','&download=md'])expect((await call(token,path+'/1?project='+scope+suffix)).status).toBe(404)
+    for(const method of ['PATCH','DELETE'])expect((await call(token,path+'?project='+scope,{version:1,restore:1},method)).status).toBe(404)
+  }
+  expect((await call(authA,'/chats/'+randomUUID()+'/turn',{...job(),projectId:b,artifact:{id,version:1}})).status).toBe(404)
+  const patch=body=>call(secondDevice,scoped,body,'PATCH')
+  expect((await patch({version:1,content:'v2'})).status).toBe(200)
+  expect((await patch({version:1,content:'stale'})).status).toBe(409)
+  answer('v3')
+  const revise=await events(authA,chat,{...job(frames[0].chat.revision),artifact:{id,version:2}})
+  expect(send.mock.lastCall[2].messages.at(-1).content).toContain('v2')
+  expect(revise.at(-1).reply.artifactVersion).toBe(3)
+  answer('v4')
+  const regen=await events(authA,chat,{...job(revise[0].chat.revision),action:{type:'regenerate',messageId:revise.at(-1).reply.id}})
+  expect(regen.at(-1).reply.artifactVersion).toBe(4)
+  const large='Hello '.repeat(3500)
+  expect((await patch({version:4,content:large})).status).toBe(200)
+  expect([...objects.keys()].some(k=>k.includes(id))).toBe(true)
+  expect(await (await call(secondDevice,version(5)+'&download=md')).text()).toBe(large)
+  expect((await patch({version:5,restore:1})).status).toBe(200)
+  expect((await patch({version:6,title:'Restored'})).status).toBe(200)
+  expect((await (await call(authA,version(6))).json())).toMatchObject({content:'# Private budget',title:'Restored'})
+  for(const [format,magic] of [['pdf','%PDF'],['docx','PK']]){
+    const file=await call(authA,version(1)+'&download='+format)
+    expect(Buffer.from(await file.arrayBuffer()).subarray(0,magic.length).toString()).toBe(magic)
+  }
+  await db.query("UPDATE fathom_app.user_preferences SET preferences=preferences||'{\"artifactsEnabled\":false}'::jsonb WHERE user_id=$1",[alice])
+  const calls=send.mock.calls.length
+  expect((await call(authA,'/chats/'+randomUUID()+'/turn',job())).status).toBe(403)
+  expect((await patch({version:6,content:'blocked'})).status).toBe(403)
+  expect(send.mock.calls.length).toBe(calls)
+  await db.query("UPDATE fathom_app.user_preferences SET preferences=preferences-'artifactsEnabled' WHERE user_id=$1",[alice])
+  const listing=async()=>(await (await call(authA,'/artifacts?chat='+chat)).json()).items
+  expect(await listing()).toHaveLength(1)
+  const moved=await call(secondDevice,'/chats/'+chat,{revision:regen[0].chat.revision,projectId:b},'PATCH')
+  expect(moved.status).toBe(200)
+  expect(await listing()).toEqual([])
+  expect((await call(authA,'/chats/'+chat+'/turn',{...job((await moved.json()).revision),artifact:{id,version:6}})).status).toBe(404)
+  expect((await call(authA,scoped,{version:6},'DELETE')).status).toBe(200)
+  expect((await call(authA,version(1))).status).toBe(404)
+  await sweepArtifacts(database,()=>storage)
+  expect([...objects.keys()].some(k=>k.includes(id))).toBe(false)
+  const invalid=await events(authA,randomUUID(),job())
+  expect(invalid.at(-1).reply.error).toMatch(/complete artifact/)
+  expect((await (await call(authA,'/artifacts')).json()).items).toEqual([])
+},20000)
