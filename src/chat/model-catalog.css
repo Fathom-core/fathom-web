@@ -4,6 +4,6 @@
   overflow-wrap: anywhere;
 }
 .fc-model-dropdown .fc-option > svg,
-.fc-model-dropdown .fc-model-row > button:last-child {
+.fc-model-dropdown .fc-model-row > button:last-child:not(.fc-option) {
   flex-shrink: 0;
 }

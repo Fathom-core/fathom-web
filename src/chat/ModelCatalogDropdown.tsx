@@ -8,7 +8,7 @@ const supportText = (value: CatalogModel['vision']) => value === 'yes' ? 'Yes' :
 type Props = {
   models: CatalogModel[]; query: string; setQuery: (value: string) => void; activeModel: string;
   favorites: string[]; busy: boolean; working: boolean; hasImages: boolean;
-  onSelect: (id: string) => void; onFavorite: (id: string, enabled: boolean) => void; onConnect: () => void
+  onSelect: (id: string) => void; onFavorite?: (id: string, enabled: boolean) => void; onConnect: () => void
 }
 
 export default function ModelCatalogDropdown({models,query,setQuery,activeModel,favorites,busy,working,hasImages,onSelect,onFavorite,onConnect}: Props) {
@@ -46,7 +46,7 @@ export default function ModelCatalogDropdown({models,query,setQuery,activeModel,
         </span>
         {m.id===activeModel && <Check size={16}/>}
       </button>
-      <button type="button" title={favorites.includes(m.id) ? 'Remove favorite' : 'Favorite model'} aria-label={(favorites.includes(m.id)?'Remove favorite: ':'Favorite model: ')+m.name} aria-pressed={favorites.includes(m.id)} disabled={busy} onClick={()=>onFavorite(m.id,!favorites.includes(m.id))}>{favorites.includes(m.id)?'★':'☆'}</button>
+      {onFavorite && <button type="button" title={favorites.includes(m.id) ? 'Remove favorite' : 'Favorite model'} aria-label={(favorites.includes(m.id)?'Remove favorite: ':'Favorite model: ')+m.name} aria-pressed={favorites.includes(m.id)} disabled={busy} onClick={()=>onFavorite(m.id,!favorites.includes(m.id))}>{favorites.includes(m.id)?'★':'☆'}</button>}
     </div>)}
     {results.length>limit && <button className="fc-option" type="button" onClick={()=>setLimit(value=>value+60)}>Show more models</button>}
     {!models.length && (busy ? <p>Loading models…</p> : <button className="fc-option" onClick={onConnect}>Connect a provider in Settings</button>)}

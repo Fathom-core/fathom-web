@@ -1,25 +1,44 @@
-import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, EyeOff, Square, RotateCcw } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ArrowUp, ChevronDown, Sparkles, Square, RotateCcw } from 'lucide-react'
 import { accountFetch, useAccount } from './account'
 import type { CatalogModel } from './Providers'
 import type { Preferences } from './domain'
 import MarkdownAnswer from './MarkdownAnswer'
 import MessageCopy from './MessageCopy'
 import CodeBlock from './CodeBlock'
+import PrivateChatIcon from './PrivateChatIcon'
+import ModelCatalogDropdown from './ModelCatalogDropdown'
 import { enterSends } from './compose-keys'
 import './temporary-chat.css'
 
 type Pair = { id: string; prompt: string; reply: string; status: 'streaming' | 'complete' | 'error' | 'stopped'; error?: string; truncated?: boolean }
 type Event = { started?: boolean; truncated?: boolean; delta?: string; done?: boolean; error?: string }
 const interrupted = 'Connection interrupted. The provider may have charged for this request; retry manually if necessary.'
-export default function TemporaryChat({ models, defaultModel, busy, settings, mobile, onConnect, onExit }: {
-  models: CatalogModel[]; defaultModel: string; busy: boolean; settings: Preferences; mobile: boolean; onConnect: () => void; onExit: () => void
+export default function TemporaryChat({ models, defaultModel, busy, settings, mobile, onConnect, favorites }: {
+  models: CatalogModel[]; defaultModel: string; busy: boolean; settings: Preferences; mobile: boolean; onConnect: () => void; favorites: string[]
 }) {
   const account = useAccount()
   const [pairs, setPairs] = useState<Pair[]>([])
   const [draft, setDraft] = useState('')
   const [chosen, setChosen] = useState('')
   const [notice, setNotice] = useState('')
+  const [modelOpen, setModelOpen] = useState(false)
+  const [modelQuery, setModelQuery] = useState('')
+  const [reasoning, setReasoning] = useState(settings.reasoning)
+  const modelAnchor = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (!modelOpen) return
+    const outside = (event: PointerEvent) => { if (!modelAnchor.current?.contains(event.target as Node)) setModelOpen(false) }
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') { setModelOpen(false); modelAnchor.current?.querySelector('button')?.focus() } }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('keydown', escape)
+    return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape) }
+  }, [modelOpen])
+  useLayoutEffect(() => {
+    if (input.current) { input.current.style.height = 'auto'; input.current.style.height = Math.min(input.current.scrollHeight, 220) + 'px' }
+  }, [draft])
+
   const [running, setRunning] = useState(false)
   const active = useRef<AbortController | null>(null)
   const view = useRef<HTMLDivElement>(null)
@@ -34,7 +53,7 @@ export default function TemporaryChat({ models, defaultModel, busy, settings, mo
     const current = active.current
     active.current = null
     current?.abort()
-    setPairs([]); setDraft(''); setNotice(''); setRunning(false); following.current = true
+    setPairs([]); setDraft(''); setNotice(''); setRunning(false); following.current = true; input.current?.focus()
   }
   async function send() {
     const text = draft.trim()
@@ -63,7 +82,7 @@ export default function TemporaryChat({ models, defaultModel, busy, settings, mo
     let started = false
     try {
       const response = await accountFetch(account.client, '/api/chats/temporary/turn', {
-        method: 'POST', body: JSON.stringify({ requestId, model, reasoning: settings.reasoning, text, history }),
+        method: 'POST', body: JSON.stringify({ requestId, model, reasoning, text, history }),
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(155000)]),
       })
       if (!response.ok) {
@@ -108,16 +127,12 @@ export default function TemporaryChat({ models, defaultModel, busy, settings, mo
     }
   }
   return <div className="fc-chat-layout fc-temporary">
-    <div className="fc-temporary-banner">
-      <EyeOff size={19} aria-hidden="true" /><div><strong>Temporary chat</strong><small>Not saved to history or memory.</small></div>
-      <button className="fc-button" onClick={onExit}>Exit</button>
-    </div>
     <div className="fc-chat-scroll" ref={view} onScroll={event => { const node = event.currentTarget; following.current = node.scrollHeight - node.scrollTop - node.clientHeight < 100 }}>
       {!pairs.length ? <div className="fc-welcome fc-temporary-welcome">
-        <span className="fc-temporary-mark"><EyeOff size={34} aria-hidden="true" /></span>
+        <span className="fc-private-badge"><PrivateChatIcon size={17}/> Temporary chat</span>
         <h1>What’s on your mind?</h1>
-        <p>This chat disappears when you leave or refresh. It does not use saved memories, account instructions, projects or other chats.</p>
-        <p>Text only for now. Your selected AI provider still receives your messages and may retain them according to its own policies.</p>
+        <p>Not saved to history or memory.</p>
+        <p>Clears when you leave or refresh. Your provider’s data policies still apply.</p>
       </div> : <div className="fc-messages">{pairs.map(pair => <div key={pair.id}>
         <article className="fc-message user"><div className="fc-message-label">YOU</div><div className="fc-message-content"><p>{pair.prompt}</p></div></article>
         <article className="fc-message assistant"><div className="fc-message-label">FATHOM</div><div className="fc-message-content fc-prose">
@@ -130,21 +145,26 @@ export default function TemporaryChat({ models, defaultModel, busy, settings, mo
       </div>)}</div>}
     </div>
     <div className="fc-compose-wrap">
-      <div className="fc-temporary-tools">
-        <label>Model <select aria-label="Temporary chat model" value={selected?.id || ''} disabled={running || busy} onChange={event => setChosen(event.target.value)}>
-          <option value="" disabled>{models.length ? 'Choose a model' : 'No connected models'}</option>
-          {models.map(item => <option key={item.id} value={item.id}>{item.name} · {item.provider}</option>)}
-        </select></label>
-        <button onClick={reset} title="Start fresh"><RotateCcw size={15}/> Start fresh</button>
-        {!models.length && !busy && <button onClick={onConnect}>Connect provider</button>}
+      <div className="fc-compose-meta fc-private-controls">
+        <span className="fc-private-label" title="Only text chat is available in private mode"><PrivateChatIcon size={15}/> Private mode</span>
+        <button disabled={running} onClick={() => setReasoning(r=>r==='Fast'?'Balanced':r==='Balanced'?'Deep':'Fast')}>Reasoning: {reasoning}</button>
       </div>
       <div className="fc-composer">
-        <textarea aria-label="Message Fathom" rows={2} maxLength={32000} enterKeyHint={mobile ? 'enter' : settings.sendKey === 'enter' ? 'send' : 'enter'} readOnly={running} placeholder="Message privately…" value={draft} onChange={event=>setDraft(event.target.value)} onKeyDown={event => {
+        <textarea ref={input} aria-label="Message Fathom" rows={1} maxLength={32000} enterKeyHint={mobile ? 'enter' : settings.sendKey === 'enter' ? 'send' : 'enter'} readOnly={running} placeholder="Where should we begin?" value={draft} onChange={event=>setDraft(event.target.value)} onKeyDown={event => {
           if (enterSends(event, settings.sendKey, mobile)) { event.preventDefault(); void send() }
         }}/>
-        <div className="fc-compose-bottom"><span>{notice && <span role="status">{notice}</span>}</span><div>{running ? <button className="fc-send" title="Stop" aria-label="Stop" onClick={() => active.current?.abort()}><Square size={16}/></button> : <button className="fc-send" title="Send" aria-label="Send" disabled={!draft.trim()} onClick={() => void send()}><ArrowUp size={18}/></button>}</div></div>
+        <div className="fc-compose-bottom"><div>
+          <button onClick={reset} title="Start fresh" aria-label="Start fresh"><RotateCcw size={17}/></button>
+          {notice && <span className="fc-private-notice" role="status">{notice}</span>}
+        </div><div>
+          <div className="fc-model-anchor" ref={modelAnchor}>
+            <button className="fc-model-picker" aria-label="Choose model" aria-expanded={modelOpen} disabled={running} onClick={()=>{setModelQuery('');setModelOpen(v=>!v)}}><Sparkles size={14}/><span>{selected?.name || (model ? 'Unavailable model' : 'Choose model')}</span><ChevronDown size={13}/></button>
+            {modelOpen && <ModelCatalogDropdown models={models} query={modelQuery} setQuery={setModelQuery} activeModel={model} favorites={favorites} busy={busy} working={running} hasImages={false} onSelect={id=>{setChosen(id);setModelOpen(false);modelAnchor.current?.querySelector('button')?.focus()}} onConnect={onConnect}/>}
+          </div>
+          {running ? <button className="fc-send" title="Stop response" aria-label="Stop" onClick={() => active.current?.abort()}><Square size={16} fill="currentColor"/></button> : <button className="fc-send" title="Send" aria-label="Send" disabled={!draft.trim()} onClick={() => void send()}><ArrowUp size={18}/></button>}
+        </div></div>
       </div>
-      <p className="fc-footnote">Temporary conversation · Provider processing still applies.</p>
+      <p className="fc-footnote">Temporary chat · Text only · Not saved to history.</p>
     </div>
   </div>
 }
