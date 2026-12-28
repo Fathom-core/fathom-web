@@ -13,6 +13,7 @@ jobs:
         with:
           node-version: '24'
           cache: npm
+      - run: node scripts/check-lock-integrity.mjs
       - run: npm ci
       - run: npm test
       - run: npm run build
@@ -22,7 +23,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build production Docker runtime
-        run: docker build --tag fathom-document-test .
+        run: docker build --pull --tag fathom-document-test .
+      - name: Record Docker runtime package versions
+        run: >-
+          docker run --rm --network=none --entrypoint sh fathom-document-test
+          -c 'node --version && npm --version && cat /etc/os-release && dpkg-query -W'
       - name: Run OCR with free-tier ceilings and no network
         run: >-
           docker run --rm --memory=512m --cpus=0.5 --network=none
