@@ -22,7 +22,7 @@ const protocol = await readFile('server/system_protocol.txt', 'utf8')
 const db = new PGlite()
 const alice = randomUUID(), bob = randomUUID(), secret = randomUUID()
 const origin = new URL('https://auth.example.test')
-let database, server, authA, authB, model, other, mode, sqlBarrier
+let database, server, authA, authB, model, other, mode, sqlBarrier, sqlFault
 const objects = new Map()
 const storage = vi.fn(async (method, key, signal, bytes) => {
   if (method === 'SIGN') return 'https://bucket.test/signed'
@@ -45,6 +45,8 @@ const send = vi.fn(async (_url, _headers, _body, signal) => {
   if (mode === 'denied') return response(['policy denied'], 403)
   if (mode === 'limit') return response([secret + ' insufficient_quota'], 429)
   if (mode === 'broken') return response([Buffer.from(delta('Partial'))])
+  if (mode === 'split-surrogate') return response([Buffer.from(delta('Hello \uD83D') + delta('\uDE00!') + 'data: [DONE]\n\n')])
+  if (mode === 'bad-surrogate') return response([Buffer.from(delta('Saved prefix') + delta('\uD83D') + delta('not a low surrogate') + 'data: [DONE]\n\n')])
   if (mode === 'wait') return response((async function* () {
     yield Buffer.from(delta('Begin'))
     if (!signal.aborted) await once(signal, 'abort')
@@ -83,6 +85,15 @@ beforeAll(async () => {
       sqlBarrier = undefined
       barrier.entered.resolve()
       await barrier.release.promise
+    }
+    const fault = Array.isArray(sqlFault) ? sqlFault[0] : sqlFault
+    if (fault?.match(query, args)) {
+      if (Array.isArray(sqlFault)) {
+        sqlFault.shift()
+        if (!sqlFault.length) sqlFault = undefined
+      } else sqlFault = undefined
+      if (fault.after) await db.query(query,args)
+      throw new Error('Synthetic database network failure')
     }
     return (await db.query(query, args)).rows
   }
@@ -716,4 +727,78 @@ it('stops a generation during preflight or reservation without contacting the pr
     } else expect(result.status, raw).toBe(409)
     expect(send.mock.calls.length).toBe(count)
   }
+})
+
+it('retries only final database writes when a text or image reply hits an ambiguous transient error', async () => {
+  const catalog = await (await call(authA, '/providers')).json()
+  const creator = catalog.connections.find(c => c.models.some(m => m.id==='creator')).models.find(m => m.id==='creator').ref
+  mode = ''
+  for (const image of [false,true]) for (const after of [false,true]) {
+    const id = randomUUID()
+    const job = {...input(),model:image?creator:other,action:image?{type:'image',text:'A small scene'}:{type:'send',text:'Hello'}}
+    const beforeProvider = image ? render.mock.calls.length : send.mock.calls.length
+    const beforeObjects = objects.size
+    sqlFault = {after,match:query=>query.includes('active_request=NULL,lease_until=NULL WHERE user_id=') && query.includes('RETURNING id')}
+    const frames = await events(authA,id,job)
+    expect(sqlFault).toBeUndefined()
+    const reply=frames.at(-1).reply
+    expect(frames.at(-1).done).toBe(true)
+    expect(reply.state).toBeUndefined()
+    expect(image?render.mock.calls.length:send.mock.calls.length).toBe(beforeProvider+1)
+    const stored=(await history(authA)).find(c=>c.id===id)
+    expect(stored.messages.at(-1)).toEqual(reply)
+    const [row]=await database`SELECT active_request FROM fathom_app.conversations WHERE user_id=${alice} AND id=${id}`
+    expect(row.active_request).toBeNull()
+    if(image){
+      expect(reply.imageId).toBe(job.requestId)
+      const [count]=await database`SELECT count(*)::int AS count FROM fathom_app.images WHERE user_id=${alice} AND chat_id=${id}`
+      expect(count.count).toBe(1)
+      expect(objects.size).toBe(beforeObjects+1)
+      expect(await (await call(authA,'/chats/'+id+'/images/'+reply.imageId)).text()).toBe('stored pixels')
+      expect((await call(authB,'/chats/'+id+'/images/'+reply.imageId)).status).toBe(404)
+    }
+    expect((await call(authA,'/chats/'+id+'/turn',job)).status).toBe(409)
+    expect((await call(authA,'/chats/'+id,{revision:stored.revision},'DELETE')).status).toBe(200)
+    await vi.waitFor(()=>expect(objects.size).toBe(beforeObjects))
+  }
+})
+
+it('persists split Unicode pairs and preserves a valid partial reply after malformed Unicode',async()=>{
+  for(const malformed of [false,true]){
+    const id=randomUUID()
+    mode=malformed?'bad-surrogate':'split-surrogate'
+    const frames=await events(authA,id,{...input(),model:other})
+    const reply=frames.at(-1).reply
+    expect(reply.text).toBe(malformed?'Saved prefix':'Hello 😀!')
+    expect(reply.state).toBe(malformed?'error':undefined)
+    const stored=(await history(authA)).find(c=>c.id===id)
+    expect(stored.messages.at(-1)).toEqual(reply)
+    const [row]=await database`SELECT active_request FROM fathom_app.conversations WHERE user_id=${alice} AND id=${id}`
+    expect(row.active_request).toBeNull()
+    expect((await call(authA,'/chats/'+id,{revision:stored.revision,title:'Bad\uD800'},'PATCH')).status).toBe(400)
+    expect((await call(authA,'/chats/'+id,{revision:stored.revision},'DELETE')).status).toBe(200)
+  }
+  mode=''
+})
+
+it('never deletes an accepted private image when the database read-back is also unavailable',async()=>{
+  const catalog=await (await call(authA,'/providers')).json()
+  const creator=catalog.connections.find(c=>c.models.some(m=>m.id==='creator')).models.find(m=>m.id==='creator').ref
+  const id=randomUUID(), before=render.mock.calls.length, beforeObjects=objects.size
+  const job={...input(),model:creator,action:{type:'image',text:'Uncertain response'}}
+  sqlFault=[
+    {after:true,match:query=>query.includes('active_request=NULL,lease_until=NULL WHERE user_id=') && query.includes('RETURNING id')},
+    {after:false,match:query=>query.includes('SELECT active_request,document FROM fathom_app.conversations')},
+  ]
+  const frames=await events(authA,id,job)
+  expect(sqlFault).toBeUndefined()
+  expect(frames.some(f=>f.done)).toBe(false)
+  expect(render.mock.calls.length).toBe(before+1)
+  const stored=(await history(authA)).find(c=>c.id===id)
+  expect(stored.messages.at(-1).imageId).toBe(job.requestId)
+  expect(stored.messages.at(-1).state).toBeUndefined()
+  expect(objects.size).toBe(beforeObjects+1)
+  expect(await (await call(authA,'/chats/'+id+'/images/'+job.requestId)).text()).toBe('stored pixels')
+  expect((await call(authA,'/chats/'+id,{revision:stored.revision},'DELETE')).status).toBe(200)
+  await vi.waitFor(()=>expect(objects.size).toBe(beforeObjects))
 })

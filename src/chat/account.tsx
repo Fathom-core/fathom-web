@@ -12,10 +12,49 @@ const guest: Account = { client: null, user: null, preferences: null }
 const AccountContext = createContext<Account>(guest)
 export const useAccount = () => useContext(AccountContext)
 
+// The SDK can refresh its session after a login or logout in another
+// tab. Keep every request tied to the account whose private UI is mounted.
+// The server still verifies the JWT signature and claims; this decode is
+// solely a client-side continuity check, never an authorization decision.
+type Binding = { userId:string|null; onChanged?:()=>void }
+const bindings = new WeakMap<Client,Binding>()
+const changed = 'Your sign-in changed. Reload your account before continuing.'
+export function bindAccountClient(client:Client,userId:string|null,onChanged?:()=>void) {
+  const binding:Binding={userId,onChanged}
+  bindings.set(client,binding)
+  return ()=>{
+    if(bindings.get(client)===binding)bindings.set(client,{userId:null})
+  }
+}
+function subject(token:string):string|undefined {
+  try{
+    const parts=token.split('.')
+    if(parts.length!==3||parts.some(p=>!p))return
+    const encoded=parts[1].replace(/-/g,'+').replace(/_/g,'/')
+    const claims=JSON.parse(atob(encoded.padEnd(Math.ceil(encoded.length/4)*4,'=')))
+    if(typeof claims.sub==='string')return claims.sub
+  }catch{/* An opaque or malformed token cannot establish continuity. */}
+}
+export async function accountCredential(client:Client) {
+  const binding=bindings.get(client)
+  if(!binding?.userId)throw Error('Sign in again before continuing.')
+  const assertCurrent=()=>{if(bindings.get(client)!==binding)throw Error(changed)}
+  const { data,error }=await client.token()
+  assertCurrent()
+  if(error||!data?.token)throw Error('Your session expired. Sign in again.')
+  if(subject(data.token)!==binding.userId){
+    bindings.set(client,{userId:null})
+    binding.onChanged?.()
+    throw Error(changed)
+  }
+  return {token:data.token,assertCurrent}
+}
 export async function accountFetch(client: Client, path: string, options?: RequestInit) {
-  const { data, error } = await client.token()
-  if (error || !data?.token) throw new Error('Your session expired. Sign in again.')
-  const response = await fetch(path, { ...options, headers: { 'Content-Type': options?.body instanceof Blob ? 'application/octet-stream' : 'application/json', Authorization: 'Bearer ' + data.token }, cache: 'no-store' })
+  if(!path.startsWith('/api/')||path.includes('\\'))throw Error('Invalid account request.')
+  const credential=await accountCredential(client)
+  credential.assertCurrent()
+  const response = await fetch(path, { ...options, headers: { 'Content-Type': options?.body instanceof Blob ? 'application/octet-stream' : 'application/json', Authorization: 'Bearer ' + credential.token }, cache: 'no-store',redirect:'error' })
+  try{credential.assertCurrent()}catch(err){void response.body?.cancel().catch(()=>{});throw err}
   return response
 }
 
@@ -39,6 +78,12 @@ export function AccountBoundary({ children, background = false }: { children: Re
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     let active = true
+    let release = ()=>{}
+    let removeSessionListeners = ()=>{}
+    const changedAccount=()=>{
+      release();removeSessionListeners()
+      if(active){setAccount({...guest,error:changed});setStatus('failed')}
+    }
     async function load() {
       try {
         const config = await fetch('/api/config', { cache: 'no-store' })
@@ -50,24 +95,48 @@ export function AccountBoundary({ children, background = false }: { children: Re
         const { authUrl, authEnabled } = await config.json()
         if (!authEnabled || typeof authUrl !== 'string') throw new Error('Account service not configured')
         const client = makeClient(authUrl)
+        release=bindAccountClient(client,null)
         const session = await client.getSession()
+        if(!active)return
         if (session.error) throw new Error('Could not restore your session')
         const user = session.data?.user ?? null
         let preferences: Preferences | null = null
         if (user) {
+          release=bindAccountClient(client,user.id,changedAccount)
           const data = await accountRequest(client, '/api/account')
           if (data.userId !== user.id) throw new Error('Account mismatch')
           preferences = data.preferences
         }
-        if (active) { setAccount({ client, user, preferences }); setStatus('ready') }
-      } catch {
-        if (active) { setAccount({ ...guest, error: 'Account service temporarily unavailable.' }); setStatus('failed') }
+        if (active) {
+          setAccount({ client, user, preferences }); setStatus('ready')
+          if(user){
+            let checking=false
+            const verify=async()=>{
+              if(!active||checking||document.hidden)return
+              checking=true
+              try{
+                const latest=await client.getSession({query:{disableCookieCache:true}})
+                if(active&&((!latest.error&&latest.data?.user?.id!==user.id)||[401,403].includes(latest.error?.status ?? 0))){
+                  release();changedAccount()
+                }
+              }catch{/* Network failures do not silently sign out the account. */}
+              finally{checking=false}
+            }
+            const visible=()=>{if(!document.hidden)void verify()}
+            window.addEventListener('focus',visible)
+            document.addEventListener('visibilitychange',visible)
+            removeSessionListeners=()=>{window.removeEventListener('focus',visible);document.removeEventListener('visibilitychange',visible)}
+          }
+        }
+      } catch (error) {
+        release();removeSessionListeners()
+        if (active) { setAccount({ ...guest, error: error instanceof Error && error.message===changed ? changed : 'Account service temporarily unavailable.' }); setStatus('failed') }
       }
     }
     void load()
-    return () => { active = false }
+    return () => { active = false;release();removeSessionListeners() }
   }, [attempt])
   if (!background && status === 'loading') return <FathomLoader />
-  if (!background && status === 'failed') return <main className="fc-app fc-auth-main" style={{ padding: '2rem' }}><h1>Could not connect to your account.</h1><p>Check your connection or try again. Your saved data has not been changed.</p><button className="fc-button" onClick={() => { setStatus('loading'); setAttempt(x => x + 1) }}>Retry connection</button><a href="/">Return home</a></main>
+  if (!background && status === 'failed') return <main className="fc-app fc-auth-main" style={{ padding: '2rem' }}><h1>Could not connect to your account.</h1><p>{account.error || 'Check your connection or try again.'} Your saved data has not been changed.</p><button className="fc-button" onClick={() => { setStatus('loading'); setAttempt(x => x + 1) }}>Retry connection</button><a href="/">Return home</a></main>
   return <AccountContext.Provider value={account}>{children}</AccountContext.Provider>
 }

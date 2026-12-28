@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import {fixtureClient,fixtureToken} from './account-fixture'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import ChatApp from './ChatApp'
@@ -24,7 +25,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 // The UI exercises the HTTP boundary. The server suite separately checks signed
 // tokens, real SQL, provider routing and the raw upstream stream parser.
 async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = false, options: { noDefault?: boolean; initial?: Conversation; modelId?: string; catalog?: object } = {}) {
-  const client = { token: async () => ({ data: { token: 'test' } }) }
+  const client = fixtureClient('account')
   vi.spyOn(accountModule, 'useAccount').mockReturnValue({
     client: client as unknown as ReturnType<typeof accountModule.useAccount>['client'],
     user: { id: 'account', name: 'Tester', email: 'qa@example.test' }, preferences: null,
@@ -82,7 +83,7 @@ async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = f
   render(<ChatApp />)
   await screen.findByText('Test model')
   await waitFor(() => expect(screen.queryByText('Loading conversations…')).toBeNull())
-  return { current: () => chat, fetcher }
+  return { current: () => chat, fetcher, client }
 }
 
 describe('local chat workspace', () => {
@@ -659,4 +660,14 @@ it('only sends on explicit dictation send and preserves the typed draft',async()
   const turn=fetcher.mock.calls.find(([url])=>url.endsWith('/turn'))
   expect(JSON.parse(String(turn![1].body))).toMatchObject({action:{type:'send',text:'Existing draft Front center'}})
   Reflect.deleteProperty(navigator,'mediaDevices')
+})
+
+it('rejects a switched account before opening a document upload XHR',async()=>{
+  const {client}=await signedInChat()
+  vi.spyOn(client,'token').mockResolvedValue({data:{token:fixtureToken('other-account')},error:null} as never)
+  const xhr=vi.fn()
+  vi.stubGlobal('XMLHttpRequest',xhr)
+  fireEvent.change(document.querySelector('input[type=file]')!,{target:{files:[new File(['synthetic'],'scope-test.pdf')]}})
+  expect(await screen.findByText(/Your sign-in changed/)).toBeTruthy()
+  expect(xhr).not.toHaveBeenCalled()
 })
