@@ -2,6 +2,7 @@ import express from 'express'
 import { z } from 'zod'
 import { ChatError, postBytes } from './completion.mjs'
 import { unseal } from './providers.mjs'
+import { recordProviderUsage, reportedTokens } from './provider-usage.mjs'
 import { baseFor } from './discovery.mjs'
 import { speechCapability, voices } from '../shared/speech.mjs'
 
@@ -62,24 +63,27 @@ export function speechRouter(sql, send = postBytes) {
             : [401,403].includes(status) ? 'Speech provider denied access. Check your key and model permissions.'
             : 'Speech provider rejected the request (HTTP '+status+'). Check model availability and format.')
         }
-        const chunks = []
-        let size = 0
-        for await (const chunk of response) {
-          signal.throwIfAborted()
-          if ((size+=chunk.length) > (input ? 65536 : 8000000)) throw new ChatError('Speech response too large.')
-          chunks.push(chunk)
-        }
-        const bytes = Buffer.concat(chunks)
-        if (input) {
-          let text
-          try { text = JSON.parse(bytes.toString()).text } catch { /* invalid upstream response */ }
-          if (typeof text!=='string' || !text.trim() || text.length>32000) throw new ChatError('No usable transcript. Try a shorter recording.')
-          res.json({text:text.trim()})
-        } else {
-          if (bytes.length<32 || !(bytes.toString('ascii',0,3)==='ID3' || (bytes[0]===255 && (bytes[1]&224)===224)))
-            throw new ChatError('The speech provider did not return MP3 audio.')
-          res.type('audio/mpeg').send(bytes)
-        }
+        let tokens
+        try {
+          const chunks = []
+          let size = 0
+          for await (const chunk of response) {
+            signal.throwIfAborted()
+            if ((size+=chunk.length) > (input ? 65536 : 8000000)) throw new ChatError('Speech response too large.')
+            chunks.push(chunk)
+          }
+          const bytes = Buffer.concat(chunks)
+          if (input) {
+            let text
+            try { const parsed = JSON.parse(bytes.toString()); text = parsed.text; tokens = reportedTokens(parsed) } catch { /* invalid upstream response */ }
+            if (typeof text!=='string' || !text.trim() || text.length>32000) throw new ChatError('No usable transcript. Try a shorter recording.')
+            res.json({text:text.trim()})
+          } else {
+            if (bytes.length<32 || !(bytes.toString('ascii',0,3)==='ID3' || (bytes[0]===255 && (bytes[1]&224)===224)))
+              throw new ChatError('The speech provider did not return MP3 audio.')
+            res.type('audio/mpeg').send(bytes)
+          }
+        } finally { await recordProviderUsage(sql,user,connection.usageId??connection.id,'speech',tokens) }
       } catch (err) {
         if (signal.aborted) throw new ChatError('Speech request interrupted or timed out.')
         throw err

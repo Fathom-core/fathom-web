@@ -6,9 +6,9 @@ import './web-tools.css'
 
 type Permissions = {
   privateFiles?:boolean; privateSkills?:boolean; available:boolean; model?:string; support:'yes'|'no'|'unknown'
-  search:boolean;read:boolean;onSettings:()=>void;unavailable:readonly (readonly [string,string])[]
+  search:boolean;read:boolean;onSettings:()=>void;resources:readonly {label:string;enabled:boolean}[]
 }
-export function WebPermissions({privateFiles,privateSkills,available,model,support,search,read,onSettings,unavailable}:Permissions){
+export function WebPermissions({privateFiles,privateSkills,available,model,support,search,read,onSettings,resources}:Permissions){
   const reason=privateSkills?'Web is off for chats with private skills. Start a separate text chat to search.':privateFiles?'Web is off for chats with private files or images. Start a separate text chat to search.'
     : !model?'Select a connected model first.'
     : support==='yes'?'Your model can use public web tools when needed.'
@@ -17,9 +17,9 @@ export function WebPermissions({privateFiles,privateSkills,available,model,suppo
     <div className="fc-option fc-web-permission"><Globe2 size={17}/><span><strong>Web search</strong><small>{search&&available&&!privateFiles&&!privateSkills?'Available automatically':search&&!available?'Not configured':'Off for this context'}</small></span></div>
     <div className="fc-option fc-web-permission"><BookOpen size={17}/><span><strong>Read public pages</strong><small>{read&&!privateFiles&&!privateSkills?'Available automatically':'Off for this context'}</small></span></div>
     <p>{reason}</p><p>Settings apply across conversations. Only actual web usage counts toward search limits.</p>
-    <button className="fc-button" onClick={onSettings}>Manage web settings</button>
-    <small>Other tools · Unavailable</small>
-    {unavailable.map(([name,description])=><div className="fc-option fc-web-permission" key={name}><span><strong>{name}</strong><small>{description}</small></span></div>)}
+    <button className="fc-button" onClick={onSettings}>Manage tools & resources</button>
+    <small>Other resources</small>
+    {resources.map(({label,enabled})=><div className="fc-option fc-web-permission" key={label}><span><strong>{label}</strong><small>{enabled?'Allowed when supported':'Off in Settings'}</small></span></div>)}
   </>
 }
 

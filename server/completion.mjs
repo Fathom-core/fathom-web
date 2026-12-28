@@ -1,9 +1,11 @@
+import { resourcePermissions } from '../shared/tool-permissions.mjs'
 import { automaticPublicRead } from '../shared/explicit-search.mjs'
 import { readFileSync } from 'node:fs'
 import { collectCalls, explicitSearch, nativeResults, nativeTools, webInstructions } from './native-tools.mjs'
 import { request } from 'node:https'
 import { baseFor, resolvePublicWithSignal } from './discovery.mjs'
 import { unseal } from './providers.mjs'
+import { recordProviderUsage, reportedTokens } from './provider-usage.mjs'
 import { legacyModelGroup } from './model-groups.mjs'
 import { imageOperations, canChat, toolSupport, visionSupport } from '../shared/chat-models.mjs'
 
@@ -36,7 +38,7 @@ export class ChatError extends Error {
 }
 
 export async function routeModel(sql, user, ref, operation, options) {
-  const [row] = await sql`SELECT p.registry, u.preferences->>'instructions' AS instructions, u.preferences->'webSearch' AS web_search, u.preferences->'webRead' AS web_read
+  const [row] = await sql`SELECT p.registry, u.preferences->>'instructions' AS instructions, u.preferences->'webSearch' AS web_search, u.preferences->'webRead' AS web_read, u.preferences AS tool_preferences
     FROM fathom_app.provider_accounts p LEFT JOIN fathom_app.user_preferences u ON u.user_id = p.user_id
     WHERE p.user_id = ${user}`
   for (const connection of row?.registry.connections ?? []) {
@@ -45,13 +47,16 @@ export async function routeModel(sql, user, ref, operation, options) {
     const model = connection.models.find(m => m.ref === ref)
     if (!model) continue
     const { provider, endpoint } = connection
+    const resources = resourcePermissions(row.tool_preferences)
+    if (operation && !resources.imageGeneration) throw new ChatError('Image generation is disabled in Tools & resources.')
     if (operation && !imageOperations(model, provider)[operation])
       throw new ChatError('This connection does not support the requested image operation.')
     if (!operation && model.capabilities?.includes('No inference access'))
       throw new ChatError('Venice inference is unavailable. Check your balance or key spending limit, then refresh models.')
     if (!operation && !canChat(model, provider))
       throw new ChatError('This model does not support text chat. Choose a text model.')
-    return { provider, base: baseFor(provider, endpoint), model, instructions: row.instructions || '', webPermissions:{search:row.web_search!==false,read:row.web_read!==false},
+    return { provider, base: baseFor(provider, endpoint), model, instructions: row.instructions || '', webPermissions:{search:row.web_search!==false,read:row.web_read!==false}, resources,
+      recordUsage: (category,tokens) => recordProviderUsage(sql,user,connection.usageId??connection.id,category,tokens),
       credential: () => unseal(user, connection) }
   }
   throw new ChatError('Model unavailable. Check your provider connection and select a model.')
@@ -80,7 +85,8 @@ export function contextFor(route, history) {
   // keys guarantee a $0 bill, particularly for image/tool tokenization.
   const budget = clodFree(route) ? Math.min(contextBudget, 6000) : contextBudget
   const last = history.at(-1)
-  const vision = visionSupport(model, route.provider)
+  const vision = route.resources?.imageAnalysis === false ? 'no' : visionSupport(model, route.provider)
+  if (last.attachments?.length && route.resources?.imageAnalysis === false) throw new ChatError('Image analysis is disabled in Tools & resources.')
   if (last.attachments?.length && vision === 'no') throw new ChatError('This model does not accept images. Choose a vision-capable model.')
   const imageCost = m => vision !== 'no' ? (m.attachments?.length || 0) * 2048 : 0
   // An image-only message remains empty in the user's saved transcript.
@@ -217,6 +223,9 @@ export async function* complete(route, context, signal, send = post) {
   const token = route.credential()
   const headers = gemini ? { 'x-goog-api-key': token } : { Authorization: 'Bearer ' + token }
   if (provider === 'clod') headers['x-clod-api-version'] = '2'
+  // The official OpenAI stream can opt into authoritative usage reporting.
+  // Do not send unsupported options to generic compatible gateways.
+  if (provider === 'openai') body.stream_options = {include_usage:true}
   const tuned = malibuMode(route)
   if (tuned) {
     body.reasoning_effort = tuned.effort
@@ -266,7 +275,7 @@ export async function* complete(route, context, signal, send = post) {
     }
     let batch
     try {
-      batch = yield* streamRound({ url, headers, body: wire, signal, send, gemini, messages, token, provider })
+      batch = yield* streamRound({ url, headers, body: wire, signal, send, gemini, messages, token, provider, recordUsage:route.recordUsage })
     } catch (error) {
       // Only an explicit HTTP schema rejection before any output may retry.
       // Same model and core system instructions; no fallback on rate limits,
@@ -274,7 +283,7 @@ export async function* complete(route, context, signal, send = post) {
       if (round!==0 || !route.webAuto || toolSupport(model,provider)!=='unknown' || error.code!=='NATIVE_TOOLS_UNSUPPORTED') throw error
       delete body.tools
       const withoutWeb=withSystemInstruction(body,gemini,instructionLayers({...route,web:undefined}))
-      batch=yield* streamRound({url,headers,body:withoutWeb,signal,send,gemini,messages,token,provider})
+      batch=yield* streamRound({url,headers,body:withoutWeb,signal,send,gemini,messages,token,provider,recordUsage:route.recordUsage})
     }
     if (!batch) return
     if (!route.web || !body.tools || batch.calls.length > remaining || round === 3)
@@ -323,7 +332,7 @@ export function clodResponseIdentity(headers, requested) {
   }
 }
 
-async function* streamRound({ url, headers, body, signal, send, gemini, messages, token, provider }) {
+async function* streamRound({ url, headers, body, signal, send, gemini, messages, token, provider, recordUsage }) {
   const collector = collectCalls(gemini)
   const response = await send(url, headers, { ...body }, signal)
   if (response.statusCode !== 200) {
@@ -342,60 +351,64 @@ async function* streamRound({ url, headers, body, signal, send, gemini, messages
     }
     throw failure(response.statusCode, detail)
   }
-  let identity
-  if (provider === 'clod') {
-    try { identity = clodResponseIdentity(response.headers, body.model) }
-    catch (error) { response.destroy(); throw error }
-  }
-  let finish, emitted = false, buffer = '', content = '', pendingHigh = ''
-  // Hold back any prefix of the secret, including across SSE boundaries.
-  for await (const data of events(response)) {
-    if (data.trim() === '[DONE]') { finish ??= 'stop'; break }
-    const event = JSON.parse(data)
-    if (event.error) throw failure(Number(event.error.code), JSON.stringify(event.error))
-    identity?.check(event.model)
-    if (event.promptFeedback?.blockReason) throw new ChatError('Provider blocked this prompt.')
-    const choice = gemini ? event.candidates?.[0] : event.choices?.[0]
-    if (!choice || (choice.index ?? 0) !== 0) continue
-    if (choice.delta?.content || choice.delta?.tool_calls?.length) identity?.requireVerified()
-    if (body.tools) {
-      try { collector.ingest(choice) }
-      catch { throw new ChatError('Invalid or oversized native tool request.') }
+  let tokens
+  try {
+    let identity
+    if (provider === 'clod') {
+      try { identity = clodResponseIdentity(response.headers, body.model) }
+      catch (error) { response.destroy(); throw error }
     }
-    if (choice.error) throw failure(Number(choice.error.code), JSON.stringify(choice.error))
-    finish = choice.finishReason || choice.finish_reason || finish
-    const rawText = gemini ? choice.content?.parts?.filter(p => !p.thought).map(p => p.text || '').join('') : choice.delta?.content
-    if (typeof rawText !== 'string' || !rawText) continue
-    // A provider may split an emoji's UTF-16 pair across JSON events. Hold
-    // the trailing high surrogate, but reject malformed text before it can
-    // poison the persisted PostgreSQL JSON document or emitted NDJSON.
-    let text = pendingHigh + rawText
-    pendingHigh = ''
-    if (/[\uD800-\uDBFF]$/.test(text)) {
-      pendingHigh = text.at(-1)
-      text = text.slice(0, -1)
+    let finish, emitted = false, buffer = '', content = '', pendingHigh = ''
+    // Hold back any prefix of the secret, including across SSE boundaries.
+    for await (const data of events(response)) {
+      if (data.trim() === '[DONE]') { finish ??= 'stop'; break }
+      const event = JSON.parse(data)
+      tokens = reportedTokens(event) ?? tokens
+      if (event.error) throw failure(Number(event.error.code), JSON.stringify(event.error))
+      identity?.check(event.model)
+      if (event.promptFeedback?.blockReason) throw new ChatError('Provider blocked this prompt.')
+      const choice = gemini ? event.candidates?.[0] : event.choices?.[0]
+      if (!choice || (choice.index ?? 0) !== 0) continue
+      if (choice.delta?.content || choice.delta?.tool_calls?.length) identity?.requireVerified()
+      if (body.tools) {
+        try { collector.ingest(choice) }
+        catch { throw new ChatError('Invalid or oversized native tool request.') }
+      }
+      if (choice.error) throw failure(Number(choice.error.code), JSON.stringify(choice.error))
+      finish = choice.finishReason || choice.finish_reason || finish
+      const rawText = gemini ? choice.content?.parts?.filter(p => !p.thought).map(p => p.text || '').join('') : choice.delta?.content
+      if (typeof rawText !== 'string' || !rawText) continue
+      // A provider may split an emoji's UTF-16 pair across JSON events. Hold
+      // the trailing high surrogate, but reject malformed text before it can
+      // poison the persisted PostgreSQL JSON document or emitted NDJSON.
+      let text = pendingHigh + rawText
+      pendingHigh = ''
+      if (/[\uD800-\uDBFF]$/.test(text)) {
+        pendingHigh = text.at(-1)
+        text = text.slice(0, -1)
+      }
+      if (text.includes('\0') || !text.isWellFormed()) throw failure()
+      if (!text) continue
+      if (body.tools && !gemini) content += text
+      buffer += text
+      if (buffer.includes(token)) throw failure()
+      let hold = Math.min(buffer.length, token.length - 1)
+      while (hold && !buffer.endsWith(token.slice(0, hold))) hold--
+      if (hold < buffer.length) {
+        emitted = true
+        yield buffer.slice(0, buffer.length - hold)
+        buffer = buffer.slice(buffer.length - hold)
+      }
     }
-    if (text.includes('\0') || !text.isWellFormed()) throw failure()
-    if (!text) continue
-    if (body.tools && !gemini) content += text
-    buffer += text
-    if (buffer.includes(token)) throw failure()
-    let hold = Math.min(buffer.length, token.length - 1)
-    while (hold && !buffer.endsWith(token.slice(0, hold))) hold--
-    if (hold < buffer.length) {
-      emitted = true
-      yield buffer.slice(0, buffer.length - hold)
-      buffer = buffer.slice(buffer.length - hold)
+    identity?.requireVerified()
+    if (!finish || pendingHigh) throw failure()
+    if (buffer) { emitted = true; yield buffer }
+    if (['MAX_TOKENS', 'length'].includes(finish)) throw new ChatError('Response stopped at the provider token limit.')
+    if (collector.count && (gemini ? finish === 'STOP' : finish === 'tool_calls')) {
+      try { return collector.finish(content) }
+      catch { throw new ChatError('Provider requested an unsupported or invalid web action.') }
     }
-  }
-  identity?.requireVerified()
-  if (!finish || pendingHigh) throw failure()
-  if (buffer) { emitted = true; yield buffer }
-  if (['MAX_TOKENS', 'length'].includes(finish)) throw new ChatError('Response stopped at the provider token limit.')
-  if (collector.count && (gemini ? finish === 'STOP' : finish === 'tool_calls')) {
-    try { return collector.finish(content) }
-    catch { throw new ChatError('Provider requested an unsupported or invalid web action.') }
-  }
-  if (collector.count || !['STOP', 'stop'].includes(finish)) throw new ChatError('Provider stopped the reply due to filtering, an error or unsupported output.')
-  if (!emitted) throw new ChatError('Model returned no text. Select a text chat model.')
+    if (collector.count || !['STOP', 'stop'].includes(finish)) throw new ChatError('Provider stopped the reply due to filtering, an error or unsupported output.')
+    if (!emitted) throw new ChatError('Model returned no text. Select a text chat model.')
+  } finally { await recordUsage?.('chat', tokens) }
 }

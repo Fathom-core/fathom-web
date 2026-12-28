@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { providers } from '../shared/providers.mjs'
 import { baseFor, discover, ProviderError } from './discovery.mjs'
 import { legacyModelGroup } from './model-groups.mjs'
+import { usageForAccount } from './provider-usage.mjs'
 
 class DiscoveryBusy extends Error {}
 const key = z.string().trim().min(8).max(2048).regex(/^[!-~]+$/)
@@ -16,6 +17,7 @@ const command = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('remove'), ...connection }),
   z.strictObject({ action: z.literal('favorite'), model, enabled: z.boolean() }),
   z.strictObject({ action: z.literal('default'), model: z.union([model, z.literal('')]) }),
+  z.strictObject({ action: z.literal('shared-keys'), enabled: z.boolean() }),
 ])
 
 function encryptionKey() {
@@ -47,13 +49,14 @@ export function unseal(user, c) {
 }
 
 // Explicit output projection. Never spread stored connection objects into a response.
-function present({ connections, defaultModel, favoriteModels }) {
+function present({ connections, defaultModel, favoriteModels, sharedKeysEnabled }) {
   const legacyModels = connections.flatMap(c => {
     const model = legacyModelGroup(c)
     return model ? [{provider: c.provider, model, mask: c.mask}] : []
   })
   return {
     defaultModel, favoriteModels,
+    ...(sharedKeysEnabled === undefined ? {} : {sharedKeysEnabled}),
     ...(legacyModels.length ? { legacyModels } : {}),
     connections: connections.map(c => ({ id: c.id, provider: c.provider, endpoint: c.endpoint,
       mask: c.mask, models: c.models, checkedAt: c.checkedAt })),
@@ -63,6 +66,12 @@ function present({ connections, defaultModel, favoriteModels }) {
 async function apply(user, registry, input, load) {
   const { connections } = registry
   const { action } = input
+  if (action === 'shared-keys') {
+    registry.sharedKeysEnabled = input.enabled
+    // There are currently no enabled platform-owned/default keys. Never turn
+    // on an upstream shared provider or modify a personal key here.
+    return
+  }
   if (action === 'default' || action === 'favorite') {
     const removeOldFavorite = action === 'favorite' && !input.enabled && registry.favoriteModels.includes(input.model)
     if (input.model && !removeOldFavorite && !connections.some(c => c.models.some(m => m.ref === input.model)))
@@ -94,6 +103,7 @@ async function apply(user, registry, input, load) {
   } else {
     const token = input.key ?? unseal(user, c)
     c.secret = seal(user, c, token)
+    if (action === 'connect' || action === 'replace') c.usageId = randomUUID()
     c.mask = '••••' + token.slice(-4)
     const models = await load(c.provider, c.endpoint, token)
     c.models = models.map(m => ({
@@ -117,6 +127,11 @@ export function providerRouter(sql, load = discover) {
     try { return await load(...args) }
     finally { discovering.delete(user) }
   }
+  router.get('/usage', async (req,res) => {
+    if (!req.accountId) return res.sendStatus(401)
+    try { res.json({connections: await usageForAccount(sql, req.accountId)}) }
+    catch { res.status(503).json({error:'Provider usage is unavailable. Try again later.'}) }
+  })
   router.route('/').get(handle).post(handle)
   async function handle(req, res) {
     const user = req.accountId

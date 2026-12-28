@@ -6,8 +6,8 @@ import FathomLoader from './FathomLoader'
 
 const makeClient = (url: string) => createAuthClient(url)
 type Client = ReturnType<typeof makeClient>
-type AccountUser = { id: string; name: string; email: string; emailVerified?: boolean }
-type Account = { client: Client | null; user: AccountUser | null; preferences: Preferences | null; error?: string }
+type AccountUser = { id: string; name: string; email: string; emailVerified?: boolean; createdAt?: Date | string }
+type Account = { client: Client | null; user: AccountUser | null; preferences: Preferences | null; profileImage?: string | null; setProfileImage?: (image:string|null)=>void; error?: string }
 const guest: Account = { client: null, user: null, preferences: null }
 const AccountContext = createContext<Account>(guest)
 export const useAccount = () => useContext(AccountContext)
@@ -58,6 +58,11 @@ export async function accountFetch(client: Client, path: string, options?: Reque
   return response
 }
 
+// Render only bounded, server-normalized raster data, never external profile URLs.
+export function validProfileImage(value:unknown):value is string {
+  return typeof value==='string'&&value.length<=131072&&/^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)
+}
+
 export async function accountRequest(client: Client, path: string, options?: RequestInit) {
   const response = await accountFetch(client, path, options)
   if (path === '/api/providers' && [409, 422, 503].includes(response.status)) {
@@ -70,6 +75,10 @@ export async function accountRequest(client: Client, path: string, options?: Req
 
 export async function saveAccountPreferences(client: Client, preferences: Preferences) {
   return accountRequest(client, '/api/account/settings', { method: 'PUT', body: JSON.stringify(preferences) })
+}
+
+export async function saveResourceSettings(client: Client, key: import('../../shared/tool-permissions.mjs').ResourceKey, enabled: boolean) {
+  return accountRequest(client, '/api/account/resource-settings', {method:'PATCH',body:JSON.stringify({[key]: enabled})})
 }
 
 export async function saveWebSettings(client:Client,settings:{webSearch:boolean;webRead:boolean}) {
@@ -105,14 +114,18 @@ export function AccountBoundary({ children, background = false }: { children: Re
         if (session.error) throw new Error('Could not restore your session')
         const user = session.data?.user ?? null
         let preferences: Preferences | null = null
+        let profileImage: string | null | undefined
         if (user) {
           release=bindAccountClient(client,user.id,changedAccount)
           const data = await accountRequest(client, '/api/account')
           if (data.userId !== user.id) throw new Error('Account mismatch')
           preferences = data.preferences
+          profileImage = data.profileImage === null ? null : validProfileImage(data.profileImage) ? data.profileImage : undefined
         }
         if (active) {
-          setAccount({ client, user, preferences }); setStatus('ready')
+          setAccount({ client, user, preferences, profileImage, setProfileImage:image=>{
+            if(active&&(!image||validProfileImage(image)))setAccount(previous=>previous.client===client&&previous.user?.id===user?.id?{...previous,profileImage:image}:previous)
+          } }); setStatus('ready')
           if(user){
             let checking=false
             const verify=async()=>{

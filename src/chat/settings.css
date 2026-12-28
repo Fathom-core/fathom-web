@@ -33,3 +33,7 @@
 @media(max-width:800px){.fc-settings-shell{padding:24px 16px 48px}.fc-settings-heading{margin-bottom:22px}.fc-settings-detail .fc-settings-layout{display:block}.fc-settings-detail .fc-settings-nav{display:none}.fc-settings-nav a{padding:14px 12px;min-height:64px}.fc-settings-page{padding:16px}.fc-settings-page .fc-setting-line select{width:100%}}
 .fc-settings-save>small{flex-basis:100%;font-family:inherit;letter-spacing:0}
 @media(min-width:1100px){.fc-settings-shell:not(.fc-settings-detail) .fc-settings-nav{grid-template-columns:repeat(2,minmax(0,1fr));max-width:900px;gap:10px}}
+.fc-resource-line>span{display:grid;gap:4px;min-width:0;flex:1}
+.fc-resource-line strong{font-size:14px;font-weight:550}
+.fc-resource-line small{font:inherit;font-size:12px;color:var(--fc-muted);line-height:1.45;letter-spacing:0}
+.fc-resource-line input[type=checkbox]{flex:none;min-width:18px;width:18px;height:18px;accent-color:var(--fc-accent)}

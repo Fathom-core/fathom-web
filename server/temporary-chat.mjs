@@ -13,8 +13,9 @@ const temporaryTurn = z.strictObject({
   })).max(40).refine(history => history.length % 2 === 0 && history.every((message, index) => message.role === (index % 2 ? 'assistant' : 'user'))),
 })
 
-// The browser holds the transcript for this view only. The server retains only
-// a non-content receipt to avoid charging twice for a duplicated request ID.
+// The browser holds the transcript for this view only. The server retains
+// a non-content receipt to avoid duplicate charges, plus aggregate provider
+// usage counters without chat content.
 export function temporaryChatHandler(sql, generate) {
   const active = new Set()
   return async (req, res) => {
