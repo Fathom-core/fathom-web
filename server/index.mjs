@@ -1,3 +1,4 @@
+import { skillsRouter } from './skills.mjs'
 import { projectRouter } from './projects.mjs'
 import { memoryRouter } from './memory.mjs';
 import { httpSecurityHeaders, apiNoStore } from './http-headers.mjs'
@@ -66,15 +67,16 @@ async function documentReadiness() {
     return check?.ready === true;
   } catch { return false; }
 }
-app.get('/api/config', (_req, res) => res.json({ authUrl: authUrl.href, authEnabled: true, phase: 9, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, clodProvider: true, malibuLatencyTuning: true, modelGroups: false, personalModelGroups: false }));
+app.get('/api/config', (_req, res) => res.json({ authUrl: authUrl.href, authEnabled: true, skills: true, phase: 9, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, clodProvider: true, malibuLatencyTuning: true, modelGroups: false, personalModelGroups: false }));
 app.get('/api/health', async (_req, res) => {
   try {
     await sql`select 1 from fathom_app.user_preferences limit 1`;
     await sql`select revision from fathom_app.account_memory limit 1`;
     await sql`SELECT id FROM fathom_app.projects LIMIT 1`;
+    await sql`SELECT revision FROM fathom_app.account_skills LIMIT 1`;
     const documentsReady = await documentReadiness();
     const ready = process.env.DOCUMENT_RUNTIME_REQUIRED !== '1' || documentsReady;
-    res.status(ready ? 200 : 503).json({ status: ready ? 'ok' : 'unavailable', database: true, documentsReady, phase: 9, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, clodProvider: true, malibuLatencyTuning: true, modelGroups: false, personalModelGroups: false }); }
+    res.status(ready ? 200 : 503).json({ status: ready ? 'ok' : 'unavailable', database: true, documentsReady, skills: true, phase: 9, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, clodProvider: true, malibuLatencyTuning: true, modelGroups: false, personalModelGroups: false }); }
   catch { res.status(503).json({ status: 'unavailable', database: false }); }
 });
 app.use('/api/documents', requireAccount, documentRouter(sql));
@@ -82,6 +84,7 @@ setInterval(() => sweepDocuments(sql).catch(() => console.warn('Document cleanup
 app.use('/api/speech', requireAccount, speechRouter(sql));
 app.use('/api/projects', requireAccount, express.json({limit:'32kb'}), projectRouter(sql));
 app.use('/api/memory', requireAccount, memoryRouter(sql));
+app.use('/api/skills', requireAccount, skillsRouter(sql));
 app.use('/api/chats', requireAccount, express.json({ limit: '512kb' }), chatRouter(sql));
 app.use(express.json({ limit: '48kb' }));
 app.use('/api/providers', requireAccount, providerRouter(sql));
