@@ -55,6 +55,7 @@ it('Settings Clear local data removes mounted and saved drafts only after confir
   render(<ChatApp />)
   fireEvent.change(screen.getByRole('textbox', { name: 'Message Fathom' }), { target: { value: 'Clear me' } })
   fireEvent.click(screen.getByRole('button', { name: 'Open profile and settings' }))
+  fireEvent.click(screen.getByRole('link',{name:/Privacy & data/}))
   fireEvent.click(screen.getByRole('button', { name: 'Clear local data' }))
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   expect(localStorage.getItem('fathom-chat-v1:draft:/app')).toBe('Clear me')
