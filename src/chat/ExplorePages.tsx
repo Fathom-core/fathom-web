@@ -5,17 +5,24 @@ import { ArrowRight, Brain, Image as ImageIcon, Plus, Trash2 } from 'lucide-reac
 import type { State } from './domain'
 
 import ImageResult from './ImageResult'
+import ImageTemplates, { type StartImageChat } from './ImageTemplates'
 
-export function ImagesPage({ chats, startChat }: { chats: State['conversations']; startChat: () => void }) {
+export function ImagesPage({ chats, startChat }: { chats: State['conversations']; startChat: StartImageChat }) {
   const images = chats.flatMap(chat => chat.messages.flatMap((m, index) => m.imageId ?
     [{ id: m.imageId, chat: chat.id, prompt: chat.messages[index-1]?.text || '', created: m.at }] : []))
     .sort((a,b) => b.created - a.created)
   const [count, setCount] = useState(12)
-  return <section className="fc-section fc-explore-page"><span className="fc-overline">FATHOM / EXPLORE</span><h1>Images</h1>
-    {images.length ? <><div className="fc-image-grid">{images.slice(0,count).map(image => <figure key={image.id}>
+  const [tab, setTab] = useState<'templates' | 'saved'>('templates')
+  return <section className="fc-section fc-explore-page fc-image-explore"><span className="fc-overline">FATHOM / EXPLORE</span><h1>Images</h1>
+    <p className="fc-image-explore-subtitle">Find a style you love, or describe something entirely new.</p>
+    <div className="fc-image-explore-tabs" aria-label="Image views">
+      <button type="button" aria-pressed={tab === 'templates'} onClick={() => setTab('templates')}>Templates</button>
+      <button type="button" aria-pressed={tab === 'saved'} onClick={() => setTab('saved')}>Your images {images.length > 0 && <small>{images.length}</small>}</button>
+    </div>
+    {tab === 'templates' ? <ImageTemplates startChat={startChat} /> : images.length ? <><div className="fc-image-grid">{images.slice(0,count).map(image => <figure key={image.id}>
       <ImageResult {...image}/><figcaption><strong>{image.prompt}</strong><small>{new Date(image.created).toLocaleDateString()}</small></figcaption>
     </figure>)}</div>{count < images.length && <button className="fc-button" onClick={() => setCount(count+12)}>Show more</button>}</> :
-    <div className="fc-explore-empty"><ImageIcon size={30} /><h2>No generated images yet</h2><p>Images from your saved chats appear here.</p><button className="fc-button" onClick={startChat}>Open chat <ArrowRight size={16} /></button></div>}
+    <div className="fc-explore-empty"><ImageIcon size={30} /><h2>No generated images yet</h2><p>Images from your saved chats appear here.</p><button className="fc-button" onClick={() => startChat('')}>Open chat <ArrowRight size={16} /></button></div>}
   </section>
 }
 
