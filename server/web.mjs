@@ -17,6 +17,21 @@ export function publicUrl(raw) {
   return url
 }
 
+// Search responses and URLs are untrusted, including encoded credentials.
+function containsCredential(value, ...credentials) {
+  if (typeof value !== 'string') return false
+  const keys = credentials.filter(key => typeof key === 'string' && key.length > 0)
+  for (let pass = 0; pass < 3; pass++) {
+    if (keys.some(key => value.includes(key))) return true
+    // The credentials accepted by the server are ASCII. Decode individual
+    // percent bytes so one unrelated malformed escape cannot hide a key.
+    const decoded = value.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+    if (decoded === value) break
+    value = decoded
+  }
+  return false
+}
+
 const tavilyEndpoint = 'https://api.tavily.com/search'
 const tavilyKey = () => {
   const key = process.env.TAVILY_API_KEY?.trim()
@@ -124,7 +139,9 @@ export async function searchTavily(query, signal, key, resolve = resolvePublic) 
     req.end(body)
   })
   const result = await boundedBody(response, 'application/json')
-  if (result.body.includes(key)) throw new Error('Invalid search response')
+  // JSON escaping can hide an otherwise literal key in the raw response.
+  if (containsCredential(result.body, key) || containsCredential(JSON.stringify(JSON.parse(result.body)), key))
+    throw new Error('Invalid search response')
   return result
 }
 
@@ -170,27 +187,30 @@ export function createWeb(prompt, { endpoint = searchEndpoint(), read = readPubl
     return sources.push({ url: url.href, title: clean(title, 100) || url.hostname })
   }
 
-  async function search(query, signal) {
+  async function search(query, signal, secret) {
     if (!endpoint) throw new Error('Not configured')
     const url = new URL(endpoint)
     let response
     if (url.href === tavilyEndpoint) {
       if (!searchKey) throw new Error('Not configured')
       response = await tavily(query, signal, searchKey, resolve)
-      if (response.body.includes(searchKey)) throw new Error('Invalid search response')
+      if (containsCredential(response.body, searchKey)) throw new Error('Invalid search response')
     } else {
       url.searchParams.set('format', 'json')
       url.searchParams.set('q', query)
       response = await read(url, signal, 'application/json', resolve)
     }
     const { body } = response
-    const rows = JSON.parse(body).results
+    const parsed = JSON.parse(body)
+    if (searchKey && containsCredential(JSON.stringify(parsed), searchKey)) throw new Error('Invalid search response')
+    const rows = parsed.results
     if (!Array.isArray(rows)) throw new Error('Invalid catalog')
     const results = []
     for (const row of rows.slice(0, 6)) {
       if (results.length === 4) break
       try {
         const link = publicUrl(row.url)
+        if ([link.href, row.title, row.content, row.published_date].some(value => containsCredential(value, secret, searchKey))) continue
         if (results.some(r => r.url === link.href)) continue
         await checkedAddress(link, signal, resolve)
         const source = cite(link, row.title)
@@ -210,17 +230,17 @@ export function createWeb(prompt, { endpoint = searchEndpoint(), read = readPubl
     try {
       const params = schemas[call.name].parse(JSON.parse(call.arguments))
       const target = params.query || publicUrl(params.url).href
-      if (target.includes(secret) || (searchKey && target.includes(searchKey)) || /(?:tvly-[\w-]{10,}|sk-[\w-]{14,}|gsk_\w+|AIza[\w-]{20,}|Bearer\s|https?:\/\/.*@)/i.test(target) ||
+      if (containsCredential(target, secret, searchKey) || /(?:tvly-[\w-]{10,}|sk-[\w-]{14,}|gsk_\w+|AIza[\w-]{20,}|Bearer\s|https?:\/\/.*@)/i.test(target) ||
           (params.url && !allowed.has(target)) || seen.has(target)) throw new Error('Rejected target')
       seen.add(target)
       entry.target = target
       yield snapshot()
       const signal = AbortSignal.any([parent, AbortSignal.timeout(8000)])
-      if (params.query) data = await search(params.query, signal)
+      if (params.query) data = await search(params.query, signal, secret)
       else {
         const url = publicUrl(target)
         const { title, text } = extract(await read(url, signal, 'text/html, text/plain', resolve))
-        if (!text) throw new Error('No readable text')
+        if (!text || [title, text].some(value => containsCredential(value, secret, searchKey))) throw new Error('No readable text')
         data = { source: cite(url, title), url: target, text }
       }
       signal.throwIfAborted()

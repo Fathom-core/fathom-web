@@ -117,6 +117,10 @@ async function request(url, headers, signal) {
 
 function normalize(item, gemini, key, provider) {
   const id = gemini ? item.name?.replace(/^models\//, '') : item.id
+  // Gemini interpolates its model ID into a URL path. Model metadata must
+  // not change that endpoint's path, query or fragment.
+  if (gemini && (typeof id !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,299}$/.test(id)))
+    throw new ProviderError('Invalid provider metadata.')
   const name = (gemini ? item.displayName : item.name) || id
   const limit = gemini ? item.inputTokenLimit : item.context_length ?? item.context_window
   const caps = new Set()
@@ -169,9 +173,10 @@ function normalize(item, gemini, key, provider) {
     add(item.supported_parameters)
     add(item.capabilities)
   }
+  const reflected = value => value.toLowerCase().includes(key.toLowerCase())
   if ([id, name, ...caps].some(s => typeof s !== 'string' || !s.trim() || s.length > 300 ||
-      /[\x00-\x1f\x7f]/.test(s) || s.includes(key))) throw new ProviderError('Invalid provider metadata.')
-  const description = typeof item.description === 'string' && !item.description.includes(key) ? item.description : ''
+      !s.isWellFormed() || /[\x00-\x1f\x7f]/.test(s) || reflected(s))) throw new ProviderError('Invalid provider metadata.')
+  const description = typeof item.description === 'string' && !reflected(item.description) ? item.description : ''
   const focus = focusFromMetadata(description, Array.isArray(item.tags) ? item.tags : [], [...caps])
   return { id, name, capabilities: [...caps], ...(focus.length ? { focus } : {}), context: Number.isSafeInteger(limit) && limit > 0
     ? limit + (gemini ? ' input tokens' : ' context tokens') : '' }
@@ -224,7 +229,7 @@ export async function discover(provider, endpoint, key, send = request) {
   const signature = identify(key)
   if (signature && signature !== provider && !(signature === 'evomap' && provider === 'evomap_gateway')) throw new ProviderError('The key signature does not match this provider.')
   const base = baseFor(provider, endpoint)
-  if (base.includes(key)) throw new ProviderError(invalidUrl)
+  if (base.toLowerCase().includes(key.toLowerCase())) throw new ProviderError(invalidUrl)
   const gemini = provider === 'gemini'
   const url = new URL(base + (provider === 'openrouter' ? '/models/user' : '/models'))
   if (provider === 'openrouter') url.searchParams.set('output_modalities', 'all')
@@ -235,8 +240,13 @@ export async function discover(provider, endpoint, key, send = request) {
   }, signal)
   try {
     // Public catalogs cannot prove a custom key is valid.
-    if (['custom', 'malibu', 'clod'].includes(provider) && ![401, 403].includes((await call(randomUUID())).status))
-      throw new ProviderError('Model discovery must reject invalid bearer tokens with 401 or 403.')
+    if (['custom', 'malibu', 'clod'].includes(provider)) {
+      const { status } = await call(randomUUID())
+      if (status === 429) throw new ProviderError('Provider rate limit reached. Retry later.')
+      if (status >= 500) throw new ProviderError('Provider model catalog temporarily unavailable. Retry later.')
+      if (![401, 403].includes(status))
+        throw new ProviderError('Model discovery must reject invalid bearer tokens with 401 or 403.')
+    }
     let inferenceAccess = true
     if (provider === 'venice') {
       // Venice's public model list cannot authenticate an API key. Check the
