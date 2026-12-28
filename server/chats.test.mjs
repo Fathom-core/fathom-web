@@ -1,3 +1,4 @@
+import { projectRouter } from './projects.mjs'
 import { memoryRouter, recall } from './memory.mjs'
 import { speechRouter } from './speech.mjs'
 import { speechCapability } from '../shared/speech.mjs'
@@ -76,7 +77,7 @@ beforeAll(async () => {
   vi.stubEnv('PROVIDER_ENCRYPTION_KEY', randomBytes(32).toString('base64'))
   await db.exec('create schema neon_auth; create table neon_auth."user" (id uuid primary key)')
   await db.query('insert into neon_auth."user" values ($1), ($2)', [alice, bob])
-  for (const name of ['001-account-preferences', '002-provider-engine', '003-text-chat', '004-web-tools', '005-images', '006-documents', '007-memory'])
+  for (const name of ['001-account-preferences', '002-provider-engine', '003-text-chat', '004-web-tools', '005-images', '006-documents', '007-memory','008-projects'])
     await db.exec(await readFile('migrations/' + name + '.sql', 'utf8'))
   await db.query('insert into fathom_app.user_preferences(user_id,preferences) values ($1,$2)', [alice, '{"instructions":"Concise"}'])
   const sql = database = async (strings, ...args) => {
@@ -106,6 +107,7 @@ beforeAll(async () => {
   authB = await token(bob)
   const app = express()
   app.use(express.json(), accountMiddleware(origin, publicKey))
+  app.use('/projects', projectRouter(sql))
   app.use('/memory', memoryRouter(sql))
   app.use('/speech', speechRouter(sql, audioSend))
   app.use('/documents', documentRouter(sql, () => storage))
@@ -656,6 +658,85 @@ it('lists only individual personal models and preserves retired defaults and cha
     await call(authA,'/providers',{action:'remove',id:m.id})
   }
 })
+it('scopes project settings, evidence, moves and memory across two sessions and two accounts',async()=>{
+  mode=''
+  const list=async token=>(await (await call(token,'/chats')).json()).projects
+  const create=async name=>(await call(authA,'/projects',{name,description:''})).json()
+  expect((await call('bad','/projects',{name:'A',description:''})).status).toBe(401)
+  const a=await create('Alpha'), b=await create('Beta')
+  const update=async(p,change)=>{
+    const result=await call(secondDevice,'/projects/'+p.id,{revision:p.revision,...change},'PATCH')
+    expect(result.status,await result.clone().text()).toBe(200)
+    p.revision=(await result.json()).revision
+  }
+  const settings=(name,memory)=>({type:'settings',name,description:'Workspace',instructions:name+' rules',memory})
+  const stale=a.revision
+  await update(a,settings('Amber',false))
+  await update(b,settings('Blue',true))
+  expect((await call(authA,'/projects/'+a.id,{revision:stale,type:'pin',value:true},'PATCH')).status).toBe(409)
+  await update(a,{type:'pin',value:true})
+  const attach=async(p,text)=>{
+    const res=await fetch('http://127.0.0.1:'+server.address().port+'/documents?name=notes.md',{
+      method:'POST',headers:{Authorization:'Bearer '+authA,'Content-Type':'application/octet-stream'},body:'# Report\nBudget '+text})
+    const {id}=await res.json()
+    await update(p,{type:'attach',file:id})
+    return id
+  }
+  const left=await attach(a,'135'),right=await attach(b,'246')
+  expect(await list(authA)).toEqual(await list(secondDevice))
+  expect((await list(authA))[0]).toMatchObject({name:'Amber',pinned:true,files:[{id:left}]})
+  expect(await list(authB)).toEqual([])
+  expect((await call(authB,'/projects/'+a.id,{revision:a.revision,type:'remove',file:left},'PATCH')).status).toBe(409)
+  expect((await call(authB,'/projects/'+a.id,{revision:a.revision},'DELETE')).status).toBe(409)
+  expect((await call(authB,'/documents/'+left+'/download')).status).toBe(404)
+  expect((await call(authA,'/documents/'+left,undefined,'DELETE')).status).toBe(404)
+  const memory=async change=>{
+    const {revision}=await (await call(authA,'/memory')).json()
+    expect((await call(authA,'/memory',{revision,...change})).status).toBe(200)
+  }
+  await memory({type:'add',content:'Budget currency is NGN'})
+  await memory({type:'recall',enabled:true})
+  const id=randomUUID(),path='/chats/'+id
+  const job={...input(),model:other,projectId:a.id,action:{type:'send',text:'What is the budget?'}}
+  expect((await call(authB,path+'/turn',job)).status).toBe(404)
+  expect((await call(authA,path+'/turn',{...job,action:{...job.action,documents:[right]}})).status).toBe(404)
+  const first=await events(authA,id,job)
+  const payload=()=>send.mock.lastCall[2].messages
+  expect(payload().at(-1).content).toContain('Amber rules')
+  expect(payload().at(-1).content).toContain('135')
+  expect(payload().at(-1).content).not.toMatch(/NGN|Blue rules|246/)
+  expect(first.at(-1).reply.documentSources).toMatchObject([{id:left,label:'Report L1–2'}])
+  const revision=first[0].chat.revision
+  expect((await call(authA,path,{revision,projectId:randomUUID()},'PATCH')).status).toBe(404)
+  const moved=await (await call(secondDevice,path,{revision,projectId:b.id},'PATCH')).json()
+  expect((await history(authA)).find(c=>c.id===id).projectId).toBe(b.id)
+  const next=await events(authA,id,{...input(moved.revision),model:other,action:job.action})
+  expect(payload()).toHaveLength(2)
+  expect(payload()[1].content).toContain('Blue rules')
+  expect(payload()[1].content).toContain('246')
+  expect(payload()[1].content).toContain('NGN')
+  expect(payload()[1].content).not.toMatch(/Amber|135/)
+  expect(next.at(-1).reply.documentSources[0].id).toBe(right)
+  const web=await events(authA,id,{...input(next[0].chat.revision),web:true,model:other,action:job.action})
+  expect(payload().slice(1)).toEqual([{role:'user',content:job.action.text}])
+  await update(a,{type:'remove',file:left})
+  expect((await call(authA,'/documents/'+left)).status).toBe(404)
+  await update(b,{type:'archive',value:true})
+  expect((await call(authA,path+'/turn',{...input(web[0].chat.revision),model:other})).status).toBe(409)
+  await update(b,{type:'archive',value:false})
+  for(const p of [a,b]) expect((await call(authA,'/projects/'+p.id,{revision:p.revision},'DELETE')).status).toBe(200)
+  expect(await list(secondDevice)).toEqual([])
+  const kept=(await history(secondDevice)).find(c=>c.id===id)
+  expect(kept.projectId).toBeUndefined()
+  expect(kept.messages).toHaveLength(6)
+  expect(kept.revision).not.toBe(web[0].chat.revision)
+  expect((await call(authA,'/documents/'+right)).status).toBe(404)
+  await sweepDocuments(database,()=>storage)
+  expect([...objects.keys()].some(k=>k.endsWith(left)||k.endsWith(right))).toBe(false)
+  await memory({type:'clear'})
+  await memory({type:'recall',enabled:false})
+})
+
 it('binds document evidence to its account and conversation, then queues deleted objects', async () => {
   mode = ''
   const upload = (name, body) => fetch('http://127.0.0.1:' + server.address().port + '/documents?name=' + name, {

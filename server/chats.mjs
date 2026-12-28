@@ -1,3 +1,4 @@
+import { projectsFor, activeProject } from './projects.mjs'
 import { recall } from './memory.mjs'
 import { ground } from './documents.mjs'
 import { imageStore, prepareImageJob, requestImage, saveImage, readImage, objectKey } from './images.mjs'
@@ -85,7 +86,7 @@ function prepare(chat, input) {
 
 // A receipt and a revision-checked reservation precede any paid call.
 // A losing concurrent attempt may consume its UUID, but cannot reach the provider.
-async function reserve(sql, user, chat, input) {
+async function reserve(sql, user, chat, input, project) {
   const data = serialize(chat)
   if (Buffer.byteLength(data) > 680000) throw new ChatError('Start a new chat to leave room for the next response.')
   const receipt = await sql`INSERT INTO fathom_app.generation_receipts(user_id, request_id)
@@ -94,9 +95,11 @@ async function reserve(sql, user, chat, input) {
   const written = input.revision
     ? await sql`UPDATE fathom_app.conversations SET document=${data}::jsonb, revision=${chat.revision},
         active_request=${input.requestId}, lease_until=now()+interval '150 seconds'
-        WHERE user_id=${user} AND id=${chat.id} AND revision=${input.revision} AND active_request IS NULL RETURNING id`
-    : await sql`INSERT INTO fathom_app.conversations(user_id,id,document,revision,active_request,lease_until)
-        VALUES (${user},${chat.id},${data}::jsonb,${chat.revision},${input.requestId},now()+interval '150 seconds')
+        WHERE user_id=${user} AND id=${chat.id} AND revision=${input.revision} AND active_request IS NULL
+        AND (project_id IS NULL OR EXISTS (SELECT FROM fathom_app.projects p WHERE p.user_id=${user} AND p.id=${chat.projectId??null} AND p.revision=${project?.revision??null} AND NOT archived)) RETURNING id`
+    : await sql`INSERT INTO fathom_app.conversations(user_id,id,document,revision,active_request,lease_until,project_id)
+        SELECT ${user},${chat.id},${data}::jsonb,${chat.revision},${input.requestId},now()+interval '150 seconds',${chat.projectId??null}
+        WHERE ${!project} OR EXISTS (SELECT FROM fathom_app.projects p WHERE p.user_id=${user} AND p.id=${chat.projectId??null} AND p.revision=${project?.revision??null} AND NOT archived)
         ON CONFLICT DO NOTHING RETURNING id`
   if (!written.length) throw conflict()
 }
@@ -140,14 +143,14 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
       WHERE user_id=${user} AND lease_until < now()`
     // Bound both the number and uncompressed size of rows sent through Neon.
     const rows = await sql`WITH page AS (
-        SELECT id, document FROM fathom_app.conversations
+        SELECT id, CASE WHEN project_id IS NULL THEN document-'projectId' ELSE document END AS document FROM fathom_app.conversations
         WHERE user_id=${user} AND (${after ?? null}::uuid IS NULL OR id > ${after ?? null}::uuid)
         ORDER BY id LIMIT 50
       ), sized AS (
         SELECT id, document, sum(octet_length(document::text)) OVER (ORDER BY id) AS bytes, count(*) OVER () AS total FROM page
       ) SELECT document, total FROM sized WHERE bytes <= 3000000 ORDER BY id`
     const chats = rows.map(row => row.document)
-    res.json({ chats, webAvailable: !!searchEndpoint(), after: rows.length === 50 || Number(rows[0]?.total) > rows.length ? chats.at(-1).id : null })
+    res.json({ chats, projects: after ? undefined : await projectsFor(sql,user), webAvailable: !!searchEndpoint(), after: rows.length === 50 || Number(rows[0]?.total) > rows.length ? chats.at(-1).id : null })
   })
   router.param('id', (_req, _res, next, value) => {
     next(uuid.safeParse(value).success ? undefined : new ChatError('Invalid chat ID.', 400))
@@ -186,20 +189,22 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
     res.json({ deleted: true })
   })
   async function current(req, revision) {
-    const [row] = await sql`SELECT document FROM fathom_app.conversations WHERE user_id=${req.accountId}
+    const [row] = await sql`SELECT project_id,document FROM fathom_app.conversations WHERE user_id=${req.accountId}
       AND id=${req.params.id} AND revision=${revision} AND active_request IS NULL`
     if (!row) throw conflict()
+    if (!row.project_id) delete row.document.projectId
     return row.document
   }
   router.patch('/:id', async (req, res) => {
     const { revision, clear, ...values } = read(req.body, patch)
     const chat = await current(req, revision)
     if (values.model) await routeModel(sql, req.accountId, values.model)
+    if (values.projectId) await activeProject(sql, req.accountId, values.projectId)
     Object.assign(chat, values, { revision: randomUUID() })
     const previous = chat.messages
     if (clear) chat.messages = []
     if (chat.projectId === null) delete chat.projectId
-    const rows = await sql`UPDATE fathom_app.conversations SET document=${serialize(chat)}::jsonb,revision=${chat.revision}
+    const rows = await sql`UPDATE fathom_app.conversations SET project_id=${chat.projectId??null},document=${serialize(chat)}::jsonb,revision=${chat.revision}
       WHERE user_id=${req.accountId} AND id=${req.params.id} AND revision=${revision} AND active_request IS NULL RETURNING id`
     if (!rows.length) throw conflict()
     if (clear) void discard(req.accountId, req.params.id, previous)
@@ -240,6 +245,8 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
         reasoning: input.reasoning ?? 'Balanced', tools: [], pinned: false, archived: false,
       }
       ensureActive()
+      if (input.projectId && input.projectId !== chat.projectId) throw conflict()
+      const project = chat.projectId && await activeProject(sql,user,chat.projectId)
       if (input.reasoning) chat.reasoning = input.reasoning
       const target = action.type === 'regenerate' ? chat.messages.at(-2)
         : action.type === 'edit' ? chat.messages.find(m => m.id === action.messageId && m.role === 'user') : null
@@ -259,15 +266,19 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
         if (toolSupport(route.model, route.provider) === 'no') throw new ChatError('This model does not support native web tools.')
         route.web = webFactory(chat.messages.at(-2).text)
       }
+      if (project && !input.operation && !input.web) {
+        route.project = project
+        reply.projectRevision = project.revision
+      }
       if (!input.operation) await ground(sql, user, chat, input, route, reply)
       ensureActive()
-      if (!input.operation && !input.web) route.memories = await recall(sql, user, chat.messages.at(-2).text)
+      if (!input.operation && !input.web && (!project || project.memory)) route.memories = await recall(sql, user, chat.messages.at(-2).text)
       const context = !input.operation && contextFor(route, chat.messages.slice(0, -1))
       if (context.memoryRefs?.length) reply.memoryRefs = context.memoryRefs
       if (context.truncated) reply.truncated = true
       ensureActive()
       if (res.destroyed) return
-      await reserve(sql, user, chat, input)
+      await reserve(sql, user, chat, input, project)
       if (action.type === 'edit') void discard(user, id, previous.slice(chat.messages.length - 2))
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120000)])
       const emit = event => {

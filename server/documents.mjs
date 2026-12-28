@@ -37,7 +37,7 @@ export async function sweepDocuments(sql, storage = imageStore) {
   if (sweeping) return
   sweeping = true
   try {
-    await sql`DELETE FROM fathom_app.documents WHERE chat_id IS NULL AND created_at < now()-interval '24 hours'`
+    await sql`DELETE FROM fathom_app.documents WHERE chat_id IS NULL AND project_id IS NULL AND created_at < now()-interval '24 hours'`
     const rows = await sql`SELECT * FROM fathom_app.document_deletions LIMIT 50`
     if (!rows.length) return
     const store = storage()
@@ -68,13 +68,13 @@ export async function persistStagedDocument(sql,store,user,id,name,body,chunks,d
   } catch(err) {
     // A network failure can leave a partially accepted PUT or insert.
     // Reclaim this exact unclaimed id and queue the object for retry.
-    await sql`DELETE FROM fathom_app.documents WHERE user_id=${user} AND id=${id} AND chat_id IS NULL`.catch(()=>{})
+    await sql`DELETE FROM fathom_app.documents WHERE user_id=${user} AND id=${id} AND chat_id IS NULL AND project_id IS NULL`.catch(()=>{})
     await sql`INSERT INTO fathom_app.document_deletions(user_id,id) VALUES(${user},${id}) ON CONFLICT DO NOTHING`.catch(()=>{})
     await store('DELETE',key(user,id),AbortSignal.timeout(10000)).catch(()=>{})
     throw err
   }
   if(disconnected()) {
-    await sql`DELETE FROM fathom_app.documents WHERE user_id=${user} AND id=${id} AND chat_id IS NULL`
+    await sql`DELETE FROM fathom_app.documents WHERE user_id=${user} AND id=${id} AND chat_id IS NULL AND project_id IS NULL`
     return false
   }
   return true
@@ -120,7 +120,7 @@ export function documentRouter(sql, storage = imageStore) {
     res.json({url})
   })
   router.delete('/:id', async (req,res) => {
-    const rows = await sql`DELETE FROM fathom_app.documents WHERE user_id=${req.accountId} AND id=${req.params.id} AND chat_id IS NULL RETURNING id`
+    const rows = await sql`DELETE FROM fathom_app.documents WHERE user_id=${req.accountId} AND id=${req.params.id} AND chat_id IS NULL AND project_id IS NULL RETURNING id`
     res.sendStatus(rows.length ? 204 : 404)
   })
   router.use((err,_req,res,_next) => {
@@ -137,17 +137,36 @@ export async function ground(sql, user, chat, input, route, reply) {
   const ids = input.action.documents || []
   const prior = chat.messages.flatMap(m => m.documents || [])
   const unique = [...new Set([...prior.map(d => d.id), ...ids])]
-  if (!unique.length) return
+  if (!unique.length && !route.project) return
   if (unique.length > 6) throw new ChatError('Maximum six files per conversation. Start a new chat.')
   if (input.web) throw new ChatError('Turn off Web before using private files.')
   const files = []
   for (const id of unique) {
     const [file] = await sql`SELECT id,name,bytes,chunks FROM fathom_app.documents
-      WHERE user_id=${user} AND id=${id} AND (chat_id=${chat.id} OR chat_id IS NULL)`
+      WHERE user_id=${user} AND id=${id} AND project_id IS NULL AND (chat_id=${chat.id} OR chat_id IS NULL)`
     if (!file) throw new ChatError('File unavailable or expired. Reattach it.',404)
     files.push(file)
   }
   if (ids.length) prompt.documents = files.filter(f => ids.includes(f.id) || prompt.documents?.some(d => d.id === f.id)).map(({id,name,bytes}) => ({id,name,bytes}))
+  if (route.project) {
+    const library = await sql`SELECT id,name FROM fathom_app.documents
+      WHERE user_id=${user} AND project_id=${route.project.id} ORDER BY created_at`
+    // Fetch separately to keep even a full library within the Neon response limit.
+    const terms = [...new Set(prompt.text.toLowerCase().match(/[\p{L}\p{N}_]{3,}/gu) || [])]
+      .filter(t=>!['the','what','and','are','for','this','from','with','how','can','you','that','about','does','please'].includes(t)).slice(0,32)
+    const overview = /summari[sz]e|compare|overview|project files|documents/i.test(prompt.text)
+    const matches = []
+    for (const {id,name} of library) {
+      const [file] = await sql`SELECT id,name,bytes,chunks FROM fathom_app.documents
+        WHERE user_id=${user} AND project_id=${route.project.id} AND id=${id}`
+      if (!file) throw new ChatError('Project changed. Retry your question.',409)
+      const haystack = (name+' '+file.chunks.map(c=>c.label+' '+c.text).join(' ')).toLowerCase()
+      const score = terms.reduce((n,t)=>n+(haystack.includes(t)?1:0)+(name.toLowerCase().includes(t)?2:0),0)
+      if (overview || score) matches.push({file,score})
+    }
+    files.push(...matches.sort((a,b)=>b.score-a.score).slice(0,overview?6:3).map(m=>m.file))
+  }
+  if (!files.length) return
   route.documentContext = budget => {
     const terms = [...new Set(prompt.text.toLowerCase().match(/[\p{L}\p{N}_]+/gu))].slice(0,32)
     const ranked = files.map(file => file.chunks.map(({text,label},index) => {
