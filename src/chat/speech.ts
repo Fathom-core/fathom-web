@@ -218,7 +218,7 @@ export function playback(text:string, config:SpeechConfig, privateReply=false, o
           } else {
             const synth = window.speechSynthesis
             const local = privateReply ? synth?.getVoices().filter(v => v.localService) : undefined
-            if (privateReply && !local?.length) return finish('This reply uses memory and needs an on-device voice. Read it in chat.')
+            if (privateReply && !local?.length) return finish('This private reply needs an on-device voice. Read it in chat.')
             if (!synth || !window.SpeechSynthesisUtterance) return finish('Browser speech unavailable. Choose a speech model in Settings.')
             const utterance = new SpeechSynthesisUtterance(part)
             if (local) utterance.voice = local.find(v => v.voiceURI === voice) ?? local[0]

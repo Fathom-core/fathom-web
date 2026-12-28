@@ -975,7 +975,10 @@ it('routes explicit voice lookup through Fathom web retrieval without manual tog
 
 it('uses a temporary chat endpoint without saving conversation history or drafts, and resets on exit', async () => {
   const {fetcher,current} = await signedInChat()
-  fireEvent.click(screen.getByRole('button',{name:'Temporary chat'}))
+  const temporaryEntry=screen.getByRole('button',{name:'Temporary chat'})
+  expect(temporaryEntry.closest('.fc-top-actions')).toBeTruthy()
+  expect(temporaryEntry.closest('.fc-sidebar')).toBeNull()
+  fireEvent.click(temporaryEntry)
   expect(location.pathname).toBe('/app/temporary')
   expect(screen.getByText('Not saved to history or memory.')).toBeTruthy()
   const input = screen.getByRole('textbox',{name:'Message Fathom'})
