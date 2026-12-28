@@ -872,3 +872,22 @@ it('opens an accessible confirmation before clearing account memories, without c
   expect(JSON.parse(String(writes()[0][1].body))).toEqual({revision:'initial',type:'clear'})
   expect(loadState().memories).toEqual(local.memories)
 })
+
+
+it('replaces response feedback and local-note icons with an exact text download', async()=>{
+  const initial:Conversation={id:'download-chat',title:'QA download',updated:1,model:'connected',reasoning:'Fast',tools:[],messages:[{id:'q',role:'user',text:'Do not export this question',at:1},{id:'a',role:'assistant',text:'Exact **response** 🌍\nSecond line',at:2}],revision:'rev'}
+  history.replaceState(null,'','/app/chat/download-chat')
+  let blob:Blob|undefined,filename=''
+  vi.spyOn(URL,'createObjectURL').mockImplementation(value=>{blob=value as Blob;return 'blob:response-qa'})
+  vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(function(this:HTMLAnchorElement){filename=this.download})
+  const {fetcher}=await signedInChat(false,undefined,false,{initial})
+  const button=await screen.findByRole('button',{name:'Download response'})
+  expect(screen.queryByTitle('Helpful')).toBeNull()
+  expect(screen.queryByTitle('Not helpful')).toBeNull()
+  expect(screen.queryByTitle('Save reply as local note')).toBeNull()
+  fireEvent.click(button)
+  expect(filename).toBe('fathom-response.txt')
+  const contents=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=reject;reader.readAsText(blob!)})
+  expect(contents).toBe(initial.messages[1].text)
+  expect(fetcher.mock.calls.some(([,opts])=>opts.method==='PATCH'||opts.method==='POST')).toBe(false)
+})
