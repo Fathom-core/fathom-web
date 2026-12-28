@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict'
+import { accessSync, constants } from 'node:fs'
 import sharp from 'sharp'
 import { extract } from './server/documents.mjs'
 
 assert.notEqual(process.getuid(), 0, 'Container must run as an unprivileged user')
+for (const path of ['/app', '/app/server', '/app/server/index.mjs', '/app/shared', '/app/node_modules', '/app/node_modules/express/package.json', '/app/dist', '/app/package.json']) {
+  accessSync(path, constants.R_OK)
+  assert.throws(() => accessSync(path, constants.W_OK), { code: 'EACCES' }, `Runtime user must not be able to modify ${path}`)
+}
 function pdf(scan) {
   const stream = (params,data) => '<< '+params+' /Length '+data.length+' >>\nstream\n'+data+'\nendstream'
   const objects = [
