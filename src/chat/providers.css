@@ -19,3 +19,10 @@
 .fc-providers [role=alert] button { text-decoration:underline }
 .fc-model-dropdown .fc-option span { overflow-wrap:anywhere }
 .fc-model-dropdown .fc-option strong { white-space:normal }
+.fc-providers label.fc-general-keys{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:16px 0;color:var(--fc-text)}
+.fc-general-keys>span{display:grid;gap:4px}
+.fc-general-keys input[type=checkbox]{width:20px;height:20px;flex:none;accent-color:var(--fc-accent)}
+.fc-key-usage{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px;border:1px solid var(--fc-line);border-radius:10px;padding:12px;margin:7px 0}
+.fc-key-usage>div{min-width:0;display:grid;gap:3px}
+.fc-key-usage dt{font-size:12px;color:var(--fc-muted)}
+.fc-key-usage dd{font-size:14px;color:var(--fc-text);margin:0;font-weight:550}

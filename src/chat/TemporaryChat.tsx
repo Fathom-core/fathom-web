@@ -150,8 +150,8 @@ export default function TemporaryChat({ models, defaultModel, busy, settings, mo
         <button disabled={running} onClick={() => setReasoning(r=>r==='Fast'?'Balanced':r==='Balanced'?'Deep':'Fast')}>Reasoning: {reasoning}</button>
       </div>
       <div className="fc-composer">
-        <textarea ref={input} aria-label="Message Fathom" rows={1} maxLength={32000} enterKeyHint={mobile ? 'enter' : settings.sendKey === 'enter' ? 'send' : 'enter'} readOnly={running} placeholder="Where should we begin?" value={draft} onChange={event=>setDraft(event.target.value)} onKeyDown={event => {
-          if (enterSends(event, settings.sendKey, mobile)) { event.preventDefault(); void send() }
+        <textarea ref={input} aria-label="Message Fathom" rows={1} maxLength={32000} enterKeyHint={mobile ? 'enter' : 'send'} readOnly={running} placeholder="Where should we begin?" value={draft} onChange={event=>setDraft(event.target.value)} onKeyDown={event => {
+          if (enterSends(event, 'enter', mobile)) { event.preventDefault(); void send() }
         }}/>
         <div className="fc-compose-bottom"><div>
           <button onClick={reset} title="Start fresh" aria-label="Start fresh"><RotateCcw size={17}/></button>

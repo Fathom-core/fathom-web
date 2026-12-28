@@ -16,13 +16,13 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 describe('frontend interaction regressions', () => {
   it('does not permit web search for private files, even with a retained enabled state', () => {
     const onSettings = vi.fn()
-    const props = { available: true, model: 'Test model', support: 'yes' as const, search: true, read: true, onSettings, unavailable: [] }
+    const props = { available: true, model: 'Test model', support: 'yes' as const, search: true, read: true, onSettings, resources: [] }
     const { rerender } = render(<WebPermissions {...props} privateFiles />)
     expect(screen.queryByRole('checkbox')).toBeNull()
     expect(screen.getByText(/Web is off for chats with private files/)).toBeTruthy()
     rerender(<WebPermissions {...props} />)
     expect(screen.getAllByText('Available automatically')).toHaveLength(2)
-    fireEvent.click(screen.getByRole('button', {name:'Manage web settings'}))
+    fireEvent.click(screen.getByRole('button', {name:'Manage tools & resources'}))
     expect(onSettings).toHaveBeenCalledOnce()
   })
 

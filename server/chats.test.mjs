@@ -78,7 +78,7 @@ beforeAll(async () => {
   vi.stubEnv('PROVIDER_ENCRYPTION_KEY', randomBytes(32).toString('base64'))
   await db.exec('create schema neon_auth; create table neon_auth."user" (id uuid primary key)')
   await db.query('insert into neon_auth."user" values ($1), ($2)', [alice, bob])
-  for (const name of ['001-account-preferences', '002-provider-engine', '003-text-chat', '004-web-tools', '005-images', '006-documents', '007-memory','008-projects','009-account-skills'])
+  for (const name of ['001-account-preferences', '002-provider-engine', '003-text-chat', '004-web-tools', '005-images', '006-documents', '007-memory','008-projects','009-account-skills','012-provider-usage'])
     await db.exec(await readFile('migrations/' + name + '.sql', 'utf8'))
   await db.query('insert into fathom_app.user_preferences(user_id,preferences) values ($1,$2)', [alice, '{"instructions":"Concise"}'])
   const sql = database = async (strings, ...args) => {
@@ -1160,4 +1160,54 @@ it('owns skills by account, supports rename and revision conflicts, only invokes
   expect(deletion.status).toBe(200)
   expect((await deletion.json()).entries).toEqual([])
   expect((await call(authA,'/chats/'+randomUUID()+'/turn',{...job,requestId:randomUUID(),action:{type:'send',text:'/review-checklist'}})).status).toBe(422)
+})
+
+it('honors resource permissions independently before any provider or image request',async()=>{
+  mode='ok'
+  const {rows:[old]}=await db.query('SELECT preferences FROM fathom_app.user_preferences WHERE user_id=$1',[alice])
+  const set=async prefs=>db.query('UPDATE fathom_app.user_preferences SET preferences=$1 WHERE user_id=$2',[{...old.preferences,...prefs},alice])
+  try {
+    await set({skillsEnabled:false,documentAnalysis:false,imageAnalysis:false,imageGeneration:false,memoryRecall:false,projectResources:false})
+    const before=send.mock.calls.length
+    const r=await call(authA,'/chats/'+randomUUID()+'/turn',{...input(),model:other,action:{type:'send',text:'/code-review test'}})
+    expect(r.status).toBe(422)
+    expect(await r.text()).toContain('Skills are disabled')
+    const d=await call(authA,'/chats/'+randomUUID()+'/turn',{...input(),model:other,action:{type:'send',text:'Read this file',documents:[randomUUID()]}})
+    expect(d.status).toBe(422)
+    expect(await d.text()).toContain('Document analysis is disabled')
+    const renderer=(await (await call(authA,'/providers')).json()).connections.flatMap(c=>c.models).find(m=>m.id==='creator')?.ref
+    expect(renderer).toBeTruthy()
+    {
+      const image=await call(authA,'/chats/'+randomUUID()+'/turn',{...input(),model:renderer,action:{type:'image',text:'Test landscape'}})
+      expect(image.status).toBe(422)
+      expect(await image.text()).toContain('Image generation is disabled')
+    }
+    const uploaded={id:randomUUID(),name:'tiny.jpg',type:'image/jpeg',size:4,url:'data:image/jpeg;base64,/9j/2Q=='}
+    const vision=await call(authA,'/chats/'+randomUUID()+'/turn',{...input(),model:other,action:{type:'send',text:'Explain this image',images:[uploaded]}})
+    expect(vision.status).toBe(422)
+    expect(await vision.text()).toContain('Image analysis is disabled')
+    expect(send.mock.calls).toHaveLength(before)
+    const simple=await events(authA,randomUUID(),{...input(),model:other})
+    expect(simple.at(-1).reply.text).toBe('Hi 🌍!')
+    expect(send.mock.calls).toHaveLength(before+1)
+    const {rows:[otherPrefs]}=await db.query('SELECT preferences FROM fathom_app.user_preferences WHERE user_id=$1',[bob])
+    expect(otherPrefs?.preferences?.documentAnalysis).not.toBe(false)
+  } finally {
+    await db.query('UPDATE fathom_app.user_preferences SET preferences=$1 WHERE user_id=$2',[old.preferences,alice])
+  }
+})
+
+it('records accepted chat requests and only provider-reported tokens through the live authenticated route', async () => {
+  const catalog=await (await call(authA,'/providers',{action:'connect',provider:'openai',key:randomUUID()})).json()
+  const connection=catalog.connections.at(-1)
+  const selected=connection.models.find(m=>m.id==='gpt-4o').ref
+  const before=(await (await call(authA,'/providers/usage')).json()).connections
+  const baseline=before.find(c=>c.id===connection.id)
+  send.mockImplementationOnce(async()=>response([Buffer.from(delta('Metered')+'data: '+JSON.stringify({choices:[],usage:{total_tokens:19}})+'\n\ndata: [DONE]\n\n')]))
+  const result=await events(authA,randomUUID(),{...input(),model:selected})
+  expect(result.at(-1).reply.text).toBe('Metered')
+  const measured=(await (await call(authA,'/providers/usage')).json()).connections.find(c=>c.id===connection.id)
+  expect(BigInt(measured.chatRequests)).toBe(BigInt(baseline.chatRequests)+1n)
+  expect(BigInt(measured.reportedTokens)).toBe(BigInt(baseline.reportedTokens)+19n)
+  expect(BigInt(measured.tokenReports)).toBe(BigInt(baseline.tokenReports)+1n)
 })

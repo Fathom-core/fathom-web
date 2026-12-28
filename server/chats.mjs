@@ -1,3 +1,4 @@
+import { invokedSkill } from '../shared/skill-command.mjs'
 import { temporaryChatHandler } from './temporary-chat.mjs'
 import { removeChatFile } from '../shared/remove-chat-file.mjs'
 import { resolveSkill } from './skills.mjs'
@@ -273,7 +274,8 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
       const reply = prepare(chat, input)
       if (route.group) reply.resolvedModel = route.model.id
       const prompt=chat.messages.at(-2)
-      route.skill = !input.operation && await resolveSkill(sql, user, prompt.text)
+      if (!input.operation && route.resources?.skillsEnabled === false && invokedSkill(prompt.text)) throw new ChatError('Skills are disabled in Tools & resources.')
+      route.skill = !input.operation && route.resources?.skillsEnabled !== false && await resolveSkill(sql, user, prompt.text)
       if (route.skill) reply.skillRef = { id: route.skill.id, version: route.skill.version }
       const directSearch=automaticPublicSearch(prompt.text), directRead=automaticPublicRead(prompt.text)
       const permissions=route.webPermissions??{search:true,read:true}
@@ -289,13 +291,14 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
         if(toolSupport(route.model,route.provider)==='no'&&!directSearch&&!directRead)throw new ChatError('Ask for a specific public online lookup with this model.')
         input.web=true
       }
-      if (project && !input.operation && !explicit) {
+      if (project && route.resources?.projectResources !== false && !input.operation && !explicit) {
         route.project=project
         reply.projectRevision=project.revision
       }
-      if(!input.operation)await ground(sql,user,chat,input,route,reply)
+      if(!input.operation && route.resources?.documentAnalysis === false && input.action.documents?.length) throw new ChatError('Document analysis is disabled in Tools & resources.')
+      if(!input.operation && route.resources?.documentAnalysis !== false)await ground(sql,user,chat,input,route,reply)
       ensureActive()
-      if(!input.operation&&!explicit&&(!project||project.memory))route.memories=await recall(sql,user,prompt.text)
+      if(!input.operation&&!explicit&&route.resources?.memoryRecall!==false&&(!project||project.memory))route.memories=await recall(sql,user,prompt.text)
       const canAuto=automaticWebAllowed(prompt.text)&&!input.operation&&input.webAuto&&!explicit&&!hasPrivate&&!project&&!route.documentContext&&!route.memories?.length&&toolSupport(route.model,route.provider)!=='no'
       if(explicit||canAuto){
         route.webPermissions={search:permissions.search&&!!searchEndpoint(),read:permissions.read}
