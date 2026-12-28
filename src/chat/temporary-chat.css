@@ -1,0 +1,16 @@
+.fc-temporary-banner{display:flex;align-items:center;gap:10px;padding:12px 20px;border-bottom:1px solid var(--fc-line);background:var(--fc-panel);color:var(--fc-text);flex:none}
+.fc-temporary-banner>svg{color:var(--fc-accent);flex:none}
+.fc-temporary-banner>div{display:grid;flex:1;min-width:0;line-height:1.4}
+.fc-temporary-banner small{font-family:inherit;letter-spacing:0}
+.fc-temporary-banner button{padding:6px 14px}
+.fc-temporary-welcome h1{font-size:clamp(32px,4vw,48px);margin:20px 0 8px}
+.fc-temporary-mark{width:62px;height:62px;border:1px solid var(--fc-line);border-radius:18px;color:var(--fc-accent);display:grid;place-items:center;background:var(--fc-panel)}
+.fc-temporary-welcome p{margin:7px 0;line-height:1.7}
+.fc-temporary-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:space-between;padding:0 0 8px}
+.fc-temporary-tools label{display:flex;align-items:center;gap:8px;min-width:0;flex:1;color:var(--fc-muted)}
+.fc-temporary-tools select{min-width:0;width:min(100%,360px);text-overflow:ellipsis;padding:6px 9px}
+.fc-temporary-tools button{display:inline-flex;align-items:center;gap:5px;padding:6px 8px;color:var(--fc-muted)}
+.fc-temporary .fc-compose-bottom>span{min-width:0;color:var(--fc-muted);font-size:12px}
+.fc-temporary .fc-compose-bottom{gap:8px}
+.fc-temporary .fc-composer textarea{min-height:56px}
+@media(max-width:800px){.fc-temporary-banner{padding:10px 14px}.fc-temporary-tools{font-size:12px}.fc-temporary-tools label{max-width:100%}.fc-temporary-welcome{padding:20px 0}}

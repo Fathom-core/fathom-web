@@ -97,7 +97,7 @@ export function useDocuments(key: string) {
       {m.documents?.map(d=><button key={d.id} className="fc-doc-link" onClick={()=>select(d)}><FileText size={15}/>{d.name}</button>)}
       {!!m.documentSources?.length && <details className="fc-doc-sources">
         <summary>{m.documentSources.length} file excerpts{m.partialDocuments ? ' · Partial coverage' : ''}</summary>
-        {m.documentSources.map((d,i)=><button className="fc-doc-link" key={i} onClick={()=>select({...d,bytes:0})}>[D{i+1}] {d.name} · {d.label}</button>)}
+        {m.documentSources.map((d,i)=>d.deleted?<span key={i}>[D{i+1}] Deleted file</span>:<button className="fc-doc-link" key={i} onClick={()=>select({...d,bytes:0})}>[D{i+1}] {d.name} · {d.label}</button>)}
       </details>}
     </>
   }
@@ -106,7 +106,7 @@ export function useDocuments(key: string) {
     return Children.map(children, child=>typeof child !== 'string' ? child : child.split(/(\[D\d+\])/g).map((part,i)=>{
       if (!(i%2)) return part
       const source = refs[Number(part.slice(2,-1))-1]
-      return source ? <button key={i} className="fc-doc-link" onClick={()=>select({...source,bytes:0})}>{source.name} · {source.label}</button> : '[unverified reference]'
+      return source?.deleted ? <span key={i}>[Deleted file]</span> : source ? <button key={i} className="fc-doc-link" onClick={()=>select({...source,bytes:0})}>{source.name} · {source.label}</button> : '[unverified reference]'
     }))
   }
   return { add, cards, sources, cite, select, clear:()=>update([]), drafts,
