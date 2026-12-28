@@ -72,6 +72,10 @@ export async function saveAccountPreferences(client: Client, preferences: Prefer
   return accountRequest(client, '/api/account/settings', { method: 'PUT', body: JSON.stringify(preferences) })
 }
 
+export async function saveWebSettings(client:Client,settings:{webSearch:boolean;webRead:boolean}) {
+  return accountRequest(client,'/api/account/web-settings',{method:'PATCH',body:JSON.stringify(settings)})
+}
+
 export function AccountBoundary({ children, background = false }: { children: ReactNode; background?: boolean }) {
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading')
   const [account, setAccount] = useState<Account>(guest)

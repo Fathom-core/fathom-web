@@ -129,7 +129,7 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
     })
   }
 
-  async function submit(chat: Conversation | undefined, model: string, action: Action, projectId: string | undefined, callbacks: { web?: boolean; reasoning?: Conversation['reasoning']; begin: (cid: string, requestId: string) => void; accepted: (cid: string) => void; rejected: () => void }) {
+  async function submit(chat: Conversation | undefined, model: string, action: Action, projectId: string | undefined, callbacks: { web?: boolean; webAuto?: boolean; reasoning?: Conversation['reasoning']; begin: (cid: string, requestId: string) => void; accepted: (cid: string) => void; rejected: () => void }) {
     if (task.current) return
     if (uncertain.current) { setProblem(interrupted); return }
     if (saving.current || loading) { setProblem('Wait for history to finish syncing.'); return }
@@ -150,7 +150,7 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
     let started = false
     try {
       const response = await api('/' + chatId + '/turn', 'POST',
-        { requestId, model, reasoning: callbacks.reasoning, web: callbacks.web || undefined, revision: chat?.revision ?? null, action, projectId }, controller.signal)
+        { requestId, model, reasoning: callbacks.reasoning, web: callbacks.web || undefined, webAuto:callbacks.webAuto || undefined, revision: chat?.revision ?? null, action, projectId }, controller.signal)
       for await (const event of stream(response)) {
         if (event.chat && !started) {
           started = true

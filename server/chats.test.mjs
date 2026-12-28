@@ -697,7 +697,7 @@ it('scopes project settings, evidence, moves and memory across two sessions and 
   await memory({type:'add',content:'Budget currency is NGN'})
   await memory({type:'recall',enabled:true})
   const id=randomUUID(),path='/chats/'+id
-  const job={...input(),model:other,projectId:a.id,action:{type:'send',text:'What is the budget?'}}
+  const job={...input(),model:other,webAuto:true,projectId:a.id,action:{type:'send',text:'What is the budget?'}}
   expect((await call(authB,path+'/turn',job)).status).toBe(404)
   expect((await call(authA,path+'/turn',{...job,action:{...job.action,documents:[right]}})).status).toBe(404)
   const first=await events(authA,id,job)
@@ -710,7 +710,8 @@ it('scopes project settings, evidence, moves and memory across two sessions and 
   expect((await call(authA,path,{revision,projectId:randomUUID()},'PATCH')).status).toBe(404)
   const moved=await (await call(secondDevice,path,{revision,projectId:b.id},'PATCH')).json()
   expect((await history(authA)).find(c=>c.id===id).projectId).toBe(b.id)
-  const next=await events(authA,id,{...input(moved.revision),model:other,action:job.action})
+  const next=await events(authA,id,{...input(moved.revision),model:other,webAuto:true,action:job.action})
+  expect(send.mock.lastCall[2].tools).toBeUndefined()
   expect(payload()).toHaveLength(2)
   expect(payload()[1].content).toContain('Blue rules')
   expect(payload()[1].content).toContain('246')
@@ -1013,10 +1014,40 @@ it('accepts direct backend search on a text model with explicit no-native-tools 
   vi.stubEnv('SEARXNG_URL','https://search.example.org/search')
   try {
     const before=send.mock.calls.length
-    const frames=await events(authA,randomUUID(),{...input(),model:other,web:true,action:{type:'send',text:'Check online for the public forecast'}})
+    const frames=await events(authA,randomUUID(),{...input(),model:other,webAuto:true,action:{type:'send',text:'Who is the current president of Nigeria?'}})
     expect(frames.filter(f=>f.web).map(f=>f.web.activity[0].status)).toEqual(['running','done'])
     expect(send.mock.calls).toHaveLength(before+1)
     expect(send.mock.lastCall[2].tools).toBeUndefined()
     expect((await call(authA,'/chats/'+randomUUID()+'/turn',{...input(),model:other,web:true})).status).toBe(422)
   } finally { await db.query('UPDATE fathom_app.provider_accounts SET registry=$1 WHERE user_id=$2',[original,alice]) }
+})
+
+it('offers web automatically, only charges actual tool calls, and enforces independent preferences',async()=>{
+  mode='ok'
+  vi.stubEnv('SEARXNG_URL','https://search.example.org/search')
+  const {rows:[old]}=await db.query('SELECT preferences FROM fathom_app.user_preferences WHERE user_id=$1',[alice])
+  const set=async prefs=>db.query('UPDATE fathom_app.user_preferences SET preferences=$1 WHERE user_id=$2',[{...old.preferences,...prefs},alice])
+  const job={...input(),model:other,webAuto:true,action:{type:'send',text:'Explain CSS flexbox'}}
+  const request=()=>({...job,requestId:randomUUID()})
+  const count=async()=> (await db.query('SELECT turns FROM fathom_app.web_usage WHERE user_id=$1',[alice])).rows[0]?.turns??0
+  const names=()=>send.mock.lastCall[2].tools?.map(t=>t.function.name)
+  try{
+    await db.query('DELETE FROM fathom_app.web_usage WHERE user_id=$1',[alice])
+    await set({webSearch:true,webRead:true})
+    await events(authA,randomUUID(),request())
+    expect(names()).toEqual(['web_search','read_page'])
+    expect(await count()).toBe(0)
+    mode='web'
+    await events(authA,randomUUID(),{...request(),action:{type:'send',text:'What are the public forecasts?'}})
+    expect(await count()).toBe(1)
+    mode='ok'
+    await set({webSearch:false,webRead:true})
+    await events(authA,randomUUID(),request());expect(names()).toEqual(['read_page'])
+    await set({webSearch:true,webRead:false})
+    await events(authA,randomUUID(),request());expect(names()).toEqual(['web_search'])
+    await db.query('UPDATE fathom_app.web_usage SET turns=20 WHERE user_id=$1',[alice])
+    await events(authA,randomUUID(),request());expect(await count()).toBe(20)
+    await set({webSearch:false,webRead:false})
+    await events(authA,randomUUID(),request());expect(names()).toBeUndefined()
+  }finally{mode='ok';await db.query('UPDATE fathom_app.user_preferences SET preferences=$1 WHERE user_id=$2',[old.preferences,alice]);await db.query('DELETE FROM fathom_app.web_usage WHERE user_id=$1',[alice])}
 })

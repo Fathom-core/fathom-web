@@ -50,6 +50,7 @@ async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = f
       }
       return Response.json(memory)
     }
+    if (url === '/api/account/web-settings') return Response.json(JSON.parse(String(options.body)))
     if (url === '/api/providers') return Response.json(customCatalog ?? { defaultModel: noDefault ? '' : model.ref, favoriteModels: [],
       connections: [{ id: 'provider', provider: 'groq', mask: '••••test', models: [model] }] })
     if (url === '/api/projects/new-project') {
@@ -454,15 +455,13 @@ describe('artifact revisions', () => {
   })
 })
 
-it('enables web for one message, receives activity and renders a clickable source', async () => {
+it('automatically uses web, receives activity and renders a clickable source', async () => {
   const { fetcher } = await signedInChat(true)
   fireEvent.click(screen.getByRole('button', { name: 'Tools' }))
-  const toggle = screen.getByLabelText('Web search and reading')
-  expect(screen.getByText(/unverified tool support/)).toBeTruthy()
-  fireEvent.click(toggle)
+  expect(screen.queryByRole('checkbox')).toBeNull()
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Close/ }))
-  expect(screen.getByRole('button', { name: 'Web on' })).toBeTruthy()
-  fireEvent.change(screen.getByLabelText('Message Fathom'), { target: { value: 'When is the eclipse?' } })
+  expect(screen.getByRole('button', { name: 'Tools' }).textContent).toContain('Web available')
+  fireEvent.change(screen.getByLabelText('Message Fathom'), { target: { value: 'Check online for the next eclipse' } })
   fireEvent.click(screen.getByTitle('Send'))
   expect(await screen.findByText(/Search · lunar eclipse/)).toBeTruthy()
   const inline = screen.getByRole('link', { name: /\[1\] example.org/ })
@@ -477,7 +476,7 @@ it('enables web for one message, receives activity and renders a clickable sourc
   fireEvent.click(within(panel).getByRole('button', { name: 'Close sources' }))
   expect(screen.queryByRole('dialog', { name: 'Sources' })).toBeNull()
   expect(screen.queryByRole('link', { name: '[9]' })).toBeNull()
-  expect(screen.getByRole('button', { name: 'Tools' }).getAttribute('aria-pressed')).toBe('false')
+  expect(screen.getByRole('button', { name: 'Tools' }).textContent).toContain('Web available')
   expect(JSON.parse(String(fetcher.mock.calls.find(([path]) => path.endsWith('/turn'))?.[1].body)).web).toBe(true)
   fireEvent.click(screen.getByTitle('Stop response'))
   await screen.findByText('Stopped')
@@ -490,8 +489,8 @@ it('marks models with explicit negative capability metadata as unavailable for w
     ] }], favoriteModels: [], defaultModel: 'ref',
   } })
   fireEvent.click(screen.getByRole('button', { name: 'Tools' }))
-  expect(screen.getByText(/does not support native tools/)).toBeTruthy()
-  expect(screen.getByLabelText('Web search and reading').hasAttribute('disabled')).toBe(true)
+  expect(screen.getByText(/backend retrieval/)).toBeTruthy()
+  expect(screen.queryByRole('checkbox')).toBeNull()
 })
 
 it('uses an explicitly selected image model for creation and editing, then returns to chat', async () => {
@@ -895,23 +894,32 @@ it('replaces response feedback and local-note icons with an exact text download'
 it('automatically searches an explicitly public online lookup without opening Tools',async()=>{
   const {fetcher}=await signedInChat(false,undefined,false,{catalog:{connections:[{id:'c',provider:'custom',mask:'••••test',models:[{id:'a',name:'Test model',capabilities:['No tools'],ref:'ref'}]}],favoriteModels:[],defaultModel:'ref'}})
   fireEvent.change(screen.getByLabelText('Message Fathom'),{target:{value:'Check online for the next lunar eclipse'}})
-  expect(screen.getByRole('button',{name:'Web on'})).toBeTruthy()
+  expect(screen.getByRole('button',{name:'Tools'}).textContent).toContain('Web available')
   fireEvent.click(screen.getByTitle('Send'))
   await screen.findByText(/Search · lunar eclipse/)
   const turn=fetcher.mock.calls.find(([url])=>url.endsWith('/turn'))
   expect(JSON.parse(String(turn?.[1].body))).toMatchObject({web:true,action:{text:'Check online for the next lunar eclipse'}})
 })
 
-it('honors an explicit one-turn web opt-out even for a public lookup',async()=>{
+it('saves separate default-on web settings and disables automatic web for ordinary turns',async()=>{
   const {fetcher}=await signedInChat()
-  fireEvent.change(screen.getByLabelText('Message Fathom'),{target:{value:'Check online for the next lunar eclipse'}})
-  fireEvent.click(screen.getByRole('button',{name:'Web on'}))
-  fireEvent.click(screen.getByLabelText('Web search and reading'))
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button',{name:/Close/}))
-  expect(screen.getByRole('button',{name:'Tools'})).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'Open profile and settings'}))
+  const search=screen.getByLabelText('Web search') as HTMLInputElement
+  const read=screen.getByLabelText('Read public pages') as HTMLInputElement
+  expect(search.checked).toBe(true)
+  expect(read.checked).toBe(true)
+  fireEvent.click(search)
+  await waitFor(()=>expect(search.checked).toBe(false))
+  expect(read.checked).toBe(true)
+  fireEvent.click(read)
+  await waitFor(()=>expect(read.checked).toBe(false))
+  expect(fetcher.mock.calls.filter(([url])=>url==='/api/account/web-settings').map(([,opts])=>JSON.parse(String(opts.body)))).toEqual([{webSearch:false,webRead:true},{webSearch:false,webRead:false}])
+  fireEvent.click(screen.getByRole('button',{name:'New chat'}))
+  fireEvent.change(screen.getByLabelText('Message Fathom'),{target:{value:'Explain CSS flexbox'}})
   fireEvent.click(screen.getByTitle('Send'))
   await screen.findByText('result')
   const turn=fetcher.mock.calls.find(([url])=>url.endsWith('/turn'))
+  expect(JSON.parse(String(turn?.[1].body)).webAuto).toBeUndefined()
   expect(JSON.parse(String(turn?.[1].body)).web).toBeUndefined()
 })
 
