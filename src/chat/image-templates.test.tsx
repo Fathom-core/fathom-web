@@ -24,12 +24,16 @@ it('displays 24 distinct template cards with editable detailed prompts and categ
   render(<ImagesPage chats={[]} startChat={launch} />)
   expect(imageTemplates).toHaveLength(24)
   expect(new Set(imageTemplates.map(t => t.id)).size).toBe(24)
+  expect(imageTemplates.slice(0, 4).map(t => t.id)).toEqual(['space-graphic-novel', 'neon-crossing', 'pocket-alps', 'analog-street'])
+  for (const title of ['Space graphic novel', 'Rainy city crossing', 'Pocket Alps', 'Analog street style']) {
+    expect(screen.getByRole('button', {name:'Use ' + title + ' template'})).toBeTruthy()
+  }
   expect(screen.getAllByRole('button', {name:/Use .+ template/})).toHaveLength(24)
   fireEvent.click(screen.getByRole('button', {name:'Portraits'}))
   expect(screen.getAllByRole('button', {name:/Use .+ template/}).length).toBeGreaterThan(2)
-  expect(screen.queryByRole('button', {name:'Use Aerial view template'})).toBeNull()
+  expect(screen.queryByRole('button', {name:'Use Rainy city crossing template'})).toBeNull()
   fireEvent.click(screen.getByRole('button', {name:'All styles'}))
-  fireEvent.click(screen.getByRole('button', {name:'Use Aerial view template'}))
+  fireEvent.click(screen.getByRole('button', {name:'Use Rainy city crossing template'}))
   const dialog = screen.getByRole('dialog')
   expect((within(dialog).getByLabelText('Image prompt') as HTMLTextAreaElement).value).toContain('photorealistic aerial photograph')
   expect(within(dialog).getByRole('button', {name:'Choose a photo'})).toBeTruthy()
@@ -44,12 +48,12 @@ it('displays 24 distinct template cards with editable detailed prompts and categ
 
 it('stages a real photo and custom prompt in the dedicated image composer', async () => {
   render(<ChatApp />)
-  fireEvent.click(screen.getByRole('button', {name:'Use Aerial view template'}))
+  fireEvent.click(screen.getByRole('button', {name:'Use Rainy city crossing template'}))
   const dialog = screen.getByRole('dialog')
-  fireEvent.change(within(dialog).getByLabelText('Image prompt'), {target:{value:'Make this photo an aerial scene'}})
+  fireEvent.change(within(dialog).getByLabelText('Image prompt'), {target:{value:'Make this photo a rainy city scene'}})
   fireEvent.change(within(dialog).getByLabelText('Choose reference photo'), {target:{files:[new File(['sample'],'reference.jpg',{type:'image/jpeg'})]}})
   await waitFor(() => expect(location.pathname).toBe('/app/create-image'))
-  expect((screen.getByLabelText('Message Fathom') as HTMLTextAreaElement).value).toBe('Make this photo an aerial scene')
+  expect((screen.getByLabelText('Message Fathom') as HTMLTextAreaElement).value).toBe('Make this photo a rainy city scene')
   expect(screen.getByText('reference.jpg')).toBeTruthy()
   expect(screen.getByRole('button',{name:'Image'}).getAttribute('aria-pressed')).toBe('true')
   expect(screen.getByLabelText('Image model')).toBeTruthy()
@@ -58,7 +62,7 @@ it('stages a real photo and custom prompt in the dedicated image composer', asyn
 
 it('keeps the chooser open with an error when the file is unsupported', () => {
   render(<ChatApp />)
-  fireEvent.click(screen.getByRole('button', {name:'Use Aerial view template'}))
+  fireEvent.click(screen.getByRole('button', {name:'Use Rainy city crossing template'}))
   const dialog = screen.getByRole('dialog')
   fireEvent.change(within(dialog).getByLabelText('Choose reference photo'), {target:{files:[new File(['content'],'data.txt',{type:'text/plain'})]}})
   expect(location.pathname).toBe('/app/explore/images')
@@ -73,5 +77,5 @@ it('keeps generated image history separate from the gallery', () => {
   render(<ImagesPage chats={chats} startChat={vi.fn()} />)
   fireEvent.click(screen.getByRole('button',{name:/Your images/}))
   expect(screen.getByText('Generated subject')).toBeTruthy()
-  expect(screen.queryByRole('button',{name:'Use Anime reaction template'})).toBeNull()
+  expect(screen.queryByRole('button',{name:'Use Space graphic novel template'})).toBeNull()
 })
