@@ -25,6 +25,10 @@ The server checks the metadata table and bucket HEAD before provider submission.
 - Other OpenAI-compatible connections must explicitly list each route in the model's `supported_endpoints` array, with or without the /v1 prefix. They must accept the same request shape and return inline `data[0].b64_json`. URL-only results, chat-completions image output and unverified routes are unsupported. Refresh older catalogs. Image input alone never enables editing.
 - Only the selected connection receives the current prompt and optional reference. No prior transcript, automatic retries, paid probes or fallback models. Stop aborts local work and the upstream request where possible. The provider may still charge after cancellation, timeout or storage failure. Check usage before manually resubmitting.
 
+## Troubleshooting discovered but unavailable image models
+
+Image capability metadata describes a model, not an API transport. For example, a Gemini image model exposed by the original EvoMap API Management gateway can appear in the catalog with image output support while its image generation endpoint is not advertised. Image mode shows such entries under **Unavailable image models**. Reconnect that same provider in Settings → API keys & usage to refresh its catalog. A direct Google Gemini integration uses a different service and request format; a Google model name alone does not establish that an EvoMap gateway implements that format. EvoMap's [EvoX image-generation guide](https://evomap.ai/evox/docs/features-capabilities-image-generation) describes the plugin, not a model-inference API contract. Do not hard-code or probe a guessed generation endpoint using a live key. To add a new route, obtain the original gateway's documented endpoint and request/response schema, then validate with mock responses before a separately authorized live test.
+
 ## Data and verification
 
 New edit uploads reuse the chat JPEG preparation limit of 108,000 bytes and are transient. Editing a saved result uses its original bytes. Results must be still PNG, JPEG or WebP, at most 16 MiB and 25 megapixels. The existing text-chat attachment path is unchanged.
