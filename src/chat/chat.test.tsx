@@ -567,7 +567,8 @@ function speechBrowser() {
   Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia}})
   const sessions:Recognition[] = []
   class Recognition {
-    start(){sessions.push(this)}
+    start(){sessions.push(this);this.onstart?.()}
+    onstart?:()=>void
     stop(){this.finish('Front center')}
     abort=vi.fn()
     onresult!:(event:unknown)=>void
@@ -767,4 +768,41 @@ it('never submits a memory suggestion from a previously mounted account after se
   fireEvent.click(confirm)
   expect(await screen.findByText(/Could not sync memory/)).toBeTruthy()
   expect(fetcher.mock.calls.some(([url,init])=>url==='/api/memory'&&init.method==='POST')).toBe(false)
+})
+
+it('keeps confirmed native dictation in an editable draft when Android backgrounds the page', async()=>{
+  const {sessions}=speechBrowser()
+  const {fetcher}=await signedInChat()
+  const hidden=vi.spyOn(document,'hidden','get').mockReturnValue(false)
+  fireEvent.change(screen.getByRole('textbox',{name:'Message Fathom'}),{target:{value:'Existing draft'}})
+  fireEvent.click(screen.getByRole('button',{name:'Dictate message'}))
+  await waitFor(()=>expect(sessions.length).toBe(1))
+  sessions[0].finish('confirmed words')
+  await waitFor(()=>expect(sessions.length).toBe(2),{timeout:1500})
+  sessions[1].interim('unconfirmed words')
+  await screen.findByText('unconfirmed words',{exact:true})
+  hidden.mockReturnValue(true)
+  fireEvent(document,new Event('visibilitychange'))
+  expect(await screen.findByDisplayValue('Existing draft confirmed words')).toBeTruthy()
+  expect(await screen.findByText(/Recording paused when the page was hidden/)).toBeTruthy()
+  expect(sessions[1].abort).toHaveBeenCalled()
+  expect(fetcher.mock.calls.some(([url])=>url.endsWith('/turn'))).toBe(false)
+  hidden.mockRestore()
+  Reflect.deleteProperty(navigator,'mediaDevices')
+})
+
+it('does not submit the existing draft if native recognition only has interim words at an explicit send', async()=>{
+  const {sessions}=speechBrowser()
+  const {fetcher}=await signedInChat()
+  fireEvent.change(screen.getByRole('textbox',{name:'Message Fathom'}),{target:{value:'Existing draft'}})
+  fireEvent.click(screen.getByRole('button',{name:'Dictate message'}))
+  await waitFor(()=>expect(sessions.length).toBe(1))
+  sessions[0].stop=()=>sessions[0].onend()
+  sessions[0].interim('unconfirmed words')
+  await screen.findByText('unconfirmed words',{exact:true})
+  fireEvent.click(screen.getByRole('button',{name:'Send recording'}))
+  expect(await screen.findByText(/No speech detected/)).toBeTruthy()
+  expect(await screen.findByDisplayValue('Existing draft')).toBeTruthy()
+  expect(fetcher.mock.calls.some(([url])=>url.endsWith('/turn'))).toBe(false)
+  Reflect.deleteProperty(navigator,'mediaDevices')
 })

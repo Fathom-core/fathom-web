@@ -1,15 +1,9 @@
-import { isValidElement, useEffect, useRef, useState } from 'react'
+import { isValidElement, lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import SyntaxHighlighter from 'react-syntax-highlighter/dist/esm/prism-light'
-import javascript from 'react-syntax-highlighter/dist/esm/languages/prism/javascript'
-import typescript from 'react-syntax-highlighter/dist/esm/languages/prism/typescript'
-import python from 'react-syntax-highlighter/dist/esm/languages/prism/python'
-import json from 'react-syntax-highlighter/dist/esm/languages/prism/json'
-import css from 'react-syntax-highlighter/dist/esm/languages/prism/css'
-import bash from 'react-syntax-highlighter/dist/esm/languages/prism/bash'
-import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism'
-
-for (const [name, grammar] of Object.entries({ javascript, typescript, python, json, css, bash })) SyntaxHighlighter.registerLanguage(name, grammar)
+function PlainCode({ code }: { code: string; language: string }) {
+  return <pre style={{ background: 'transparent', margin: 0, padding: '15px', fontSize: 12 }}><code>{code}</code></pre>
+}
+const HighlightedCode = lazy(() => import('./HighlightedCode').catch(() => ({ default: PlainCode })))
 
 function textContent(node: ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node)
@@ -41,5 +35,5 @@ export default function CodeBlock({ children }: { children: ReactNode }) {
     }
     if (copyAttempt.current === attempt) timer.current = setTimeout(() => setFeedback('idle'), 3000)
   }
-  return <div className="fc-code"><div className="fc-code-heading"><span>{language}</span><button type="button" onClick={() => void copy()} title={feedback === 'failed' ? 'Clipboard unavailable. Select code manually or retry.' : undefined}>{feedback === 'copied' ? 'Copied' : feedback === 'failed' ? 'Copy failed — retry' : 'Copy code'}</button><span role="status" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)' }}>{feedback === 'copied' ? 'Code copied.' : feedback === 'failed' ? 'Clipboard unavailable. Select the code to copy manually.' : ''}</span></div><SyntaxHighlighter language={language} style={vscDarkPlus} customStyle={{ background: 'transparent', margin: 0, padding: '15px', fontSize: 12 }} wrapLongLines={false}>{code}</SyntaxHighlighter></div>
+  return <div className="fc-code"><div className="fc-code-heading"><span>{language}</span><button type="button" onClick={() => void copy()} title={feedback === 'failed' ? 'Clipboard unavailable. Select code manually or retry.' : undefined}>{feedback === 'copied' ? 'Copied' : feedback === 'failed' ? 'Copy failed — retry' : 'Copy code'}</button><span role="status" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)' }}>{feedback === 'copied' ? 'Code copied.' : feedback === 'failed' ? 'Clipboard unavailable. Select the code to copy manually.' : ''}</span></div><Suspense fallback={<PlainCode code={code} language={language} />}><HighlightedCode code={code} language={language} /></Suspense></div>
 }

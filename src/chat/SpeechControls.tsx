@@ -61,19 +61,23 @@ export function Dictation({config,draft,done,cancel,fail}:{config:SpeechConfig;d
   useEffect(()=>{if(scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight},[final,interim])
   useEffect(()=>{
     const controller = new AbortController()
-    const hide = ()=>{ if (document.hidden) { controller.abort(); cancel() } }
+    const hide = ()=>{ if (document.hidden && !controller.signal.aborted) { controller.abort(); mic.stop(); fail('Recording paused when the page was hidden. Review your transcript and restart when ready.',finalRef.current) } }
     document.addEventListener('visibilitychange',hide)
-    const timeout = window.setTimeout(()=>fail('Microphone permission timed out.',finalRef.current),20000)
+    const timeout = native ? undefined : window.setTimeout(()=>{controller.abort();mic.stop();fail('Microphone permission timed out.',finalRef.current)},20000)
     let interval = 0
     void (native ? Promise.resolve(null) : mic.start()).then(async stream=>{
       clearTimeout(timeout)
       if ((!native && !stream) || controller.signal.aborted) return
-      setPhase('Listening')
-      const start = Date.now()
-      interval = window.setInterval(()=>setSeconds(Math.floor((Date.now()-start)/1000)),250)
+      const listening=()=>{
+        if(controller.signal.aborted)return
+        setPhase('Listening')
+        const start = Date.now()
+        interval = window.setInterval(()=>setSeconds(Math.floor((Date.now()-start)/1000)),250)
+      }
+      if(!native)listening()
       current.current = native ? continuousDictation(controller.signal,(confirmed,partial)=>{
         finalRef.current=confirmed;setFinal(confirmed);setInterim(partial)
-      }) : capture(stream,config,controller.signal,()=>{
+      },false,()=>{},listening) : capture(stream,config,controller.signal,()=>{
         clearInterval(interval);setPhase('Transcribing…');mic.stop()
       })
       try {

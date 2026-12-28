@@ -405,3 +405,41 @@ it('read-aloud shows Enable playback for blocked audio and uses the same downloa
   expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1)
   expect(fail).not.toHaveBeenCalled()
 })
+
+it('bounds stalled recognition startup without looping permission prompts or accepting stale callbacks',async()=>{
+  const {continuousDictation}=await import('./speech')
+  vi.useFakeTimers()
+  const sessions:any[]=[]
+  vi.stubGlobal('SpeechRecognition',class {
+    onstart=()=>{}
+    onspeechstart=()=>{}
+    onend=()=>{}
+    onresult=(_event:unknown)=>{}
+    start(){sessions.push(this)}
+    abort=vi.fn()
+  })
+  try {
+    const ready=vi.fn()
+    const show=vi.fn()
+    const job=continuousDictation(new AbortController().signal,show,false,()=>{},ready)
+    const result=job.text.catch(e=>e)
+    await vi.advanceTimersByTimeAsync(19000)
+    expect(ready).not.toHaveBeenCalled()
+    sessions[0].onstart()
+    expect(ready).toHaveBeenCalledOnce()
+    sessions[0].onresult({results:[Object.assign([{transcript:'confirmed first segment'}],{isFinal:true})]})
+    sessions[0].onend()
+    await vi.advanceTimersByTimeAsync(350)
+    expect(sessions).toHaveLength(2)
+    // Old engine start/speech callbacks must not clear the new engine watchdog.
+    sessions[0].onspeechstart()
+    sessions[0].onstart()
+    await vi.advanceTimersByTimeAsync(20000)
+    expect((await result).message).toMatch(/did not start/)
+    expect(sessions[1].abort).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(30000)
+    expect(sessions).toHaveLength(2)
+    expect(ready).toHaveBeenCalledOnce()
+    expect(show).toHaveBeenLastCalledWith('confirmed first segment','')
+  } finally {vi.useRealTimers()}
+})
