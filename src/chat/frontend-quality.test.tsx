@@ -15,19 +15,15 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('frontend interaction regressions', () => {
   it('does not permit web search for private files, even with a retained enabled state', () => {
-    const toggle = vi.fn()
-    const props = { available: true, model: 'Test model', support: 'yes' as const, enabled: true, busy: false, toggle, unavailable: [] }
+    const onSettings = vi.fn()
+    const props = { available: true, model: 'Test model', support: 'yes' as const, search: true, read: true, onSettings, unavailable: [] }
     const { rerender } = render(<WebPermissions {...props} privateFiles />)
-    const box = screen.getByRole('checkbox', { name: 'Web search and reading' }) as HTMLInputElement
-    expect(box.checked).toBe(false)
-    expect(box.disabled).toBe(true)
-    fireEvent.click(box)
-    expect(toggle).not.toHaveBeenCalled()
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(screen.getByText(/Web is off for chats with private files/)).toBeTruthy()
     rerender(<WebPermissions {...props} />)
-    expect(box.checked).toBe(true)
-    expect(box.disabled).toBe(false)
-    fireEvent.click(box)
-    expect(toggle).toHaveBeenCalledWith(false)
+    expect(screen.getAllByText('Available automatically')).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', {name:'Manage web settings'}))
+    expect(onSettings).toHaveBeenCalledOnce()
   })
 
   it('navigates conversation actions with the keyboard and restores focus on Escape', () => {

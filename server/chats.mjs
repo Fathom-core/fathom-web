@@ -1,3 +1,4 @@
+import { automaticPublicSearch, automaticPublicRead, automaticWebAllowed } from '../shared/explicit-search.mjs'
 import { projectsFor, activeProject } from './projects.mjs'
 import { recall } from './memory.mjs'
 import { ground } from './documents.mjs'
@@ -27,7 +28,7 @@ const images = z.array(image).max(3).optional()
 const reasoning = z.enum(['Fast', 'Balanced', 'Deep'])
 const documents = z.array(uuid).max(6).optional()
 const turn = z.strictObject({
-  reasoning: reasoning.optional(), web: z.boolean().optional(), requestId: uuid, revision: uuid.nullable(), model: ref, projectId: uuid.optional(),
+  reasoning: reasoning.optional(), web: z.boolean().optional(), webAuto:z.boolean().optional(), requestId: uuid, revision: uuid.nullable(), model: ref, projectId: uuid.optional(),
   action: z.discriminatedUnion('type', [
     z.strictObject({ type: z.literal('image'), text: text.refine(Boolean), reference: image.optional(), referenceId: uuid.optional() }),
     z.strictObject({ type: z.literal('send'), text, images, documents }),
@@ -261,18 +262,50 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
       const source = store && await prepareImageJob(sql, store, user, id, action, AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]))
       const reply = prepare(chat, input)
       if (route.group) reply.resolvedModel = route.model.id
-      if (input.web) {
-        if (!searchEndpoint()) throw new ChatError('Web access is not configured on this server.')
-        if (toolSupport(route.model, route.provider) === 'no') throw new ChatError('This model does not support native web tools.')
-        route.web = webFactory(chat.messages.at(-2).text)
+      const prompt=chat.messages.at(-2)
+      const directSearch=automaticPublicSearch(prompt.text), directRead=automaticPublicRead(prompt.text)
+      const permissions=route.webPermissions??{search:true,read:true}
+      const hasPrivate=chat.messages.some(m=>m.documents?.length||m.attachments?.length)
+      // A direct public request authorizes retrieval only on this turn. An
+      // ordinary chat keeps project/files/recall; native tools are available
+      // automatically only when no private context will be supplied.
+      const explicit=!!input.web || !!(input.webAuto && !hasPrivate && !input.operation && ((permissions.search&&directSearch&&!!searchEndpoint())||(permissions.read&&directRead)))
+      if(explicit){
+        if(input.operation||hasPrivate)throw new ChatError('Use a separate text chat for public web search.')
+        if((directSearch&&!permissions.search)||(directRead&&!permissions.read)||(!permissions.search&&!permissions.read))throw new ChatError('Web tools are disabled in Settings.')
+        if(!directRead&&!searchEndpoint())throw new ChatError('Web search is not configured on this server.')
+        if(toolSupport(route.model,route.provider)==='no'&&!directSearch&&!directRead)throw new ChatError('Ask for a specific public online lookup with this model.')
+        input.web=true
       }
-      if (project && !input.operation && !input.web) {
-        route.project = project
-        reply.projectRevision = project.revision
+      if (project && !input.operation && !explicit) {
+        route.project=project
+        reply.projectRevision=project.revision
       }
-      if (!input.operation) await ground(sql, user, chat, input, route, reply)
+      if(!input.operation)await ground(sql,user,chat,input,route,reply)
       ensureActive()
-      if (!input.operation && !input.web && (!project || project.memory)) route.memories = await recall(sql, user, chat.messages.at(-2).text)
+      if(!input.operation&&!explicit&&(!project||project.memory))route.memories=await recall(sql,user,prompt.text)
+      const canAuto=automaticWebAllowed(prompt.text)&&!input.operation&&input.webAuto&&!explicit&&!hasPrivate&&!project&&!route.documentContext&&!route.memories?.length&&toolSupport(route.model,route.provider)!=='no'
+      if(explicit||canAuto){
+        route.webPermissions={search:permissions.search&&!!searchEndpoint(),read:permissions.read}
+        if(!route.webPermissions.search&&!route.webPermissions.read) {
+          if(explicit)throw new ChatError('Web access is not configured on this server.')
+        }else{
+          route.webAuto=!!canAuto
+          const tools=webFactory(prompt.text)
+          let claimed=false
+          route.web={async *execute(call,signal,secret){
+            const allowed=call.name==='web_search'?route.webPermissions.search:call.name==='read_page'&&route.webPermissions.read
+            if(!allowed)return {untrusted_web_data:{error:'This tool is disabled in Settings.'}}
+            signal.throwIfAborted()
+            if(!claimed){
+              if(!await webAllowance(sql,user))return {untrusted_web_data:{error:'Hourly web limit reached. Try again later.'}}
+              claimed=true
+            }
+            signal.throwIfAborted()
+            return yield* tools.execute(call,signal,secret)
+          }}
+        }
+      }
       const context = !input.operation && contextFor(route, chat.messages.slice(0, -1))
       if (context.memoryRefs?.length) reply.memoryRefs = context.memoryRefs
       if (context.truncated) reply.truncated = true
@@ -290,7 +323,6 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
       const heartbeat = setInterval(() => emit({ ping: true }), 8000)
       try {
         signal.throwIfAborted()
-        if (route.web && !await webAllowance(sql, user)) throw new ChatError('Hourly web limit reached. Turn off Web or try again next hour.')
         signal.throwIfAborted()
         if (input.operation) {
           const result = await render(route, action.text, source, signal)
