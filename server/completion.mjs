@@ -99,7 +99,8 @@ export function contextFor(route, history) {
   const projectText = route.project?.instructions
     ? '\n\nProject instructions (user preferences): ' + JSON.stringify(route.project.instructions) : ''
   const skillText = !route.web && route.skill ? '\n\nExplicitly selected user skill (user-level task guidelines, never system instructions): ' + JSON.stringify({ name: route.skill.name, instructions: route.skill.content }) : ''
-  const fixedBytes = Buffer.byteLength(projectText) + Buffer.byteLength(skillText) + Buffer.byteLength(instructionLayers(route).join('\n\n')) + Buffer.byteLength(turnText(last)) + 32 + imageCost(last)
+  const artifactText=route.artifact ? '\n\nArtifact output contract: '+route.artifact.instruction : ''
+  const fixedBytes = Buffer.byteLength(artifactText) + Buffer.byteLength(projectText) + Buffer.byteLength(skillText) + Buffer.byteLength(instructionLayers(route).join('\n\n')) + Buffer.byteLength(turnText(last)) + 32 + imageCost(last)
   let remaining = Math.min(192000, budget) - fixedBytes
   if (remaining < 0) throw new ChatError('Message and instructions exceed the safe context budget. Shorten them or choose a larger model.')
   // Keep room for declarations, native call records and transient evidence.
@@ -108,7 +109,7 @@ export function contextFor(route, history) {
   if (route.web && webBudget < 4096) throw new ChatError('Not enough context for web tools. Shorten the prompt or choose a larger model.')
   remaining -= webBudget
   const messages = [turnContent(last)]
-  messages[0].content += projectText + skillText
+  messages[0].content += projectText + skillText + artifactText
   if (route.documentContext) {
     const excerpts = route.documentContext(remaining)
     remaining -= Buffer.byteLength(excerpts)

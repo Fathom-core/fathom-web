@@ -73,7 +73,7 @@ export function ProjectPanel({project:p,api,chats,start,go,move,preview,confirm}
       {!p.archived && <><button className="fc-button" onClick={start} disabled={locked}>New project chat</button>
         <button disabled={locked} onClick={()=>void api.change(p,{type:'pin',value:!p.pinned})}>{p.pinned?'Unpin':'Pin'}</button></>}
       <button disabled={locked} onClick={()=>void api.change(p,{type:'archive',value:!p.archived})}>{p.archived?'Restore':'Archive'}</button>
-      <button disabled={locked} onClick={()=>confirm('Delete “'+p.name+'” and its files? Conversations and existing replies will stay in your history.',async()=>{
+      <button disabled={locked} onClick={()=>confirm('Delete “'+p.name+'” and its files and artifacts? Conversations and existing replies will stay in your history.',async()=>{
         if(await api.change(p,null)) go('/app/projects')
       })}>Delete project</button>
     </div>

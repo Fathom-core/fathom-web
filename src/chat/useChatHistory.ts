@@ -6,7 +6,7 @@ import type { ChatImage } from './chat-images'
 import type { Conversation, Message, State } from './domain'
 
 type Action = { type: 'image'; text: string; reference?: ChatImage; referenceId?: string } | { type: 'send'; text: string; images?: ChatImage[]; documents?: string[] } | { type: 'edit'; messageId: string; text: string; images?: ChatImage[]; documents?: string[] } | { type: 'regenerate'; messageId: string }
-type Event = { savingImage?: boolean; web?: Pick<Message, 'activity' | 'citations'>; chat?: Conversation; delta?: string; done?: boolean; reply?: Message }
+type Event = { artifactBytes?:number; savingArtifact?:boolean; savingImage?: boolean; web?: Pick<Message, 'activity' | 'citations'>; chat?: Conversation; delta?: string; done?: boolean; reply?: Message }
 type Task = { controller: AbortController; chatId: string; requestId: string }
 const interrupted = 'Connection interrupted. Check history before retrying. The provider may have charged for this request.'
 
@@ -129,7 +129,7 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
     })
   }
 
-  async function submit(chat: Conversation | undefined, model: string, action: Action, projectId: string | undefined, callbacks: { web?: boolean; webAuto?: boolean; reasoning?: Conversation['reasoning']; begin: (cid: string, requestId: string) => void; accepted: (cid: string) => void; rejected: () => void }) {
+  async function submit(chat: Conversation | undefined, model: string, action: Action, projectId: string | undefined, callbacks: { artifact?:Message['artifactRequest']; web?: boolean; webAuto?: boolean; reasoning?: Conversation['reasoning']; begin: (cid: string, requestId: string) => void; accepted: (cid: string) => void; rejected: () => void }) {
     if (task.current) return
     if (uncertain.current) { setProblem(interrupted); return }
     if (saving.current || loading) { setProblem('Wait for history to finish syncing.'); return }
@@ -150,12 +150,14 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
     let started = false
     try {
       const response = await api('/' + chatId + '/turn', 'POST',
-        { requestId, model, reasoning: callbacks.reasoning, web: callbacks.web || undefined, webAuto:callbacks.webAuto || undefined, revision: chat?.revision ?? null, action, projectId }, controller.signal)
+        { requestId, model, artifact:callbacks.artifact, reasoning: callbacks.reasoning, web: callbacks.web || undefined, webAuto:callbacks.webAuto || undefined, revision: chat?.revision ?? null, action, projectId }, controller.signal)
       for await (const event of stream(response)) {
         if (event.chat && !started) {
           started = true
           replace(event.chat)
           callbacks.accepted(chatId)
+        } else if(started && (event.artifactBytes || event.savingArtifact)){
+          updateReply(m=>({...m,artifactBytes:event.artifactBytes??m.artifactBytes,savingArtifact:event.savingArtifact}))
         } else if (started && event.savingImage) {
           updateReply(m => ({ ...m, savingImage: true }))
         } else if (started && event.web) {

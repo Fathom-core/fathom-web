@@ -8,6 +8,7 @@ import { accountMiddleware } from './auth.mjs'
 import { generateKeyPair,SignJWT } from 'jose'
 import { profileRouter,normalizedProfileImage,sweepImages } from './account-profile.mjs'
 import { sweepDocuments } from './documents.mjs'
+import { sweepArtifacts } from './artifacts.mjs'
 
 const db=new PGlite()
 const alice=randomUUID(),bob=randomUUID()
@@ -19,7 +20,7 @@ const png=await sharp({create:{width:512,height:350,channels:3,background:'#4b82
 beforeAll(async()=>{
   await db.exec('CREATE SCHEMA neon_auth; CREATE TABLE neon_auth."user"(id uuid PRIMARY KEY)')
   await db.query('INSERT INTO neon_auth."user" VALUES($1),($2)',[alice,bob])
-  for(const migration of ['001-account-preferences','002-provider-engine','003-text-chat','004-web-tools','005-images','006-documents','007-memory','008-projects','009-account-skills','010-account-profile'])
+  for(const migration of ['001-account-preferences','002-provider-engine','003-text-chat','004-web-tools','005-images','006-documents','007-memory','008-projects','009-account-skills','010-account-profile','013-artifacts'])
     await db.exec(await readFile('migrations/'+migration+'.sql','utf8'))
   const {publicKey,privateKey}=await generateKeyPair('EdDSA')
   const token=id=>new SignJWT({}).setProtectedHeader({alg:'EdDSA'}).setSubject(id).setIssuedAt().setExpirationTime('5m').setIssuer(origin.origin).setAudience(origin.origin).sign(privateKey)
@@ -55,10 +56,12 @@ it('identity deletion cascades app rows, queues private objects, rejects stale J
   await request(authA,'PUT',png);await request(authB,'PUT',png)
   await sql`INSERT INTO fathom_app.user_preferences(user_id) VALUES(${alice}),(${bob})`
   await sql`INSERT INTO fathom_app.projects(user_id,id,name) VALUES(${alice},${project},'fixture')`
-  const rev=randomUUID()
+  const rev=randomUUID(), artifact=randomUUID(), object='artifacts/'+alice+'/'+artifact+'/'+randomUUID()
   await sql`INSERT INTO fathom_app.conversations(user_id,id,revision,document,project_id) VALUES(${alice},${chat},${rev},${JSON.stringify({id:chat,revision:rev,messages:[]})}::jsonb,${project})`
   await sql`INSERT INTO fathom_app.images(user_id,chat_id,id,model_ref,mime,bytes) VALUES(${alice},${chat},${image},'fixture','image/webp',20)`
   await sql`INSERT INTO fathom_app.documents(user_id,id,project_id,name,bytes,chunks) VALUES(${alice},${doc},${project},'file.txt',10,'[]'::jsonb)`
+  await sql`INSERT INTO fathom_app.artifacts(user_id,id,chat_id,project_id,title,snippet,format,version) VALUES(${alice},${artifact},${chat},${project},'fixture','artifact','txt',1)`
+  await sql`INSERT INTO fathom_app.artifact_versions(user_id,artifact_id,version,object_key) VALUES(${alice},${artifact},1,${object})`
   // Auth service has rights on identity only, not on Fathom app tables.
   await db.exec('CREATE ROLE fixture_auth; GRANT USAGE ON SCHEMA neon_auth TO fixture_auth; GRANT SELECT, DELETE ON neon_auth."user" TO fixture_auth; SET ROLE fixture_auth')
   await db.query('DELETE FROM neon_auth."user" WHERE id=$1',[alice])
@@ -66,19 +69,21 @@ it('identity deletion cascades app rows, queues private objects, rejects stale J
   expect((await sql`SELECT fathom_app.account_exists(${alice}::uuid) AS present`)[0].present).toBe(false)
   expect((await sql`SELECT fathom_app.account_exists(${bob}::uuid) AS present`)[0].present).toBe(true)
   await db.exec('RESET ROLE')
-  for(const table of ['account_profiles','user_preferences','conversations','images','documents','projects']){
+  for(const table of ['account_profiles','user_preferences','conversations','images','documents','projects','artifacts','artifact_versions']){
     expect((await db.query('SELECT count(*)::int AS count FROM fathom_app.'+table+' WHERE user_id=$1',[alice])).rows[0].count).toBe(0)
   }
   expect((await request(authA,'PUT',png)).status).toBe(401)
   expect(await sql`SELECT user_id FROM fathom_app.account_profiles`).toEqual([{user_id:bob}])
   expect(await sql`SELECT user_id,chat_id,id FROM fathom_app.image_deletions`).toEqual([{user_id:alice,chat_id:chat,id:image}])
   expect(await sql`SELECT user_id,id FROM fathom_app.document_deletions`).toEqual([{user_id:alice,id:doc}])
+  expect(await sql`SELECT object_key FROM fathom_app.artifact_cleanup`).toEqual([{object_key:object}])
   const failing=vi.fn(async()=>{throw Error('temporary storage outage')})
   await expect(sweepImages(sql,()=>failing)).rejects.toThrow('pending')
   expect(await sql`SELECT id FROM fathom_app.image_deletions`).toHaveLength(1)
   const storage=vi.fn(async()=>{})
-  await sweepImages(sql,()=>storage);await sweepDocuments(sql,()=>storage)
-  expect(storage.mock.calls.map(x=>x[1])).toEqual(['images/'+alice+'/'+chat+'/'+image,'documents/'+alice+'/'+doc])
+  await sweepImages(sql,()=>storage);await sweepDocuments(sql,()=>storage);await sweepArtifacts(sql,()=>storage)
+  expect(storage.mock.calls.map(x=>x[1])).toEqual(['images/'+alice+'/'+chat+'/'+image,'documents/'+alice+'/'+doc,object])
   expect(await sql`SELECT id FROM fathom_app.image_deletions`).toEqual([])
   expect(await sql`SELECT id FROM fathom_app.document_deletions`).toEqual([])
+  expect(await sql`SELECT object_key FROM fathom_app.artifact_cleanup`).toEqual([])
 })
