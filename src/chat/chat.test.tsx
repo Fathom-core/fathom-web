@@ -50,7 +50,7 @@ async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = f
       }
       return Response.json(memory)
     }
-    if (url === '/api/account/web-settings') return Response.json(JSON.parse(String(options.body)))
+    if (url === '/api/account/web-settings' || url === '/api/account/resource-settings') return Response.json(JSON.parse(String(options.body)))
     if (url === '/api/providers') return Response.json(customCatalog ?? { defaultModel: noDefault ? '' : model.ref, favoriteModels: [],
       connections: [{ id: 'provider', provider: 'groq', mask: '••••test', models: [model] }] })
     if (url === '/api/projects/new-project') {
@@ -130,7 +130,7 @@ describe('local chat workspace', () => {
     expect(location.pathname).toBe('/app/settings/profile')
     expect(screen.getByRole('link', { name: 'Log in' }).getAttribute('href')).toBe('/login')
     expect(screen.getByRole('link', { name: 'Create account' }).getAttribute('href')).toBe('/signup')
-    expect(screen.getByRole('button', { name: /Sign out · no active session/ }).hasAttribute('disabled')).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull()
   })
 
   it('keeps guest drafts unsent and never generates demo replies', () => {
@@ -940,7 +940,7 @@ it('automatically searches an explicitly public online lookup without opening To
 it('saves separate default-on web settings and disables automatic web for ordinary turns',async()=>{
   const {fetcher}=await signedInChat()
   fireEvent.click(screen.getByRole('button',{name:'Open profile and settings'}))
-  fireEvent.click(screen.getByRole('link',{name:/Web & tools/}))
+  fireEvent.click(screen.getByRole('link',{name:/Tools & resources/}))
   const search=screen.getByLabelText('Web search') as HTMLInputElement
   const read=screen.getByLabelText('Read public pages') as HTMLInputElement
   expect(search.checked).toBe(true)

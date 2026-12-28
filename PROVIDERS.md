@@ -100,3 +100,9 @@ metadata; contradictory model metadata is rejected. Disable such routing
 and use the sandbox key before testing free-only usage. CLōD may retain
 generated media and prompt data according to its project settings:
 [privacy documentation](https://app.clod.io/docs/privacy-and-retention).
+
+### API keys and usage settings
+
+The General keys toggle is saved atomically in an account's provider registry (`sharedKeysEnabled`, default true). It does not enable shared credentials on the server: the current deployment has no platform-owned models (`modelGroups: false`). The existing personal BYOK catalog/selection stays unchanged. A future platform catalog and resolver must both check `sharedKeysEnabled !== false` before exposing or resolving platform models. The saved toggle never affects users' own keys. No general key or model is fabricated by this release.
+
+Apply `migrations/012-provider-usage.sql` as schema owner; grant the backend runtime `SELECT, INSERT, UPDATE` on `fathom_app.provider_usage`. `GET /api/providers/usage` returns per-current-key counts of HTTP 200 upstream chat rounds, image and speech requests, with provider-reported token totals when available. It never reports provider balances or billing, never estimates tokens, and never polls/spends through providers. Calls using browser-native voice are not provider requests and are excluded. Counter data is aggregate metadata only, including the temporary chat route, without chat/request IDs or content. Historical requests and calls outside Fathom are not included; missing provider token reports, transport errors, and accounting write failures can undercount actual consumption. Reconnecting preserves counters; replacing a key starts a separate counter identity; old key counters are not exposed. User deletion cascades aggregate rows. A missing/unavailable usage table displays an unavailable state; usage-accounting failures do not replay inference or disrupt already-requested outputs.

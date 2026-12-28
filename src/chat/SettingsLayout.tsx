@@ -1,22 +1,20 @@
 import { useLayoutEffect, useRef } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
-import { ArrowLeft, ChevronRight, UserRound, KeyRound, Palette, MessageSquare, SlidersHorizontal, Globe2, AudioLines, Bell, Shield } from 'lucide-react'
+import { ArrowLeft, ChevronRight, UserRound, KeyRound, SlidersHorizontal, Globe2, AudioLines, Shield } from 'lucide-react'
 import './settings.css'
 
 export const settingsSections = [
-  { id: 'profile', title: 'Profile & account', description: 'Display name, account and sign-in', icon: UserRound },
-  { id: 'providers', title: 'API keys & providers', description: 'Connect providers and manage your models', icon: KeyRound },
-  { id: 'appearance', title: 'Appearance', description: 'Theme and motion preferences', icon: Palette },
-  { id: 'chat', title: 'Chat & keyboard', description: 'Default model, reasoning and shortcuts', icon: MessageSquare },
+  { id: 'profile', title: 'Profile & account', description: 'Profile, account details, theme and sign-in', icon: UserRound },
+  { id: 'providers', title: 'API keys & usage', description: 'Connected keys, model selection and usage', icon: KeyRound },
   { id: 'personalization', title: 'Personalization', description: 'Custom instructions and memory', icon: SlidersHorizontal },
-  { id: 'web', title: 'Web & tools', description: 'Automatic search and public-page reading', icon: Globe2 },
+  { id: 'web', title: 'Tools & resources', description: 'Control which tools and resources Fathom can use', icon: Globe2 },
   { id: 'voice', title: 'Voice & audio', description: 'Microphone, speech and playback', icon: AudioLines },
-  { id: 'notifications', title: 'Notifications', description: 'Notification preferences', icon: Bell },
   { id: 'privacy', title: 'Privacy & data', description: 'Export workspace data and manage local data', icon: Shield },
 ] as const
 export type SettingsSection = typeof settingsSections[number]['id']
 export function getSettingsSection(route: string) {
-  return settingsSections.find(item => route === '/app/settings/' + item.id)
+  const canonical = route === '/app/settings/appearance' ? '/app/settings/profile' : route === '/app/settings/chat' ? '/app/settings/providers' : route
+  return settingsSections.find(item => canonical === '/app/settings/' + item.id)
 }
 export default function SettingsLayout({ route, go, children, save }: {
   route: string; go: (route: string) => void; children?: ReactNode; save?: ReactNode

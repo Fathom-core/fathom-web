@@ -1,3 +1,5 @@
+import { resourceKeys } from '../shared/tool-permissions.mjs'
+import { profileRouter, sweepImages } from './account-profile.mjs'
 import { skillsRouter } from './skills.mjs'
 import { projectRouter } from './projects.mjs'
 import { memoryRouter } from './memory.mjs';
@@ -42,9 +44,13 @@ const preferences = z.strictObject({
   volume: z.number().int().min(0).max(100),
   notifications: z.boolean(),
   webSearch: z.boolean().optional(), webRead: z.boolean().optional(),
+  ...Object.fromEntries(resourceKeys.map(key => [key, z.boolean().optional()])),
   favoriteModels: z.array(z.string().max(160)).max(100),
 });
-const requireAccount = accountMiddleware(authUrl, jwks);
+const requireAccount = accountMiddleware(authUrl, jwks, async id => {
+  const [row] = await sql`SELECT fathom_app.account_exists(${id}::uuid) AS present`;
+  return row?.present === true;
+});
 function documentToolsReady() {
   try {
     for (const path of ['/usr/bin/python3','/usr/bin/pdfinfo','/usr/bin/pdftotext','/usr/bin/pdftoppm','/usr/bin/tesseract'])
@@ -67,18 +73,24 @@ async function documentReadiness() {
     return check?.ready === true;
   } catch { return false; }
 }
-app.get('/api/config', (_req, res) => res.json({ authUrl: authUrl.href, authEnabled: true, skills: true, phase: 9, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, clodProvider: true, malibuLatencyTuning: true, modelGroups: false, personalModelGroups: false }));
+app.get('/api/config', (_req, res) => res.json({ authUrl: authUrl.href, authEnabled: true, skills: true, profileSettings: true, resourceSettings: true, providerUsage: true, phase: 9, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, clodProvider: true, malibuLatencyTuning: true, modelGroups: false, personalModelGroups: false }));
 app.get('/api/health', async (_req, res) => {
   try {
     await sql`select 1 from fathom_app.user_preferences limit 1`;
     await sql`select revision from fathom_app.account_memory limit 1`;
     await sql`SELECT id FROM fathom_app.projects LIMIT 1`;
     await sql`SELECT revision FROM fathom_app.account_skills LIMIT 1`;
+    await sql`SELECT image FROM fathom_app.account_profiles LIMIT 0`;
+    await sql`SELECT key_usage_id FROM fathom_app.provider_usage LIMIT 0`;
+    await sql`SELECT fathom_app.account_exists('00000000-0000-0000-0000-000000000000'::uuid)`;
+    await sql`SELECT id FROM fathom_app.image_deletions LIMIT 0`;
     const documentsReady = await documentReadiness();
     const ready = process.env.DOCUMENT_RUNTIME_REQUIRED !== '1' || documentsReady;
-    res.status(ready ? 200 : 503).json({ status: ready ? 'ok' : 'unavailable', database: true, documentsReady, skills: true, phase: 9, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, clodProvider: true, malibuLatencyTuning: true, modelGroups: false, personalModelGroups: false }); }
+    res.status(ready ? 200 : 503).json({ status: ready ? 'ok' : 'unavailable', database: true, documentsReady, skills: true, profileSettings: true, resourceSettings: true, providerUsage: true, phase: 9, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, clodProvider: true, malibuLatencyTuning: true, modelGroups: false, personalModelGroups: false }); }
   catch { res.status(503).json({ status: 'unavailable', database: false }); }
 });
+app.use('/api/account/profile', requireAccount, profileRouter(sql));
+setInterval(() => sweepImages(sql).catch(() => console.warn('Image cleanup pending.')), 300000).unref();
 app.use('/api/documents', requireAccount, documentRouter(sql));
 setInterval(() => sweepDocuments(sql).catch(() => console.warn('Document cleanup pending.')), 300000).unref();
 app.use('/api/speech', requireAccount, speechRouter(sql));
@@ -89,15 +101,18 @@ app.use('/api/chats', requireAccount, express.json({ limit: '512kb' }), chatRout
 app.use(express.json({ limit: '48kb' }));
 app.use('/api/providers', requireAccount, providerRouter(sql));
 app.get('/api/account', requireAccount, async (req, res) => {
-  const rows = await sql`select preferences, updated_at from fathom_app.user_preferences where user_id = ${req.accountId}`;
-  res.json({ userId: req.accountId, preferences: rows[0]?.preferences ?? null, updatedAt: rows[0]?.updated_at ?? null });
+  const [row] = await sql`SELECT
+    (SELECT preferences FROM fathom_app.user_preferences WHERE user_id=${req.accountId}) AS preferences,
+    (SELECT updated_at FROM fathom_app.user_preferences WHERE user_id=${req.accountId}) AS updated_at,
+    (SELECT image FROM fathom_app.account_profiles WHERE user_id=${req.accountId}) AS image`;
+  res.json({ userId: req.accountId, preferences: row?.preferences ?? null, updatedAt: row?.updated_at ?? null, profileImage: row?.image ?? null });
 });
 app.put('/api/account/settings', requireAccount, async (req, res) => {
   const validation = preferences.safeParse(req.body);
   if (!validation.success) return res.status(400).json({ error: 'Invalid account preferences.' });
   const rows = await sql`insert into fathom_app.user_preferences AS prefs(user_id, preferences)
     values (${req.accountId}, ${JSON.stringify(validation.data)}::jsonb)
-    on conflict(user_id) do update set preferences = jsonb_strip_nulls(jsonb_build_object('webSearch',prefs.preferences->'webSearch','webRead',prefs.preferences->'webRead')) || excluded.preferences, updated_at = now()
+    on conflict(user_id) do update set preferences = prefs.preferences || (excluded.preferences - ARRAY['webSearch','webRead','imageGeneration','imageAnalysis','documentAnalysis','memoryRecall','projectResources','skillsEnabled']::text[]), updated_at = now()
     returning preferences, updated_at`;
   res.json({ preferences: rows[0].preferences, updatedAt: rows[0].updated_at });
 });
@@ -108,6 +123,14 @@ app.patch('/api/account/web-settings', requireAccount, async (req,res) => {
     ON CONFLICT(user_id) DO UPDATE SET preferences=prefs.preferences || excluded.preferences,updated_at=now()
     RETURNING preferences->'webSearch' AS "webSearch",preferences->'webRead' AS "webRead"`
   res.json(rows[0])
+});
+app.patch('/api/account/resource-settings', requireAccount, async (req,res) => {
+  const validation=z.strictObject(Object.fromEntries(resourceKeys.map(key=>[key,z.boolean().optional()]))).safeParse(req.body)
+  if(!validation.success || !Object.keys(validation.data).length)return res.status(400).json({error:'Invalid resource settings.'})
+  const rows=await sql`INSERT INTO fathom_app.user_preferences AS prefs(user_id,preferences) VALUES(${req.accountId},${JSON.stringify(validation.data)}::jsonb)
+    ON CONFLICT(user_id) DO UPDATE SET preferences=prefs.preferences || excluded.preferences,updated_at=now()
+    RETURNING preferences`
+  res.json(Object.fromEntries(resourceKeys.map(key=>[key,rows[0].preferences[key]!==false])))
 });
 app.use('/api', (_req, res) => res.status(404).json({ error: 'API route not found.' }));
 app.use(express.static(resolve('dist'), { index: false }));

@@ -20,7 +20,7 @@ beforeAll(async () => {
   vi.stubEnv('PROVIDER_ENCRYPTION_KEY', randomBytes(32).toString('base64'))
   await db.exec('create schema neon_auth; create table neon_auth."user" (id uuid primary key)')
   await db.query('insert into neon_auth."user" values ($1), ($2)', [alice, bob])
-  for (const file of ['001-account-preferences', '002-provider-engine'])
+  for (const file of ['001-account-preferences', '002-provider-engine', '012-provider-usage'])
     await db.exec(await readFile('migrations/' + file + '.sql', 'utf8'))
   const sql = async (strings, ...args) => (await db.query(
     strings.reduce((s, v, i) => s + '$' + i + v), args)).rows
@@ -366,4 +366,50 @@ it('rejects malformed Gemini model IDs which would alter the API path',async()=>
   for(const name of ['models/../files','models/normal?alt=foo','models/normal#fragment','models/normal%2fsecret']){
     await expect(discover('gemini','',first,async()=>({status:200,body:{models:[{name}]}}))).rejects.toThrow('Invalid provider metadata')
   }
+})
+
+it('persists the free general-key preference account-locally without changing personal BYOK', async () => {
+  const original=await api(alice)
+  const other=await api(bob)
+  const calls=upstream.mock.calls.length
+  expect(await api(alice,{action:'shared-keys',enabled:false})).toEqual({...original,sharedKeysEnabled:false})
+  expect(await api(alice)).toEqual({...original,sharedKeysEnabled:false})
+  expect(await api(bob)).toEqual(other)
+  await api(alice,{action:'shared-keys',enabled:'true'},422)
+  expect(await api(alice,{action:'shared-keys',enabled:true})).toEqual({...original,sharedKeysEnabled:true})
+  expect(upstream).toHaveBeenCalledTimes(calls)
+})
+
+it('isolates measured usage to current account-owned keys and resets on replacement only', async () => {
+  const {recordProviderUsage,reportedTokens}=await import('./provider-usage.mjs')
+  await api(alice,{action:'connect',provider:'groq',key:first})
+  // Select the new Groq connection rather than assuming registry order.
+  const [stored]= (await db.query('SELECT registry FROM fathom_app.provider_accounts WHERE user_id=$1',[alice])).rows
+  const key=stored.registry.connections.at(-1)
+  expect(key.usageId).toBeTruthy()
+  const sql=async(strings,...args)=>(await db.query(strings.reduce((s,v,i)=>s+'$'+i+v),args)).rows
+  await recordProviderUsage(sql,alice,key.usageId,'chat',reportedTokens({usage:{prompt_tokens:8,completion_tokens:4}}))
+  await recordProviderUsage(sql,alice,key.usageId,'chat',undefined)
+  await recordProviderUsage(sql,alice,key.usageId,'image',reportedTokens({usageMetadata:{totalTokenCount:3}}))
+  await recordProviderUsage(sql,alice,key.usageId,'speech',undefined)
+  const usage=async(user,status=200)=>{
+    const response=await fetch('http://127.0.0.1:'+server.address().port+'/usage',{headers:{user}})
+    expect(response.status).toBe(status)
+    return status===200?response.json():null
+  }
+  await usage('',401)
+  const bobUsage=(await usage(bob)).connections
+  expect(bobUsage.some(c=>c.id===key.id)).toBe(false)
+  expect(bobUsage.every(c=>c.chatRequests==='0'&&c.reportedTokens==='0')).toBe(true)
+  const expected={id:key.id,chatRequests:'2',imageRequests:'1',speechRequests:'1',tokenReports:'2',reportedTokens:'15'}
+  expect((await usage(alice)).connections).toContainEqual(expected)
+  await api(alice,{action:'reconnect',id:key.id})
+  expect((await usage(alice)).connections).toContainEqual(expected)
+  await api(alice,{action:'replace',id:key.id,key:second})
+  expect((await usage(alice)).connections).toContainEqual({id:key.id,chatRequests:'0',imageRequests:'0',speechRequests:'0',tokenReports:'0',reportedTokens:'0'})
+  await api(alice,{action:'remove',id:key.id})
+  expect((await usage(alice)).connections.some(c=>c.id===key.id)).toBe(false)
+  expect(reportedTokens({usage:{total_tokens:-1}})).toBeUndefined()
+  expect(reportedTokens({usage:{total_tokens:'42'}})).toBeUndefined()
+  expect(reportedTokens({usage:{prompt_tokens:4}})).toBeUndefined()
 })

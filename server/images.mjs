@@ -1,6 +1,7 @@
 import { AwsClient } from 'aws4fetch'
 import sharp from 'sharp'
 import { ChatError, postBytes, clodResponseIdentity } from './completion.mjs'
+import { reportedTokens } from './provider-usage.mjs'
 
 const limit = 16 * 1024 * 1024
 const storageError = () => new ChatError('Private image storage unavailable. Check the bucket and database configuration.', 503)
@@ -93,21 +94,25 @@ export async function requestImage(route, prompt, source, signal, send = postByt
       : [404, 405].includes(status) ? 'Image endpoint unavailable on this connection.'
       : 'Image request failed (HTTP ' + status + '). Check model, prompt and reference.')
   }
-  let identity
-  if (clod) {
-    try { identity = clodResponseIdentity(response.headers, model) }
-    catch (error) { response.destroy(); throw error }
-  }
-  const raw = await bounded(response, 24 * 1024 * 1024)
-  let result
-  try { result = JSON.parse(raw.toString()) }
-  catch { throw new ChatError('The image endpoint returned an invalid response.') }
-  identity?.check(result.model)
-  identity?.requireVerified()
-  const data = google ? result.candidates?.[0]?.content?.parts?.find(p => !p.thought && p.inlineData?.data)?.inlineData.data
-    : result.data?.[0]?.b64_json
-  if (typeof data !== 'string') throw new ChatError('No image returned. Check content restrictions and inline image support.')
-  return validate(Buffer.from(data, 'base64'))
+  let tokens
+  try {
+    let identity
+    if (clod) {
+      try { identity = clodResponseIdentity(response.headers, model) }
+      catch (error) { response.destroy(); throw error }
+    }
+    const raw = await bounded(response, 24 * 1024 * 1024)
+    let result
+    try { result = JSON.parse(raw.toString()) }
+    catch { throw new ChatError('The image endpoint returned an invalid response.') }
+    tokens = reportedTokens(result)
+    identity?.check(result.model)
+    identity?.requireVerified()
+    const data = google ? result.candidates?.[0]?.content?.parts?.find(p => !p.thought && p.inlineData?.data)?.inlineData.data
+      : result.data?.[0]?.b64_json
+    if (typeof data !== 'string') throw new ChatError('No image returned. Check content restrictions and inline image support.')
+    return validate(Buffer.from(data, 'base64'))
+  } finally { await route.recordUsage?.('image', tokens) }
 }
 
 export const objectKey = (user, chat, id) => 'images/' + user + '/' + chat + '/' + id
@@ -144,7 +149,13 @@ export async function saveImage(sql, store, user, chat, reply, result, signal) {
     signal.throwIfAborted()
     reply.imageId = reply.id
   } catch {
-    await store('DELETE', key, AbortSignal.timeout(10000)).catch(() => {})
+    // A rejected or racing storage write can leave an object even if its
+    // metadata was never inserted (for instance, account deletion mid-turn).
+    // Preserve the exact cleanup key if the object store is unavailable.
+    await store('DELETE', key, AbortSignal.timeout(10000)).catch(async () => {
+      await sql`INSERT INTO fathom_app.image_deletions(user_id,chat_id,id)
+        VALUES(${user},${chat},${reply.id}) ON CONFLICT DO NOTHING`.catch(()=>{})
+    })
     await sql`DELETE FROM fathom_app.images WHERE user_id=${user} AND chat_id=${chat} AND id=${reply.id}`.catch(() => {})
     throw storageError()
   }
