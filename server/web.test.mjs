@@ -314,3 +314,14 @@ it('refuses encoded credentials in direct web targets and in fetched citations',
   expect(result.at(-1).citations).toEqual([{url:'https://news.example.org/clean',title:'Clean'}])
   expect(JSON.stringify(result)).not.toContain(key)
 })
+
+it('prefetches an explicit check-online request even when the selected model has no native tools',async()=>{
+  const read = reader()
+  const r={...route(read),model:{id:'plain-chat',capabilities:['No tools']}}
+  const send=vi.fn(async()=>answer())
+  const context=contextFor(r,[{role:'user',text:'Check online for the public weather forecast'}])
+  await Array.fromAsync(complete(r,context,new AbortController().signal,send))
+  expect(read).toHaveBeenCalledOnce()
+  expect(send.mock.lastCall[2].tools).toBeUndefined()
+  expect(send.mock.lastCall[2].messages.at(-1).content).toContain('Backend retrieval evidence')
+})

@@ -8,14 +8,7 @@ export const webInstructions = [
   'If retrieval fails, explain uncertainty. Do not invent sources. At most four calls are available.',
 ].join(' ')
 
-// Only a short, explicitly public lookup in the current message is eligible.
-// Never derive an automatic query from earlier messages, attachments or notes.
-export function explicitSearch(text) {
-  const query = typeof text === 'string' ? text.trim() : ''
-  if (!query || query.length > 200 || /[\r\n]|https?:\/\/|@|\b(?:password|secret|credential|api[ _-]?key|access[ _-]?token|private|phone number)\b|\b(?:do not|don't|without)\s+(?:search|browse|look up)\b/i.test(query)) return null
-  if (!/^(?:please\s+)?(?:search\b|look up\b|browse the web\b|find (?:me )?(?:the )?(?:current|latest|recent|news|sources)\b|(?:what(?:'s| is| are)\s+|give me (?:the )?|show me (?:the )?)?(?:current|latest|today(?:'s)?|recent)\s+(?:news|headlines|updates|weather|prices|results|information|developments)\b)/i.test(query)) return null
-  return query
-}
+export { explicitSearch } from '../shared/explicit-search.mjs'
 
 const declarations = [
   ['web_search', 'Search the public web for relevant sources.', 'query'],

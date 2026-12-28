@@ -1,3 +1,4 @@
+import { automaticPublicSearch } from '../shared/explicit-search.mjs'
 import { projectsFor, activeProject } from './projects.mjs'
 import { recall } from './memory.mjs'
 import { ground } from './documents.mjs'
@@ -263,7 +264,7 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
       if (route.group) reply.resolvedModel = route.model.id
       if (input.web) {
         if (!searchEndpoint()) throw new ChatError('Web access is not configured on this server.')
-        if (toolSupport(route.model, route.provider) === 'no') throw new ChatError('This model does not support native web tools.')
+        if (toolSupport(route.model, route.provider) === 'no' && (chat.messages.at(-2).attachments?.length || !automaticPublicSearch(chat.messages.at(-2).text))) throw new ChatError('This model does not support native web tools. Ask for a specific public online lookup instead.')
         route.web = webFactory(chat.messages.at(-2).text)
       }
       if (project && !input.operation && !input.web) {

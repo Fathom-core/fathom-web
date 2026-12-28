@@ -12,7 +12,7 @@ type Permissions = {
 
 export function WebPermissions({ privateFiles, available, model, support, enabled, busy, toggle, unavailable }: Permissions) {
   const reason = privateFiles ? 'Web is off for chats with private files. Start a separate chat to search.' : !model ? 'Select a connected model first.' : support === 'no'
-    ? model + ' does not support native tools.' : !available ? 'Web search is not configured on this server.'
+    ? model + ' does not support native tools. Explicit public lookups still use Fathom search.' : !available ? 'Web search is not configured on this server.'
     : support === 'unknown' ? model + ' has unverified tool support. The provider may reject this request.'
     : 'Let ' + model + ' decide when to search and read public pages.'
   return <>
@@ -20,9 +20,9 @@ export function WebPermissions({ privateFiles, available, model, support, enable
       <Globe2 size={17} />
       <span><strong>Web search &amp; reading</strong><small>{reason}</small></span>
       <input type="checkbox" aria-label="Web search and reading" checked={!privateFiles && enabled}
-        disabled={!!privateFiles || busy || !available || !model || support === 'no'} onChange={e => { if (!privateFiles) toggle(e.target.checked) }} />
+        disabled={!!privateFiles || busy || !available || !model || support === 'no' && !enabled} onChange={e => { if (!privateFiles) toggle(e.target.checked) }} />
     </label>
-    <p>For the next message only. Search terms go to the configured search service. Up to four model requests may use your provider credits.</p>
+    <p>For the next message only. Explicit public lookup requests can also enable search automatically; you can turn it off. Search terms go to the configured search service. Up to four model requests may use your provider credits.</p>
     <small>Other tools · Unavailable</small>
     {unavailable.map(([name, description]) => <label className="fc-option fc-web-permission" key={name}>
       <span><strong>{name}</strong><small>{description}</small></span><input type="checkbox" disabled />

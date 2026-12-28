@@ -1000,3 +1000,23 @@ it('does not return a new signed document link after deletion during signing',as
   expect(storage.mock.calls.length).toBe(before)
   await sweepDocuments(database,()=>storage)
 })
+
+it('accepts direct backend search on a text model with explicit no-native-tools metadata',async()=>{
+  mode='ok'
+  const {rows:[row]}=await db.query('SELECT registry FROM fathom_app.provider_accounts WHERE user_id=$1',[alice])
+  const original=row.registry
+  const changed=structuredClone(original)
+  const selected=changed.connections.flatMap(c=>c.models).find(m=>m.ref===other)
+  expect(selected).toBeTruthy()
+  selected.capabilities=[...(selected.capabilities||[]),'No tools']
+  await db.query('UPDATE fathom_app.provider_accounts SET registry=$1 WHERE user_id=$2',[changed,alice])
+  vi.stubEnv('SEARXNG_URL','https://search.example.org/search')
+  try {
+    const before=send.mock.calls.length
+    const frames=await events(authA,randomUUID(),{...input(),model:other,web:true,action:{type:'send',text:'Check online for the public forecast'}})
+    expect(frames.filter(f=>f.web).map(f=>f.web.activity[0].status)).toEqual(['running','done'])
+    expect(send.mock.calls).toHaveLength(before+1)
+    expect(send.mock.lastCall[2].tools).toBeUndefined()
+    expect((await call(authA,'/chats/'+randomUUID()+'/turn',{...input(),model:other,web:true})).status).toBe(422)
+  } finally { await db.query('UPDATE fathom_app.provider_accounts SET registry=$1 WHERE user_id=$2',[original,alice]) }
+})
