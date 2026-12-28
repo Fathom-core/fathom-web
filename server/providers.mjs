@@ -5,6 +5,7 @@ import { providers } from '../shared/providers.mjs'
 import { baseFor, discover, ProviderError } from './discovery.mjs'
 import { legacyModelGroup } from './model-groups.mjs'
 
+class DiscoveryBusy extends Error {}
 const key = z.string().trim().min(8).max(2048).regex(/^[!-~]+$/)
 const connection = { id: z.uuid() }
 const model = z.string().regex(/^[\w-]{43}$/)
@@ -107,6 +108,15 @@ async function apply(user, registry, input, load) {
 
 export function providerRouter(sql, load = discover) {
   const router = Router()
+  const discovering = new Set()
+  // Keep model discovery from monopolizing the small shared backend. Local
+  // registry edits (including removing a key) must remain available.
+  async function boundedLoad(user, ...args) {
+    if (discovering.has(user) || discovering.size >= 4) throw new DiscoveryBusy()
+    discovering.add(user)
+    try { return await load(...args) }
+    finally { discovering.delete(user) }
+  }
   router.route('/').get(handle).post(handle)
   async function handle(req, res) {
     const user = req.accountId
@@ -117,7 +127,7 @@ export function providerRouter(sql, load = discover) {
       if (req.method === 'POST') {
         const parsed = command.safeParse(req.body)
         if (!parsed.success) throw new ProviderError('Select a provider and check your input.')
-        await apply(user, registry, parsed.data, load)
+        await apply(user, registry, parsed.data, (...args) => boundedLoad(user, ...args))
         const data = JSON.stringify(registry)
         if (Buffer.byteLength(data) > 3_000_000) throw new ProviderError('Combined catalog exceeds the account size limit.')
         // Compare-and-swap also prevents a slow reconnect from reviving a deleted key.
@@ -130,6 +140,7 @@ export function providerRouter(sql, load = discover) {
       }
       return res.json(present(registry))
     } catch (error) {
+      if (error instanceof DiscoveryBusy) return res.status(429).json({ error: 'Model discovery is busy. Wait for the current check and try again.' })
       if (error instanceof ProviderError) return res.status(422).json({ error: error.message })
       return res.status(503).json({ error: 'Provider storage unavailable. Check server configuration.' })
     }

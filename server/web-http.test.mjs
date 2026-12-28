@@ -90,3 +90,17 @@ it('targets dated news articles instead of search guides while preserving other 
   expect(tavilySearchBody('how to read current news')).not.toHaveProperty('topic')
   expect(tavilySearchBody('current exchange rates')).not.toHaveProperty('time_range')
 })
+
+it('rejects JSON-escaped Tavily credentials at the HTTP response boundary', async()=>{
+  const key='tvly-escaped-http-fixture'
+  const body=JSON.stringify({results:[{title:key}]}).replace(key,'\\u0074'+key.slice(1))
+  expect(body).not.toContain(key)
+  request.mockImplementationOnce((_url,_opts,callback)=>{
+    const req=new EventEmitter()
+    req.end=()=>callback(Object.assign(Readable.from([Buffer.from(body)]),{
+      statusCode:200,headers:{'content-type':'application/json'},
+    }))
+    return req
+  })
+  await expect(searchTavily('test',new AbortController().signal,key,address)).rejects.toThrow('Invalid search response')
+})

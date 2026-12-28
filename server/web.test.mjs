@@ -282,3 +282,35 @@ it('does not prefetch when web is off, for an ordinary prompt, or for sensitive 
   expect(read).not.toHaveBeenCalled()
   expect(send.mock.lastCall[2].tools).toBeUndefined()
 })
+
+it('blocks JSON-escaped search credentials before citations or model tool evidence', async () => {
+  const searchKey = 'tvly-escaped-test-key'
+  vi.stubEnv('TAVILY_API_KEY',searchKey)
+  try {
+    const reflected = JSON.stringify({results:[{url,title:searchKey,content:'result'}]})
+      .replace(searchKey,'\\u0074'+searchKey.slice(1))
+    expect(reflected).not.toContain(searchKey)
+    const tavily = vi.fn(async()=>({body:reflected}))
+    const r = {...route(reader()),web:createWeb(prompt,{resolve,tavily})}
+    const send = vi.fn().mockResolvedValueOnce(request(search)).mockResolvedValueOnce(answer())
+    const events = await run(r,send)
+    expect(events[1].activity[0].status).toBe('failed')
+    expect(events[1].citations).toEqual([])
+    expect(JSON.stringify(events)).not.toContain(searchKey)
+    expect(JSON.stringify(send.mock.calls)).not.toContain(searchKey)
+  } finally {vi.unstubAllEnvs()}
+})
+
+it('refuses encoded credentials in direct web targets and in fetched citations', async () => {
+  const encoded = [...key].map(char=>'%'+char.charCodeAt(0).toString(16).padStart(2,'0')).join('')
+  const target = 'https://news.example.org/'+encoded
+  const web = createWeb('Read '+target,{endpoint,resolve,read:vi.fn()})
+  const controller = new AbortController()
+  const frames=await Array.fromAsync(web.execute({name:'read_page',arguments:JSON.stringify({url:target})},controller.signal,key))
+  expect(frames.at(-1).activity[0].status).toBe('failed')
+  expect(frames.at(-1).activity[0].target).toBe('')
+  const read=vi.fn(async()=>({body:JSON.stringify({results:[{url:target,title:'Encoded key'},{url,title:key},{url:'https://news.example.org/clean',title:'Clean'}]})}))
+  const result=await Array.fromAsync(createWeb(prompt,{endpoint,resolve,read}).execute(search,controller.signal,key))
+  expect(result.at(-1).citations).toEqual([{url:'https://news.example.org/clean',title:'Clean'}])
+  expect(JSON.stringify(result)).not.toContain(key)
+})
