@@ -303,3 +303,67 @@ it('authenticates CLōD on its canonical endpoint and enriches the exact live ID
   expect(imageOperations(fallback[2],'clod').generate).toBe(false)
   expect(imageOperations(fallback[2],'clod').edit).toBe(true)
 })
+
+it('bounds concurrent catalog work without blocking read/remove and releases the slot after failure', async () => {
+  const enter = Promise.withResolvers(), release = Promise.withResolvers()
+  const before = upstream.mock.calls.length
+  upstream.mockImplementationOnce(async () => {
+    enter.resolve()
+    await release.promise
+    return {status:503}
+  })
+  const connect = {action:'connect',provider:'groq',key:first}
+  const pending = api(bob,connect,422)
+  await enter.promise
+  try {
+    expect((await api(bob,connect,429)).error).toContain('discovery is busy')
+    expect((await api(bob)).connections).toEqual([])
+    const catalog = await api(alice)
+    expect(catalog.connections.length).toBeGreaterThan(0)
+    await api(alice,{action:'remove',id:catalog.connections[0].id})
+    expect(upstream.mock.calls.length).toBe(before+1)
+  } finally { release.resolve() }
+  await pending
+  expect((await api(bob,connect)).connections).toHaveLength(1)
+})
+
+it('reports probe rate limits and rejects reflected credentials after normalization', async () => {
+  const mixed = 'Secret-ABCD-123456'
+  const echo = vi.fn(async()=>({ status:200, body:{data:[{id:'safe',input_modalities:[mixed]}]} }))
+  await expect(discover('groq','',mixed,echo)).rejects.toThrow('Invalid provider metadata')
+  const malformed = vi.fn(async()=>({status:200,body:{data:[{id:'bad\ud800'}]}}))
+  await expect(discover('groq','',mixed,malformed)).rejects.toThrow('Invalid provider metadata')
+  for(const [status,message] of [[429,'rate limit'],[503,'temporarily unavailable']]){
+    const probe=vi.fn(async()=>({status}))
+    await expect(discover('custom','https://example.org/v1',mixed,probe)).rejects.toThrow(message)
+    expect(probe).toHaveBeenCalledTimes(1)
+    expect(probe.mock.calls[0][1].Authorization).not.toContain(mixed)
+  }
+})
+
+it('limits discovery globally to four active catalog calls across separate accounts',async()=>{
+  const users=Array.from({length:5},()=>randomUUID())
+  for(const user of users) await db.query('insert into neon_auth."user" values ($1)',[user])
+  const entered=Promise.withResolvers(), release=Promise.withResolvers()
+  let active=0
+  for(let i=0;i<4;i++)upstream.mockImplementationOnce(async()=>{
+    if(++active===4)entered.resolve()
+    await release.promise
+    return {status:200,body:{data:[{id:'demo'}]}}
+  })
+  const connect={action:'connect',provider:'groq',key:first}
+  const started=users.slice(0,4).map(user=>api(user,connect))
+  await entered.promise
+  try {
+    expect((await api(users[4],connect,429)).error).toContain('busy')
+    expect(active).toBe(4)
+  }finally{release.resolve()}
+  await Promise.all(started)
+  expect((await api(users[4],connect)).connections).toHaveLength(1)
+})
+
+it('rejects malformed Gemini model IDs which would alter the API path',async()=>{
+  for(const name of ['models/../files','models/normal?alt=foo','models/normal#fragment','models/normal%2fsecret']){
+    await expect(discover('gemini','',first,async()=>({status:200,body:{models:[{name}]}}))).rejects.toThrow('Invalid provider metadata')
+  }
+})
