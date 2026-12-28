@@ -1,3 +1,5 @@
+import { artifactRequest, planArtifact, publish } from './artifacts.mjs'
+import { decode } from './artifact-formats.mjs'
 import { invokedSkill } from '../shared/skill-command.mjs'
 import { temporaryChatHandler } from './temporary-chat.mjs'
 import { removeChatFile } from '../shared/remove-chat-file.mjs'
@@ -32,6 +34,7 @@ const images = z.array(image).max(3).optional()
 const reasoning = z.enum(['Fast', 'Balanced', 'Deep'])
 const documents = z.array(uuid).max(6).optional()
 const turn = z.strictObject({
+  artifact: artifactRequest.optional(),
   reasoning: reasoning.optional(), web: z.boolean().optional(), webAuto:z.boolean().optional(), requestId: uuid, revision: uuid.nullable(), model: ref, projectId: uuid.optional(),
   action: z.discriminatedUnion('type', [
     z.strictObject({ type: z.literal('image'), text: text.refine(Boolean), reference: image.optional(), referenceId: uuid.optional() }),
@@ -266,6 +269,16 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
         images: !!(action.images ?? target?.attachments)?.length, web: input.web, requestId: input.requestId,
       })
       route.reasoning = chat.reasoning
+      const last=chat.messages.at(-1)
+      if(action.type==='regenerate' && last?.artifactRequest) {
+        input.artifact=last.artifactId ? {id:last.artifactId,version:last.artifactVersion} : last.artifactRequest
+      }
+      if(input.artifact){
+        if(input.operation || input.web)throw new ChatError('Use a regular text turn for artifacts.')
+        if(route.resources?.artifactsEnabled===false)throw new ChatError('Artifacts are disabled in Tools & resources.',403)
+        input.webAuto=false
+        route.artifact=await planArtifact(sql,storage,user,chat,input.artifact)
+      }
       const previous = action.type === 'edit' ? chat.messages.slice() : []
       ensureActive()
       if (res.destroyed) return
@@ -273,6 +286,7 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
       const source = store && await prepareImageJob(sql, store, user, id, action, AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]))
       const reply = prepare(chat, input)
       if (route.group) reply.resolvedModel = route.model.id
+      if(input.artifact)reply.artifactRequest=input.artifact
       const prompt=chat.messages.at(-2)
       if (!input.operation && route.resources?.skillsEnabled === false && invokedSkill(prompt.text)) throw new ChatError('Skills are disabled in Tools & resources.')
       route.skill = !input.operation && route.resources?.skillsEnabled !== false && await resolveSkill(sql, user, prompt.text)
@@ -334,6 +348,7 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
       }
       res.set({ 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' })
       emit({ chat })
+      let rawArtifact = '', progress = 0
       let checkpoint = Date.now(), outputBytes = 0
       const heartbeat = setInterval(() => emit({ ping: true }), 8000)
       try {
@@ -349,8 +364,13 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
           if (typeof delta === 'string') {
             outputBytes += Buffer.byteLength(JSON.stringify(delta)) - 2
             if (outputBytes > (route.web ? 160000 : 210000)) throw new ChatError('Response reached the text size limit.')
-            reply.text += delta
-            emit({ delta })
+            if(input.artifact) {
+              rawArtifact+=delta
+              if(outputBytes-progress>=512 || !progress){progress=outputBytes;emit({artifactBytes:outputBytes})}
+            } else {
+              reply.text += delta
+              emit({ delta })
+            }
           } else {
             if (!route.web || Buffer.byteLength(JSON.stringify(delta)) > 48000) throw new ChatError('Web activity limit reached.')
             reply.activity = delta.activity
@@ -365,8 +385,21 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
           }
         }
         signal.throwIfAborted()
+        if(input.artifact){
+          const item=decode(rawArtifact)
+          emit({savingArtifact:true})
+          await publish(sql,storage,user,route.artifact.previous,item,{reply,chat,serialize,signal})
+          emit({done:true,reply})
+          return res.end()
+        }
         delete reply.state
       } catch (error) {
+        if(input.artifact) {
+          delete reply.artifactId
+          delete reply.artifactVersion
+          reply.text=''
+          if(!(error instanceof ChatError))error=new ChatError('Artifact generation or storage failed. Reload the library before retrying.')
+        }
         if (reply.imageId) { void discard(user, id, [reply]); delete reply.imageId }
         reply.state = controller.signal.aborted ? 'stopped' : 'error'
         for (const step of reply.activity ?? []) if (step.status === 'running') step.status = reply.state === 'stopped' ? 'stopped' : 'failed'

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import ChatApp from './ChatApp'
 import * as accountModule from './account'
 import { fixtureClient } from './account-fixture'
-import { exportState, initialState } from './domain'
+import { exportState, initialState, saveState } from './domain'
 import type { Conversation } from './domain'
 
 beforeEach(()=>{
@@ -72,6 +72,10 @@ it('creates and attaches a project to the selected sidebar conversation, not the
 })
 
 it('does not carry unsaved artifact source into a different selected artifact',()=>{
+  saveState({...initialState(),artifacts:[
+    {id:'plan',kind:'markdown',title:'A beginning, in three steps',content:'Example',version:1,saved:true},
+    {id:'data',kind:'data',title:'Sample data',content:'{}',version:1,saved:true}
+  ]})
   history.replaceState(null,'','/app/library')
   render(<ChatApp/>)
   fireEvent.click(screen.getByRole('button',{name:'Open A beginning, in three steps'}))

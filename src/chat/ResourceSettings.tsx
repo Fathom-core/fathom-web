@@ -7,6 +7,7 @@ export const resourceControls: readonly {key: ResourceKey; label: string; descri
   {key:'documentAnalysis',label:'Document analysis',description:'Read and cite text extracted from your uploaded documents.'},
   {key:'memoryRecall',label:'Memory recall',description:'Use relevant saved memories when memory recall is also enabled.'},
   {key:'projectResources',label:'Project context',description:'Use instructions and relevant files from the current project.'},
+  {key:'artifactsEnabled',label:'Artifacts',description:'Create downloadable files and revise them in the canvas.'},
   {key:'skillsEnabled',label:'Skills',description:'Use your saved skills when you invoke them with a slash command.'},
 ]
 
