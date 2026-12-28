@@ -34,7 +34,7 @@ const turn = z.strictObject({
   ]),
 })
 const patch = z.strictObject({
-  revision: uuid, title: z.string().trim().min(1).max(160).regex(/^[^\x00]+$/).optional(),
+  revision: uuid, title: z.string().trim().min(1).max(160).regex(/^[^\x00]+$/).refine(v => v.isWellFormed()).optional(),
   pinned: z.boolean().optional(), archived: z.boolean().optional(),
   projectId: uuid.nullable().optional(), model: ref.optional(), reasoning: reasoning.optional(), clear: z.literal(true).optional(),
 })
@@ -98,6 +98,32 @@ async function reserve(sql, user, chat, input) {
         VALUES (${user},${chat.id},${data}::jsonb,${chat.revision},${input.requestId},now()+interval '150 seconds')
         ON CONFLICT DO NOTHING RETURNING id`
   if (!written.length) throw conflict()
+}
+
+// The provider has already finished. Retry only the idempotent database
+// finalization, never inference. An ambiguous network response can mean the
+// first UPDATE actually committed; verify the stored reply before discarding
+// a privately uploaded image when the retry returns no rows.
+async function persistReply(sql, user, chat, reply) {
+  const document = serialize(chat)
+  const write = () => sql`UPDATE fathom_app.conversations SET document=${document}::jsonb,
+    active_request=NULL,lease_until=NULL WHERE user_id=${user} AND id=${chat.id} AND active_request=${reply.id} RETURNING id`
+  try { return (await write()).length > 0 }
+  catch {
+    let retryError
+    try { if ((await write()).length) return true }
+    catch (error) { retryError = error }
+    const [row] = await sql`SELECT active_request,document FROM fathom_app.conversations
+      WHERE user_id=${user} AND id=${chat.id}`
+    const persisted = row?.document?.messages?.find(m => m.id === reply.id && m.role === 'assistant')
+    if (reply.imageId && persisted?.imageId === reply.imageId) return true
+    if (persisted && persisted.text === reply.text && persisted.state === reply.state &&
+        persisted.error === reply.error && persisted.imageId === reply.imageId && row.active_request !== reply.id) return true
+    // If the database is still uncertain and owns this active request, leave
+    // the existing lease recovery in charge rather than deleting its output.
+    if (row?.active_request === reply.id) throw retryError ?? new ChatError('Reply storage unavailable. Reload history before retrying.', 503)
+    return false
+  }
 }
 
 export function chatRouter(sql, generate = complete, webFactory = createWeb, iconsFor = citationIcons, storage = imageStore, render = requestImage) {
@@ -286,10 +312,9 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
       } finally {
         clearInterval(heartbeat)
       }
-      const saved = await sql`UPDATE fathom_app.conversations SET document=${serialize(chat)}::jsonb,
-        active_request=NULL,lease_until=NULL WHERE user_id=${user} AND id=${id} AND active_request=${reply.id} RETURNING id`
-      if (!saved.length && reply.imageId) void discard(user, id, [reply])
-      if (saved.length) emit({ done: true, reply })
+      const saved = await persistReply(sql, user, chat, reply)
+      if (!saved && reply.imageId) void discard(user, id, [reply])
+      if (saved) emit({ done: true, reply })
       res.end()
     } finally {
       active.delete(key)

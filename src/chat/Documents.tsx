@@ -1,7 +1,7 @@
 import { Children, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Download, FileText, X } from 'lucide-react'
-import { accountFetch, useAccount } from './account'
+import { accountCredential, accountFetch, useAccount } from './account'
 import type { ChatDocument, DocumentSource, Message } from './domain'
 import './documents.css'
 
@@ -26,12 +26,13 @@ export function useDocuments(key: string) {
     item.status = 'Uploading…'
     refresh(v=>v+1)
     try {
-      const auth = await client?.token()
-      if (!auth?.data?.token) throw new Error('Sign in again to upload.')
+      if(!client)throw Error('Sign in again to upload.')
+      const credential=await accountCredential(client)
+      credential.assertCurrent()
       if (!cache.current.get(key)?.includes(item)) return
       const request = item.request = new XMLHttpRequest()
       request.open('POST', endpoint+'?name='+encodeURIComponent(item.file.name))
-      request.setRequestHeader('Authorization','Bearer '+auth.data.token)
+      request.setRequestHeader('Authorization','Bearer '+credential.token)
       request.setRequestHeader('Content-Type','application/octet-stream')
       request.timeout = 90000
       request.responseType = 'json'
@@ -41,6 +42,7 @@ export function useDocuments(key: string) {
       }
       await new Promise<void>(resolve => {
         request.onloadend = () => {
+          try{credential.assertCurrent()}catch(e){item.error=e instanceof Error?e.message:'Account changed.';refresh(v=>v+1);resolve();return}
           if (request.status === 200 && request.response?.id) {
             item.saved = request.response
             item.status = 'Ready'
