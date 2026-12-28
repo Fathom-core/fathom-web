@@ -24,6 +24,23 @@ it('requires actual endpoints on gateways and separates output, input and edit p
   expect(imageOperations(model, 'custom')).toEqual({ generate: true, edit: false })
 })
 
+it('requires an advertised image endpoint on the original EvoMap API Management gateway', async () => {
+  const catalog = vi.fn(async () => ({ status: 200, body: { data: [
+    { id: 'gemini-2.5-flash-image', output_modalities: ['image'], input_modalities: ['text', 'image'] },
+    { id: 'paint-example', output_modalities: ['image'], supported_endpoints: ['/v1/images/generations'] },
+  ] } }))
+  const [unverified, verified] = await discover('evomap_gateway', '', 'sk-evomap-fixture', catalog)
+  expect(catalog).toHaveBeenCalledTimes(1)
+  expect(catalog.mock.lastCall[0].href).toBe('https://api.evomap.ai/v1/models')
+  expect(imageOperations(unverified, 'evomap_gateway')).toEqual({ generate: false, edit: false })
+  expect(imageOperations(verified, 'evomap_gateway')).toEqual({ generate: true, edit: false })
+  const send = vi.fn(async () => respond({ data: [{ b64_json: data }] }))
+  expect(await requestImage({ ...route, provider: 'evomap_gateway', base: 'https://api.evomap.ai/v1', model: verified },
+    'sky', null, signal, send)).toEqual(source)
+  expect(send.mock.lastCall[0].href).toBe('https://api.evomap.ai/v1/images/generations')
+  expect(JSON.parse(send.mock.lastCall[2]).model).toBe('paint-example')
+})
+
 it('sends JSON generations and multipart edits with one selected OpenAI model', async () => {
   const send = vi.fn(async () => respond({ data: [{ b64_json: data }] }))
   expect(await requestImage(route, 'sky', null, signal, send)).toEqual(source)
