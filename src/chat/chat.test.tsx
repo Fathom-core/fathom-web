@@ -524,6 +524,29 @@ it('marks models with explicit negative capability metadata as unavailable for w
   expect(screen.queryByRole('checkbox')).toBeNull()
 })
 
+it('explains unavailable EvoMap image routes inside Image mode without enabling requests', async () => {
+  const { fetcher } = await signedInChat(false, undefined, false, { catalog: {
+    defaultModel: 'connected', favoriteModels: [], connections: [{
+      id: 'evo', provider: 'evomap_gateway', mask: '••••test', models: [
+        { id: 'evomap-glm-5.1', ref: 'connected', name: 'Test model', capabilities: ['Output: text'] },
+        { id: 'gemini-2.5-flash-image', ref: 'unverified', name: 'Gemini 2.5 Flash Image', capabilities: ['Input: text', 'Input: image', 'Output: image'] },
+      ],
+    }],
+  } })
+  fireEvent.click(screen.getByRole('button', { name: 'Image' }))
+  const select = screen.getByLabelText('Image model') as HTMLSelectElement
+  const unavailable = within(select).getByRole('option', {name: /Gemini 2.5 Flash Image.*Image API route unverified/}) as HTMLOptionElement
+  expect(unavailable.disabled).toBe(true)
+  expect(select.value).toBe('')
+  expect(screen.getByText(/Image models were discovered, but their API routes are not verified/)).toBeTruthy()
+  // Even a manipulated selection cannot schedule a provider request.
+  fireEvent.change(select, {target: { value: 'unverified' }})
+  fireEvent.change(screen.getByLabelText('Message Fathom'), {target: { value: 'A blue sky' }})
+  fireEvent.click(screen.getByTitle('Send'))
+  expect(screen.getByText(/Discovered image models have no verified image API route/)).toBeTruthy()
+  expect(fetcher.mock.calls.some(([url]) => url.endsWith('/turn'))).toBe(false)
+})
+
 it('uses an explicitly selected image model for creation and editing, then returns to chat', async () => {
   const { fetcher } = await signedInChat(false, undefined, false, { catalog: {
     defaultModel: 'connected', favoriteModels: [], connections: [
