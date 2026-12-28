@@ -116,7 +116,7 @@ export function AccountBoundary({ children, background = false }: { children: Re
               checking=true
               try{
                 const latest=await client.getSession({query:{disableCookieCache:true}})
-                if(active&&!latest.error&&latest.data?.user?.id!==user.id){
+                if(active&&((!latest.error&&latest.data?.user?.id!==user.id)||[401,403].includes(latest.error?.status ?? 0))){
                   release();changedAccount()
                 }
               }catch{/* Network failures do not silently sign out the account. */}

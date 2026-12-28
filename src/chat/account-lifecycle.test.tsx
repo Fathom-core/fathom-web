@@ -91,3 +91,21 @@ it('permits a legitimate same-account refreshed token after a temporary expirati
   await accountFetch(client,'/api/account')
   expect(fetcher).toHaveBeenCalledWith('/api/account',expect.objectContaining({headers:expect.objectContaining({Authorization:'Bearer '+refreshed})}))
 })
+
+it('handles explicit session denial on focus but preserves the mounted account during transient validation failures',async()=>{
+  const original={id:idA,name:'Account A',email:'a@example.test'}
+  const getSession=vi.fn()
+    .mockResolvedValueOnce({data:{user:original,session:{}},error:null})
+    .mockResolvedValueOnce({data:null,error:{status:503,message:'temporary'}})
+    .mockResolvedValueOnce({data:null,error:{status:401,message:'signed out'}})
+  factory.mockReturnValue({getSession,token:async()=>({data:{token:fixtureToken(idA)}})})
+  vi.stubGlobal('fetch',vi.fn(async(path:string)=>path==='/api/config'?Response.json({authEnabled:true,authUrl:'https://auth.example.test'}):Response.json({userId:idA,preferences:null})))
+  function Probe(){return <p>{useAccount().user?.name||'Guest'}</p>}
+  render(<AccountBoundary><Probe/></AccountBoundary>)
+  await screen.findByText('Account A')
+  await act(async()=>{window.dispatchEvent(new Event('focus'));await Promise.resolve()})
+  expect(screen.getByText('Account A')).toBeTruthy()
+  await act(async()=>{window.dispatchEvent(new Event('focus'));await Promise.resolve()})
+  await screen.findByText(/Your sign-in changed/)
+  expect(screen.queryByText('Account A')).toBeNull()
+})
