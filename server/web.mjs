@@ -1,3 +1,4 @@
+import { publicToolQuery } from '../shared/explicit-search.mjs'
 import { get, request } from 'node:https'
 import { isIP } from 'node:net'
 import { parse } from 'parse5'
@@ -230,7 +231,7 @@ export function createWeb(prompt, { endpoint = searchEndpoint(), read = readPubl
     try {
       const params = schemas[call.name].parse(JSON.parse(call.arguments))
       const target = params.query || publicUrl(params.url).href
-      if (containsCredential(target, secret, searchKey) || /(?:tvly-[\w-]{10,}|sk-[\w-]{14,}|gsk_\w+|AIza[\w-]{20,}|Bearer\s|https?:\/\/.*@)/i.test(target) ||
+      if ((params.query && !publicToolQuery(params.query)) || containsCredential(target, secret, searchKey) || /(?:tvly-[\w-]{10,}|sk-[\w-]{14,}|gsk_\w+|AIza[\w-]{20,}|Bearer\s|https?:\/\/.*@)/i.test(target) ||
           (params.url && !allowed.has(target)) || seen.has(target)) throw new Error('Rejected target')
       seen.add(target)
       entry.target = target

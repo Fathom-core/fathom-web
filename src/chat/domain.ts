@@ -9,7 +9,7 @@ export type Project = { revision?:string; archived?:boolean; pinned?:boolean; id
 export type Artifact = { id: string; title: string; kind: 'markdown' | 'code' | 'html' | 'data' | 'table' | 'chart' | 'diagram'; content: string; version: number; saved: boolean; revisions?: { version: number; content: string; at: number }[] }
 export type MemoryEntry = { id: string; content: string; created: number }
 export type GeneratedImage = { id: string; prompt: string; url: string; created: number }
-export type Preferences = { appearance: 'dark' | 'light' | 'system'; reducedMotion: boolean; sendKey: 'enter' | 'ctrl'; defaultModel: string; reasoning: Conversation['reasoning']; instructions: string; name: string; recognition?: string; synthesis?: string; voice: string; volume: number; notifications: boolean; favoriteModels: string[] }
+export type Preferences = { appearance: 'dark' | 'light' | 'system'; reducedMotion: boolean; sendKey: 'enter' | 'ctrl'; defaultModel: string; reasoning: Conversation['reasoning']; instructions: string; name: string; recognition?: string; synthesis?: string; voice: string; volume: number; notifications: boolean; webSearch?: boolean; webRead?: boolean; favoriteModels: string[] }
 export type State = { version: 1; conversations: Conversation[]; projects: Project[]; artifacts: Artifact[]; memories: MemoryEntry[]; generatedImages: GeneratedImage[]; settings: Preferences }
 export const capabilities = [
   ['Deep research', 'Plan and review a longer investigation.'],
@@ -19,7 +19,7 @@ export const capabilities = [
   ['Connected apps / MCP', 'Choose external connections with explicit access.'],
 ] as const
 export const id = () => crypto.randomUUID()
-export const defaults: Preferences = { appearance: 'dark', reducedMotion: false, sendKey: 'enter', defaultModel: '', reasoning: 'Balanced', instructions: '', name: '', voice: 'Browser default', volume: 75, notifications: false, favoriteModels: [] }
+export const defaults: Preferences = { appearance: 'dark', reducedMotion: false, sendKey: 'enter', defaultModel: '', reasoning: 'Balanced', instructions: '', name: '', voice: 'Browser default', volume: 75, notifications: false, webSearch: true, webRead: true, favoriteModels: [] }
 export const initialState = (): State => ({ version: 1, conversations: [], projects: [], memories: [], generatedImages: [], artifacts: [
   { id: 'sample-plan', title: 'A beginning, in three steps', kind: 'markdown', content: '# An idea worth exploring\n\n1. Write down the question.\n2. Gather what you already know.\n3. Make the next small experiment.\n\n*Local example artifact · no model generated this.*', version: 1, saved: true },
   { id: 'sample-data', title: 'Sample data', kind: 'data', content: '{\n  "product": "Fathom",\n  "mode": "local demo",\n  "connected": false\n}', version: 1, saved: true },

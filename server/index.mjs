@@ -40,6 +40,7 @@ const preferences = z.strictObject({
   voice: z.string().max(160),
   volume: z.number().int().min(0).max(100),
   notifications: z.boolean(),
+  webSearch: z.boolean().optional(), webRead: z.boolean().optional(),
   favoriteModels: z.array(z.string().max(160)).max(100),
 });
 const requireAccount = accountMiddleware(authUrl, jwks);
@@ -91,11 +92,19 @@ app.get('/api/account', requireAccount, async (req, res) => {
 app.put('/api/account/settings', requireAccount, async (req, res) => {
   const validation = preferences.safeParse(req.body);
   if (!validation.success) return res.status(400).json({ error: 'Invalid account preferences.' });
-  const rows = await sql`insert into fathom_app.user_preferences(user_id, preferences)
+  const rows = await sql`insert into fathom_app.user_preferences AS prefs(user_id, preferences)
     values (${req.accountId}, ${JSON.stringify(validation.data)}::jsonb)
-    on conflict(user_id) do update set preferences = excluded.preferences, updated_at = now()
+    on conflict(user_id) do update set preferences = jsonb_strip_nulls(jsonb_build_object('webSearch',prefs.preferences->'webSearch','webRead',prefs.preferences->'webRead')) || excluded.preferences, updated_at = now()
     returning preferences, updated_at`;
   res.json({ preferences: rows[0].preferences, updatedAt: rows[0].updated_at });
+});
+app.patch('/api/account/web-settings', requireAccount, async (req,res) => {
+  const validation=z.strictObject({webSearch:z.boolean(),webRead:z.boolean()}).safeParse(req.body)
+  if(!validation.success)return res.status(400).json({error:'Invalid web settings.'})
+  const rows=await sql`INSERT INTO fathom_app.user_preferences AS prefs(user_id,preferences) VALUES(${req.accountId},${JSON.stringify(validation.data)}::jsonb)
+    ON CONFLICT(user_id) DO UPDATE SET preferences=prefs.preferences || excluded.preferences,updated_at=now()
+    RETURNING preferences->'webSearch' AS "webSearch",preferences->'webRead' AS "webRead"`
+  res.json(rows[0])
 });
 app.use('/api', (_req, res) => res.status(404).json({ error: 'API route not found.' }));
 app.use(express.static(resolve('dist'), { index: false }));
