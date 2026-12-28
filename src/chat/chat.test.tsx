@@ -44,6 +44,7 @@ async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = f
         const op = JSON.parse(String(options.body))
         if (op.type === 'import' || op.type === 'add') memory.entries = [{...entry,content:op.items?.[0] ?? op.content}]
         if (op.type === 'recall') memory.enabled = op.enabled
+        if (op.type === 'clear') memory.entries = []
         memory = {...memory,revision:'next'}
       }
       return Response.json(memory)
@@ -805,4 +806,31 @@ it('does not submit the existing draft if native recognition only has interim wo
   expect(await screen.findByDisplayValue('Existing draft')).toBeTruthy()
   expect(fetcher.mock.calls.some(([url])=>url.endsWith('/turn'))).toBe(false)
   Reflect.deleteProperty(navigator,'mediaDevices')
+})
+
+
+it('opens an accessible confirmation before clearing account memories, without clearing local originals',async()=>{
+  const local=initialState()
+  local.memories=[{id:'local',content:'Local original',created:1}]
+  saveState(local)
+  const {fetcher}=await signedInChat(false,undefined,false,{withRecall:true})
+  fireEvent.click(screen.getByRole('button',{name:'Explore'}))
+  fireEvent.click(screen.getByRole('button',{name:'Memory'}))
+  await screen.findByText('Front center is private')
+  const writes=()=>fetcher.mock.calls.filter(([url,init])=>url==='/api/memory'&&init.method==='POST')
+  const clear=screen.getByRole('button',{name:'Clear all'})
+  clear.focus()
+  fireEvent.click(clear)
+  const dialog=screen.getByRole('dialog',{name:'Confirm action'})
+  expect(within(dialog).getByText('Clear all memories saved to your account?')).toBeTruthy()
+  expect(writes()).toHaveLength(0)
+  fireEvent.click(within(dialog).getByRole('button',{name:'Cancel'}))
+  expect(document.activeElement).toBe(clear)
+  expect(writes()).toHaveLength(0)
+  fireEvent.click(clear)
+  fireEvent.click(within(screen.getByRole('dialog',{name:'Confirm action'})).getByRole('button',{name:'Confirm'}))
+  await screen.findByText('No saved memories yet.')
+  expect(writes()).toHaveLength(1)
+  expect(JSON.parse(String(writes()[0][1].body))).toEqual({revision:'initial',type:'clear'})
+  expect(loadState().memories).toEqual(local.memories)
 })
