@@ -317,29 +317,31 @@ export function pipeline(get:()=>ConversationSpeech):VoiceTransport {
 // entire listening session. Android may end individual recognizers after a
 // single utterance, even with continuous=true, so reopen only normal/quiet
 // ends. No second getUserMedia stream or model call is needed.
-export function continuousDictation(signal:AbortSignal, show:(final:string,interim:string)=>void, automatic=false, processing=()=>{}) {
+export function continuousDictation(signal:AbortSignal, show:(final:string,interim:string)=>void, automatic=false, processing=()=>{}, ready=()=>{}) {
   let stop=()=>{}
   const text=new Promise<string>((resolve,reject)=>{
     const Native=recognitionAPI()
     if(!Native){reject(Error('Browser recognition unavailable. Choose a transcription model in Settings.'));return}
     let rec:Recognition|undefined
-    let committed='', final='', interim='', closed=false, finishing=false, emptyCycles=0, restart=0, deadline=0, stopTimer=0, silence=0
+    let committed='', final='', interim='', closed=false, finishing=false, emptyCycles=0, restart=0, deadline=0, stopTimer=0, silence=0, startup=0, announced=false
     const join=(...parts:string[])=>parts.map(x=>x.trim()).filter(Boolean).join(' ').slice(0,32000)
     const publish=()=>show(join(committed,final),interim)
     const quiet=(reset=true)=>{if(reset){clearTimeout(silence);silence=0}if(automatic&&!silence&&join(committed,final)&&!interim)silence=window.setTimeout(()=>stop(),1600)}
     const close=(error?:Error)=>{
       if(closed)return
       closed=true
-      clearTimeout(restart);clearTimeout(deadline);clearTimeout(stopTimer);clearTimeout(silence)
+      clearTimeout(restart);clearTimeout(deadline);clearTimeout(stopTimer);clearTimeout(silence);clearTimeout(startup)
       signal.removeEventListener('abort',abort)
       try{rec?.abort()}catch{}
       const result=join(committed,final)
       if(error)reject(error)
+      else if(!result)reject(Error('No speech detected. Check your microphone and try again.'))
       else resolve(result)
     }
     const abort=()=>close(new DOMException('Cancelled','AbortError'))
     const endCycle=()=>{
       if(closed)return
+      clearTimeout(startup)
       if(finishing)return close()
       emptyCycles=final ? 0 : emptyCycles+1
       committed=join(committed,final);final='';interim='';rec=undefined;publish();quiet(false)
@@ -354,9 +356,16 @@ export function continuousDictation(signal:AbortSignal, show:(final:string,inter
         instance.continuous=true;instance.interimResults=true
         let ended=false
         const finishCycle=()=>{if(ended||closed||rec!==instance)return;ended=true;endCycle()}
-        instance.onspeechstart=()=>{clearTimeout(silence);silence=0}
+        const started=()=>{
+          if(ended||closed||rec!==instance)return
+          clearTimeout(startup)
+          if(!announced){announced=true;ready()}
+        }
+        instance.onstart=started
+        instance.onspeechstart=()=>{if(ended||closed||rec!==instance)return;started();clearTimeout(silence);silence=0}
         instance.onresult=e=>{
           if(ended||closed||rec!==instance)return
+          started()
           const results=Array.from(e.results)
           final=join(...results.filter(r=>r.isFinal!==false).map(r=>r[0]?.transcript||''))
           interim=join(...results.filter(r=>r.isFinal===false).map(r=>r[0]?.transcript||''))
@@ -370,12 +379,13 @@ export function continuousDictation(signal:AbortSignal, show:(final:string,inter
           close(Error(e.error==='not-allowed'||e.error==='service-not-allowed'?'Allow microphone and speech recognition in your browser settings.':
             'Browser transcription failed: '+e.error+'. Check your microphone or choose a transcription model in Settings.'))
         }
+        startup=window.setTimeout(()=>close(Error('Browser speech recognition did not start. Check microphone permissions and retry.')),20000)
         instance.start()
       }catch(e){close(Error(problem(e)))}
     }
     stop=()=>{
       if(closed||finishing)return
-      finishing=true;clearTimeout(restart);clearTimeout(silence);processing()
+      finishing=true;clearTimeout(restart);clearTimeout(silence);clearTimeout(startup);processing()
       if(!rec)return close()
       stopTimer=window.setTimeout(()=>close(),1200)
       try{rec.stop()}catch{close()}
