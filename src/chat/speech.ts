@@ -247,72 +247,149 @@ export function playback(text:string, config:SpeechConfig, privateReply=false, o
 }
 
 export type ConversationSpeech = SpeechConfig & {
-  ask(text:string,signal:AbortSignal):Promise<{text:string;privateReply:boolean}>
+  ask(text:string,signal:AbortSignal):Promise<{text:string;privateReply:boolean;sensitiveReply?:boolean}>
   validate():void
 }
+
+// Native recognition can hear the device speaker. Ignore exact/near-exact
+// playback phrases and remove any echoed prefix before showing or submitting
+// speech. This is a conservative gate, not acoustic echo cancellation.
+export function discardPlaybackEcho(text:string, played:string) {
+  const words = (value:string) => [...value.matchAll(/[\p{L}\p{N}]+/gu)]
+  const source = words(text), output = words(played).map(w=>w[0].toLocaleLowerCase())
+  if(!source.length || !output.length) return text
+  const normalized = source.map(w=>w[0].toLocaleLowerCase())
+  let matched=0
+  for(let i=0;i<output.length;i++) {
+    if(output[i]!==normalized[0]) continue
+    let n=0
+    while(n<normalized.length && output[i+n]===normalized[n]) n++
+    matched=Math.max(matched,n)
+  }
+  if(matched===normalized.length) return ''
+  // Recognition often alters punctuation or one word of the output. Do not
+  // treat a nearly identical speech fragment as another user turn.
+  if(normalized.length>=4 && normalized.length<=64){
+    for(let i=0;i+normalized.length<=output.length;i++){
+      let same=0
+      for(let j=0;j<normalized.length;j++)if(normalized[j]===output[i+j])same++
+      if(same/normalized.length>=.85)return ''
+    }
+  }
+  if(matched>=2) return text.slice(source[matched].index).trim()
+  return text
+}
+
 export function pipeline(get:()=>ConversationSpeech):VoiceTransport {
+  type Result = {text:string} | {error:unknown}
+  type Input = {controller:AbortController; job?:ReturnType<typeof capture>; result?:Promise<Result>;
+    monitoring:boolean; heard:boolean; settled?:Result}
   return {async connect({microphone,signal,onEvent}) {
-    let active = false, muted = false, closed = false
-    let captureController:AbortController|undefined
-    let session:AbortController|undefined
+    let active=false, muted=false, closed=false, running=false
+    let input:Input|undefined, turn:AbortController|undefined
     let player:ReturnType<typeof playback>|undefined
-    let recording:ReturnType<typeof capture>|undefined
-    let interrupted = false
-    const phase = (value:'listening'|'transcribing'|'processing'|'speaking'|'playback-blocked')=>onEvent({type:'phase',phase:value})
-    const listen = async ()=>{
-      if (closed || !active || session || signal.aborted) return
-      session = new AbortController()
-      const turn = session
-      let submitted = false
-      try {
-        const config = get()
-        config.validate()
-        phase('listening')
-        captureController = new AbortController()
-        recording = config.settings.recognition ? capture(microphone,config,captureController.signal,()=>phase('transcribing'),true) : continuousDictation(captureController.signal,()=>{},true,()=>phase('transcribing'))
-        const text = await recording.text
-        turn.signal.throwIfAborted()
-        if(!text.trim()) throw Error('No speech detected. Try again.')
-        captureController = undefined
-        recording = undefined
-        submitted = true
-        phase('processing')
-        const reply = await config.ask(text,turn.signal)
-        turn.signal.throwIfAborted()
-        if (!muted) {
-          phase('speaking')
-          interrupted = false
-          player = playback(reply.text,config,reply.privateReply,blocked=>{if(!closed&&!turn.signal.aborted)phase(blocked?'playback-blocked':'speaking')})
-          await player.done
+    let playing:{config:ConversationSpeech; text:string; sensitive:boolean}|undefined
+    let interrupted=false
+    const phase=(value:'connecting'|'listening'|'transcribing'|'processing'|'speaking'|'playback-blocked')=>{if(!closed)onEvent({type:'phase',phase:value})}
+    const transcript=(final='',interim='')=>{if(!closed)onEvent({type:'transcript',final,interim})}
+    const stopInput=()=>{const old=input;input=undefined;old?.controller.abort()}
+    const interrupt=()=>{interrupted=true;player?.stop()}
+    const startInput=(config:ConversationSpeech, echo?:string)=>{
+      const entry:Input={controller:new AbortController(),monitoring:echo!==undefined,heard:false}
+      input=entry
+      const current=()=>input===entry && active && !closed && !entry.controller.signal.aborted
+      const show=(final:string,interim:string)=>{
+        if(!current())return
+        if(entry.monitoring){
+          if(!final.trim()&&!interim.trim())return
+          const partialWords=interim.trim().split(/\s+/).filter(Boolean)
+          if(!final.trim()&&partialWords.length===1&&!/^(wait|stop|no|hey|actually|pause)[.!?]?$/i.test(interim.trim()))return
+          // Keep this recognition instance: words that triggered the
+          // interruption are the first words of the next conversation turn.
+          entry.heard=true;entry.monitoring=false
+          interrupt();phase('listening')
         }
-      } catch (error) {
-        if (!turn.signal.aborted && !closed && !(player && interrupted)) {
-          closed = true
-          onEvent({type:'failure',message:problem(error)})
+        transcript(final,interim)
+      }
+      if(!entry.monitoring){transcript();phase(config.settings.recognition?'listening':'connecting')}
+      const busy=()=>{if(current()&&!entry.monitoring)phase('transcribing')}
+      entry.job=config.settings.recognition
+        ? capture(microphone,config,entry.controller.signal,busy,true)
+        : continuousDictation(entry.controller.signal,show,true,busy,()=>{if(current()&&!entry.monitoring)phase('listening')},
+          echo===undefined?undefined:text=>discardPlaybackEcho(text,echo),echo===undefined?5:60)
+      entry.result=entry.job.text.then(text=>entry.settled={text},error=>entry.settled={error})
+      return entry
+    }
+    // The local mic meter is already echo-cancelled for provider STT. Stop
+    // playback before recording the next question; no speaker audio is sent
+    // to a separate transcription provider just to detect an interruption.
+    const speechActivity=(speaking:boolean)=>{
+      if(!speaking||!active||closed||!player||!playing?.config.settings.recognition||input)return
+      interrupt()
+      startInput(get())
+    }
+    const armNative=()=>{
+      if(active&&!closed&&player&&playing&&!playing.sensitive&&!playing.config.settings.recognition&&!input)
+        startInput(playing.config,playing.text)
+    }
+    const listen=async()=>{
+      if(closed||!active||running||signal.aborted)return
+      running=true
+      try{
+        while(active&&!closed&&!signal.aborted){
+          const config=get();config.validate()
+          const entry=input??startInput(config)
+          const result=await entry.result!
+          if(input!==entry)continue
+          input=undefined
+          if(!active||closed)break
+          if('error' in result)throw result.error
+          const text=result.text.trim()
+          if(!text)throw Error('No speech detected. Try again.')
+          transcript(text);phase('processing')
+          turn=new AbortController()
+          const reply=await config.ask(text,turn.signal)
+          turn.signal.throwIfAborted();turn=undefined
+          if(closed)break
+          if(!muted){
+            phase('speaking');interrupted=false
+            playing={config,text:speechParts(reply.text,1400).join(' '),sensitive:reply.privateReply||!!reply.sensitiveReply}
+            player=playback(reply.text,config,reply.privateReply,blocked=>{if(!closed&&!interrupted)phase(blocked?'playback-blocked':'speaking')})
+            // While ordinary audio plays, listen for a non-echo transcript.
+            // Never open an online recognizer over sensitive local speech.
+            armNative()
+            try{await player.done}catch(error){if(!interrupted&&!closed)throw error}
+            finally{
+              player=undefined;playing=undefined
+              // If nothing interrupted the response, discard the monitor's
+              // partial/echo state. A fresh engine hears the next question.
+              if((input as Input|undefined)?.monitoring)stopInput()
+            }
+            if(reply.privateReply && active && !input && !closed)await new Promise(resolve=>window.setTimeout(resolve,200))
+          }
+          if(!active&&!closed){transcript();phase('listening')}
         }
-      } finally {
-        captureController = undefined
-        recording = undefined
-        player = undefined
-        session = undefined
-        if (!closed && !active) phase('listening')
-        if (active && !closed) window.setTimeout(()=>void listen(),submitted?600:0)
+      }catch(error){
+        if(!closed&&!signal.aborted){closed=true;stopInput();onEvent({type:'failure',message:problem(error)})}
+      }finally{
+        turn=undefined;player=undefined;playing=undefined;running=false
+        if(active&&!closed&&!signal.aborted)void listen()
       }
     }
-    const interrupt = ()=>{ interrupted=true; player?.stop() }
-    const close = ()=>{ closed=true; session?.abort(); captureController?.abort(); interrupt() }
+    const close=()=>{closed=true;active=false;turn?.abort();stopInput();interrupt()}
     signal.addEventListener('abort',close,{once:true})
     return {
       async setContext(){ /* get() reads current React state at each boundary */ },
-      setMicrophoneEnabled(enabled) {
-        active = enabled
-        if (!enabled && captureController) { session?.abort(); captureController.abort() }
-        if (enabled) void listen()
+      setMicrophoneEnabled(enabled){
+        active=enabled
+        if(!enabled){stopInput();transcript()}
+        else if(player)armNative()
+        else void listen()
       },
-      finishInput:()=>recording?.stop(),
+      finishInput:()=>input?.job?.stop(),speechActivity,
       resumeOutput:()=>player?.pause(false),
-      setSpeakerMuted(value){ muted=value; if (value) interrupt() },
-      interrupt, close,
+      setSpeakerMuted(value){muted=value;if(value)interrupt()},
+      interrupt,close,
     }
   }}
 }
@@ -321,7 +398,7 @@ export function pipeline(get:()=>ConversationSpeech):VoiceTransport {
 // entire listening session. Android may end individual recognizers after a
 // single utterance, even with continuous=true, so reopen only normal/quiet
 // ends. No second getUserMedia stream or model call is needed.
-export function continuousDictation(signal:AbortSignal, show:(final:string,interim:string)=>void, automatic=false, processing=()=>{}, ready=()=>{}) {
+export function continuousDictation(signal:AbortSignal, show:(final:string,interim:string)=>void, automatic=false, processing=()=>{}, ready=()=>{}, filter:(text:string)=>string=(text)=>text, maxEmptyCycles=5) {
   let stop=()=>{}
   const text=new Promise<string>((resolve,reject)=>{
     const Native=recognitionAPI()
@@ -349,7 +426,7 @@ export function continuousDictation(signal:AbortSignal, show:(final:string,inter
       if(finishing)return close()
       emptyCycles=final ? 0 : emptyCycles+1
       committed=join(committed,final);final='';interim='';rec=undefined;publish();quiet(false)
-      if(emptyCycles>=5)return close(Error('No speech detected for several attempts. Check the microphone and try again.'))
+      if(emptyCycles>=maxEmptyCycles)return close(Error('No speech detected for several attempts. Check the microphone and try again.'))
       restart=window.setTimeout(begin,350)
     }
     const begin=()=>{
@@ -371,8 +448,8 @@ export function continuousDictation(signal:AbortSignal, show:(final:string,inter
           if(ended||closed||rec!==instance)return
           started()
           const results=Array.from(e.results)
-          final=join(...results.filter(r=>r.isFinal!==false).map(r=>r[0]?.transcript||''))
-          interim=join(...results.filter(r=>r.isFinal===false).map(r=>r[0]?.transcript||''))
+          final=join(...results.filter(r=>r.isFinal!==false).map(r=>filter(r[0]?.transcript||'')))
+          interim=join(...results.filter(r=>r.isFinal===false).map(r=>filter(r[0]?.transcript||'')))
           publish();quiet()
         }
         instance.onend=finishCycle

@@ -7,6 +7,7 @@ type Phase = 'connecting' | 'listening' | 'transcribing' | 'processing' | 'speak
 export default function useVoiceConnection(transport: VoiceTransport | undefined, microphone: MediaStream | null, online: boolean, context: VoiceContext, onTurn?: (turn: VoiceTurn) => void, nativeEnabled = false, nativeStarted = nativeEnabled) {
   const [phase, setPhase] = useState<Phase>('unavailable')
   const [error, setError] = useState('')
+  const [transcript, setTranscript] = useState({final:'',interim:''})
   const [output, setOutput] = useState<MediaStream | null>(null)
   const [retryKey, setRetryKey] = useState(0)
   const working = useRef<VoiceConnection | null>(null)
@@ -21,6 +22,7 @@ export default function useVoiceConnection(transport: VoiceTransport | undefined
   useEffect(() => {
     setOutput(null)
     setError('')
+    setTranscript({final:'',interim:''})
     if (!transport || (!microphone && !nativeStarted) || !online) {
       setPhase(!online ? 'offline' : 'unavailable')
       return
@@ -44,6 +46,7 @@ export default function useVoiceConnection(transport: VoiceTransport | undefined
     const onEvent = (event: VoiceEvent) => {
       if (abort.signal.aborted) return
       if (event.type === 'phase') setPhase(event.phase)
+      if (event.type === 'transcript') setTranscript({final:event.final,interim:event.interim})
       if (event.type === 'output') setOutput(event.stream)
       if (event.type === 'turn') notify.current?.(event.turn)
       if (event.type === 'failure') fail(event.message)
@@ -79,5 +82,5 @@ export default function useVoiceConnection(transport: VoiceTransport | undefined
 
   useEffect(() => { if (nativeStarted) working.current?.setMicrophoneEnabled(nativeEnabled) }, [nativeStarted,nativeEnabled])
   useEffect(() => { update.current?.() }, [context])
-  return { phase, error, output, working, retry: () => setRetryKey(n => n + 1) }
+  return { phase, error, output, transcript, working, retry: () => setRetryKey(n => n + 1) }
 }

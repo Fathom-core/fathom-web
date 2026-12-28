@@ -60,6 +60,7 @@ export default function VoiceMode({ models, close, context, selectModel, favorit
   const [playBlocked, setPlayBlocked] = useState(false)
   const dialog = useRef<HTMLElement>(null)
   const micButton = useRef<HTMLButtonElement>(null)
+  const caption = useRef<HTMLDivElement>(null)
   const modelAnchor = useRef<HTMLDivElement>(null)
   const attachAnchor = useRef<HTMLDivElement>(null)
   const firstAttachment = useRef<HTMLButtonElement>(null)
@@ -75,9 +76,11 @@ export default function VoiceMode({ models, close, context, selectModel, favorit
   const micState = nativeRecognition ? nativeEnabled ? 'live' : nativeStarted ? 'muted' : 'idle' : mic.state
   const heard = useRef(false)
   const voice = useVoiceConnection(transport, mic.stream.current, online, context, onTurn, nativeRecognition && nativeEnabled, nativeRecognition && nativeStarted)
+  useEffect(()=>{ if(caption.current)caption.current.scrollTop=caption.current.scrollHeight },[voice.transcript])
   useEffect(()=>{
     voice.working.current?.setSpeakerMuted?.(speakerMuted)
   },[speakerMuted,voice.phase])
+  useEffect(()=>{ voice.working.current?.speechActivity?.(mic.speaking) },[mic.speaking])
   useEffect(()=>{
     if (!transport || voice.phase!=='listening' || !mic.speaking) return
     // The meter holds speech for 350ms. Wait another 1250ms after it drops.
@@ -175,7 +178,7 @@ export default function VoiceMode({ models, close, context, selectModel, favorit
     : transport && voice.phase === 'transcribing' ? 'transcribing'
     : transport && voice.phase === 'processing' ? 'processing'
     : micState === 'muted' ? 'muted'
-    : mic.speaking ? 'input'
+    : (mic.speaking || (nativeRecognition && !!voice.transcript.interim && voice.phase==='listening')) ? 'input'
     : micState === 'live' ? 'listening' : 'idle'
   const headline = {
     idle: 'Ready when you are', connecting: micState === 'requesting' ? 'Allow microphone access' : 'Connecting to Fathom',
@@ -186,7 +189,7 @@ export default function VoiceMode({ models, close, context, selectModel, favorit
   const detail = mic.error || voice.error || (voice.phase==='playback-blocked' ? 'Tap Enable playback. The generated audio is ready; this does not request it again.' : !online
     ? 'You’re offline. Local controls and attachments still work.'
     : !transport ? 'AI voice isn’t connected. Audio stays on this device.' : micState==='idle' ? 'Tap the mic to start. Speech is sent automatically. Selected providers may charge. Browser speech may use online services.' :
-      context.attachments.length ? 'Draft attachments stay in the composer. Only speech is sent.' : 'Speak naturally. Fathom sends after a pause. Tap Interrupt to speak again.')
+      context.attachments.length ? 'Draft attachments stay in the composer. Only speech is sent.' : '')
   const micLabel = { idle: 'Enable microphone', requesting: 'Waiting for microphone', live: 'Mute microphone', muted: 'Unmute microphone', error: 'Retry microphone' }[micState]
 
   return <div className="fc-overlay fv-overlay">
@@ -232,10 +235,12 @@ export default function VoiceMode({ models, close, context, selectModel, favorit
       <div className="fv-stage">
         <div className="fv-orb" ref={mic.canvas} data-output-active={mode === 'speaking'} aria-hidden="true"><div className="fv-orbit" /><div className="fv-core" /><div className="fv-glint" /><Wave/></div>
         <div className="fv-state" role="status"><span className="fv-indicator" />{headline}</div>
-        <p>{detail}</p>
+        {detail && <p>{detail}</p>}
+        {transport && micState!=='idle' && !detail && <div className="fv-transcript" ref={caption} aria-label="Live transcript" aria-live="polite">
+          {voice.transcript.final || voice.transcript.interim ? <>{voice.transcript.final}{voice.transcript.final && voice.transcript.interim ? ' ' : ''}<span className="fv-interim">{voice.transcript.interim}</span></> : <span className="fv-interim">{mode==='listening' || mode==='input' ? '…' : ''}</span>}
+        </div>}
         {voice.phase === 'error' && transport && <button type="button" onClick={toggleMic}>Retry connection</button>}
         {transport && (voice.phase === "speaking" || voice.phase==='playback-blocked') && <button type="button" onClick={() => voice.working.current?.interrupt()}>Interrupt response</button>}
-        {voice.phase==='listening' && micState==='live' && voice.working.current?.finishInput && <button type="button" onClick={()=>voice.working.current?.finishInput?.()}>Finish turn</button>}
         {voice.phase==='playback-blocked' && !speakerMuted && <button type="button" onClick={()=>voice.working.current?.resumeOutput?.()}>Enable playback</button>}
         {playBlocked && !speakerMuted && <button type="button" onClick={playOutput}>Enable audio playback</button>}
         {camera && <VoiceCamera close={closeCamera} capture={file => { setNotice(addFiles([file], true)); closeCamera() }} />}
