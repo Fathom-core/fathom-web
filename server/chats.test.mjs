@@ -170,6 +170,27 @@ it('streams temporary text using only its supplied history, with no saved conver
   expect((await call('invalid','/chats/temporary/turn',request)).status).toBe(401)
 })
 
+it('accepts temporary image attachments without storing them, and rejects unsupported payloads before inference', async () => {
+  mode=undefined
+  const bytes=await sharp({create:{width:2,height:2,channels:3,background:'#e0bafe'}}).jpeg().toBuffer()
+  const image={id:randomUUID(),name:'private.jpg',type:'image/jpeg',size:bytes.length,url:'data:image/jpeg;base64,'+bytes.toString('base64')}
+  const request={requestId:randomUUID(),model,reasoning:'Balanced',text:'',attachments:[image],history:[]}
+  const before=await history(authA)
+  const storageCalls=storage.mock.calls.length
+  const result=await call(authA,'/chats/temporary/turn',request)
+  expect(result.status,await result.text()).toBe(200)
+  expect(send.mock.lastCall[2].messages.at(-1).content).toEqual([{type:'text',text:'Describe the attached image briefly.'},{type:'image_url',image_url:{url:image.url}}])
+  const next=await call(authA,'/chats/temporary/turn',{...request,requestId:randomUUID(),text:'Follow up',attachments:undefined,history:[{role:'user',text:'',attachments:[image]},{role:'assistant',text:'First response'}]})
+  expect(next.status,await next.text()).toBe(200)
+  expect(send.mock.lastCall[2].messages[1].content[1].image_url.url).toBe(image.url)
+  expect(await history(authA)).toEqual(before)
+  expect(storage.mock.calls.length).toBe(storageCalls)
+  const calls=send.mock.calls.length
+  expect((await call(authA,'/chats/temporary/turn',{...request,requestId:randomUUID(),attachments:[{...image,url:'https://example.org/pixel.jpg'}]})).status).toBe(400)
+  expect((await call(authA,'/chats/temporary/turn',{...request,requestId:randomUUID(),attachments:[]})).status).toBe(400)
+  expect(send.mock.calls.length).toBe(calls)
+})
+
 it('requires a verified account and refuses unknown or foreign models', async () => {
   expect((await call('bad', '/chats')).status).toBe(401)
   expect((await call(authB, '/chats/' + randomUUID() + '/turn', input())).status).toBe(422)
