@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import {fixtureClient} from './account-fixture'
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import * as account from './account'
@@ -28,7 +29,7 @@ it('shows clear copy feedback for a whole message and handles denied or unavaila
 })
 
 it('keeps failed provider credentials cleared and gives a correct retry instruction', async () => {
-  const client = { token: async () => ({ data: { token: 'fixture' } }) }
+  const client = fixtureClient('fixture')
   vi.spyOn(account,'useAccount').mockReturnValue({
     user: { id: 'fixture', name: 'Tester', email: 'qa@example.test' },
     client: client as unknown as ReturnType<typeof account.useAccount>['client'], preferences: null,

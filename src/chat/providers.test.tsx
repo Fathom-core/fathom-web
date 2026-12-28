@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import {fixtureClient} from './account-fixture'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as account from './account'
@@ -15,7 +16,7 @@ afterEach(() => {
 })
 
 it('requires a destination for ambiguous keys and clears the password input on submit', async () => {
-  const client = { token: async () => ({ data: { token: 'session' } }) }
+  const client = fixtureClient('tester')
   vi.spyOn(account, 'useAccount').mockReturnValue({
     user: { id: 'tester', name: 'Tester', email: 'qa@example.test' },
     client: client as unknown as ReturnType<typeof account.useAccount>['client'], preferences: null,
@@ -55,7 +56,7 @@ it('requires a destination for ambiguous keys and clears the password input on s
 })
 
 it('keeps a retired personal default with no selectable alias or automatic provider switch', async () => {
-  const client = { token: async () => ({ data: { token: 'session' } }) }
+  const client = fixtureClient('tester')
   vi.spyOn(account,'useAccount').mockReturnValue({
     user:{id:'tester',name:'Tester',email:'qa@example.test'},
     client:client as unknown as ReturnType<typeof account.useAccount>['client'], preferences:null,
@@ -81,7 +82,7 @@ it('keeps a retired personal default with no selectable alias or automatic provi
 })
 
 it('selects a CLōD free allowance model by default but never auto-selects a metered or unknown CLōD model', async () => {
-  const client = {token:async()=>({data:{token:'session'}})}
+  const client = fixtureClient('tester')
   vi.spyOn(account,'useAccount').mockReturnValue({
     user:{id:'tester',name:'Tester',email:'qa@example.test'},
     client:client as unknown as ReturnType<typeof account.useAccount>['client'],preferences:null,
