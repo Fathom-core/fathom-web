@@ -1,3 +1,4 @@
+import { httpSecurityHeaders, apiNoStore } from './http-headers.mjs'
 import { speechRouter } from './speech.mjs'
 import { documentRouter, sweepDocuments } from './documents.mjs';
 import { imageStore } from './images.mjs';
@@ -21,11 +22,8 @@ const sql = neon(process.env.DATABASE_URL);
 const jwks = createRemoteJWKSet(jwksUrl);
 const app = express();
 app.disable('x-powered-by');
-app.use('/api', (req, res, next) => {
-  res.set('Cache-Control', 'no-store');
-  res.set('X-Content-Type-Options', 'nosniff');
-  next();
-});
+app.use(httpSecurityHeaders);
+app.use('/api', apiNoStore);
 
 
 const preferences = z.strictObject({
