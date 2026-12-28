@@ -11,7 +11,6 @@ import './chat/chat.css'
 import './chat/auth.css'
 import './chat/explore.css'
 import './cloud/cloud.css'
-import 'katex/dist/katex.min.css'
 import FathomLoader from './chat/FathomLoader'
 import { AccountBoundary } from './chat/account'
 
