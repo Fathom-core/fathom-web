@@ -120,16 +120,16 @@ export function useReader(config:SpeechConfig, route:string, fail:(reason:string
     setBlocked(false)
   }
   useEffect(()=>stop,[route])
-  function read(key:string,text:string) {
+  function read(key:string,text:string,privateReply=false) {
     stop()
-    const output = playback(text,config,value=>{if(active.current===output){setBlocked(value);setPaused(value)}})
+    const output = playback(text,config,privateReply,value=>{if(active.current===output){setBlocked(value);setPaused(value)}})
     active.current = output
     setId(key)
     void output.done.catch(e=>{ if (active.current===output) fail(problem(e)) })
       .finally(()=>{ if (active.current===output) stop() })
   }
-  function controls(key:string,text:string) {
-    if (key!==id) return <button title="Read aloud" aria-label="Read aloud" onClick={()=>read(key,text)}><Volume2 size={16}/></button>
+  function controls(key:string,text:string,privateReply=false) {
+    if (key!==id) return <button title="Read aloud" aria-label="Read aloud" onClick={()=>read(key,text,privateReply)}><Volume2 size={16}/></button>
     return <>
       <button aria-label={blocked?'Enable playback':paused?'Resume reading':'Pause reading'} title={blocked?'Enable playback of the existing audio':undefined} onClick={()=>{if(blocked){active.current?.pause(false);return}active.current?.pause(!paused);setPaused(!paused)}}>
         {paused?<Play size={15}/>:<Pause size={15}/>}
