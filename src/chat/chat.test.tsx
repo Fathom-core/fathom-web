@@ -597,11 +597,13 @@ function speechBrowser() {
   class Recognition {
     start(){sessions.push(this);this.onstart?.()}
     onstart?:()=>void
-    stop(){this.finish('Front center')}
+    hasFinal=false
+    stop(){if(this.hasFinal)this.onend();else this.finish('Front center')}
     abort=vi.fn()
     onresult!:(event:unknown)=>void
     onend!:()=>void
-    finish(transcript:string){this.onresult({results:[[{transcript}]]}); this.onend()}
+    final(transcript:string){this.hasFinal=true;this.onresult({results:[[{transcript}]]})}
+    finish(transcript:string){this.final(transcript);this.onend()}
     interim(transcript:string){this.onresult({results:[Object.assign([{transcript}],{isFinal:false})]})}
   }
   const synth = {getVoices:()=>[],speak:vi.fn(),cancel:vi.fn(),pause:vi.fn(),resume:vi.fn()}
@@ -645,21 +647,29 @@ it('loops real chat submissions into one saved conversation, interrupts and rele
   click('Start voice mode')
   click('Enable microphone')
   await waitFor(()=>expect(sessions.length).toBe(1))
-  click('Finish turn')
-  await waitFor(()=>expect(synth.speak).toHaveBeenCalledTimes(1))
-  click('Interrupt response')
+  expect(screen.queryByRole('button',{name:'Finish turn'})).toBeNull()
+  sessions[0].interim('Front')
+  expect(await screen.findByText('Front',{exact:true})).toBeTruthy()
+  sessions[0].final('Front center')
+  await waitFor(()=>expect(synth.speak).toHaveBeenCalledTimes(1),{timeout:3500})
   await waitFor(()=>expect(sessions.length).toBe(2))
-  click('Finish turn')
-  await waitFor(()=>expect(synth.speak).toHaveBeenCalledTimes(2))
-  synth.speak.mock.lastCall![0].onend()
+  // Echo from the spoken answer is ignored and cannot generate a turn.
+  sessions[1].interim('Actual result')
+  expect(screen.queryByText('Actual result',{exact:true})).toBeNull()
+  sessions[1].interim('Wait another question')
+  expect(await screen.findByText('Wait another question',{exact:true})).toBeTruthy()
+  sessions[1].final('Wait another question')
+  await waitFor(()=>expect(synth.speak).toHaveBeenCalledTimes(2),{timeout:3500})
   await waitFor(()=>expect(sessions.length).toBe(3))
+  synth.speak.mock.lastCall![0].onend()
+  await waitFor(()=>expect(sessions.length).toBe(4))
   click('Mute microphone')
-  expect(sessions[2].abort).toHaveBeenCalled()
+  expect(sessions[3].abort).toHaveBeenCalled()
   click('End voice session')
   const turns = fetcher.mock.calls.filter(([url])=>url.endsWith('/turn'))
   expect(turns.length).toBe(2)
   expect(turns[0][0]).toBe(turns[1][0])
-  expect(JSON.parse(String(turns[1][1].body))).toMatchObject({revision:'rev',model:'connected',action:{type:'send',text:'Front center'}})
+  expect(JSON.parse(String(turns[1][1].body))).toMatchObject({revision:'rev',model:'connected',action:{type:'send',text:'Wait another question'}})
   expect(location.pathname).toBe('/app/chat/'+turns[0][0].split('/')[3])
   expect(track.stop).not.toHaveBeenCalled()
   expect(getUserMedia).not.toHaveBeenCalled()
@@ -758,8 +768,9 @@ it('handles recalled voice turns and read-aloud with on-device speech only', asy
   click('Start voice mode')
   click('Enable microphone')
   await waitFor(()=>expect(sessions.length).toBe(1))
-  click('Finish turn')
-  await waitFor(()=>expect(synth.speak).toHaveBeenCalledOnce())
+  sessions[0].final('Front center')
+  await waitFor(()=>expect(synth.speak).toHaveBeenCalledOnce(),{timeout:3500})
+  expect(sessions).toHaveLength(1) // private memory is not captured by online recognition during playback
   expect(synth.speak.mock.lastCall![0].voice).toBe(local)
   click('End voice session')
   click('Memories used (1)')
@@ -860,4 +871,23 @@ it('opens an accessible confirmation before clearing account memories, without c
   expect(writes()).toHaveLength(1)
   expect(JSON.parse(String(writes()[0][1].body))).toEqual({revision:'initial',type:'clear'})
   expect(loadState().memories).toEqual(local.memories)
+})
+
+
+it('replaces response feedback and local-note icons with an exact text download', async()=>{
+  const initial:Conversation={id:'download-chat',title:'QA download',updated:1,model:'connected',reasoning:'Fast',tools:[],messages:[{id:'q',role:'user',text:'Do not export this question',at:1},{id:'a',role:'assistant',text:'Exact **response** 🌍\nSecond line',at:2}],revision:'rev'}
+  history.replaceState(null,'','/app/chat/download-chat')
+  let blob:Blob|undefined,filename=''
+  vi.spyOn(URL,'createObjectURL').mockImplementation(value=>{blob=value as Blob;return 'blob:response-qa'})
+  vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(function(this:HTMLAnchorElement){filename=this.download})
+  const {fetcher}=await signedInChat(false,undefined,false,{initial})
+  const button=await screen.findByRole('button',{name:'Download response'})
+  expect(screen.queryByTitle('Helpful')).toBeNull()
+  expect(screen.queryByTitle('Not helpful')).toBeNull()
+  expect(screen.queryByTitle('Save reply as local note')).toBeNull()
+  fireEvent.click(button)
+  expect(filename).toBe('fathom-response.txt')
+  const contents=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=reject;reader.readAsText(blob!)})
+  expect(contents).toBe(initial.messages[1].text)
+  expect(fetcher.mock.calls.some(([,opts])=>opts.method==='PATCH'||opts.method==='POST')).toBe(false)
 })

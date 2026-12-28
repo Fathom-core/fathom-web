@@ -443,3 +443,94 @@ it('bounds stalled recognition startup without looping permission prompts or acc
     expect(show).toHaveBeenLastCalledWith('confirmed first segment','')
   } finally {vi.useRealTimers()}
 })
+
+it('keeps obvious speaker echo out of the interruption transcript',async()=>{
+  const {discardPlaybackEcho}=await import('./speech')
+  const spoken='Here is the answer. We can build a website today.'
+  expect(discardPlaybackEcho('we can build a website today',spoken)).toBe('')
+  expect(discardPlaybackEcho('Here is the answer, actually hold on',spoken)).toBe('actually hold on')
+  expect(discardPlaybackEcho('Wait what about mobile?',spoken)).toBe('Wait what about mobile?')
+})
+
+it('shows a live transcript without a Finish turn control',async()=>{
+  const connection={setContext:vi.fn(async()=>{}),setMicrophoneEnabled:vi.fn(),interrupt:vi.fn(),close:vi.fn(),finishInput:vi.fn()}
+  let event!:(e:VoiceEvent)=>void
+  const transport:VoiceTransport={connect:vi.fn(async input=>{event=input.onEvent;return connection})}
+  render(<VoiceMode {...props()} nativeRecognition transport={transport}/>)
+  fireEvent.click(button('Enable microphone'))
+  await waitFor(()=>expect(connection.setMicrophoneEnabled).toHaveBeenCalledWith(true))
+  act(()=>{event({type:'phase',phase:'listening'});event({type:'transcript',final:'Hello',interim:'Fathom'})})
+  expect(screen.getByLabelText('Live transcript').textContent).toBe('Hello Fathom')
+  expect(screen.queryByRole('button',{name:'Finish turn'})).toBeNull()
+  expect(screen.queryByText(/Tap Interrupt to speak again/)).toBeNull()
+  act(()=>event({type:'transcript',final:'Hello Fathom',interim:'how are you'}))
+  expect(screen.getByLabelText('Live transcript').textContent).toBe('Hello Fathom how are you')
+})
+
+it('interrupts native playback for novel speech without losing the beginning of the next turn',async()=>{
+  const {pipeline}=await import('./speech')
+  const recs:any[]=[]
+  vi.stubGlobal('SpeechRecognition',class {
+    start(){recs.push(this)} stop(){this.onend()} abort(){}
+    onend=()=>{}; onresult=(_e:unknown)=>{}
+  })
+  const utterances:any[]=[]
+  const synth={getVoices:()=>[],speak:vi.fn(u=>utterances.push(u)),cancel:vi.fn(),resume:vi.fn(),pause:vi.fn()}
+  vi.stubGlobal('speechSynthesis',synth)
+  vi.stubGlobal('SpeechSynthesisUtterance',class {constructor(public text:string){}})
+  const ask=vi.fn(async(_text:string)=>({text:'Here is the first answer.',privateReply:false}))
+  const event=vi.fn()
+  const transport=pipeline(()=>({settings:initialState().settings,client:null,ask,validate:()=>{}}))
+  const connection=await transport.connect({context,microphone:null,signal:new AbortController().signal,getFile:()=>undefined,onEvent:event})
+  const emit=(r:any,text:string,isFinal:boolean)=>r.onresult({results:[Object.assign([{transcript:text}],{isFinal})]})
+  connection.setMicrophoneEnabled(true)
+  emit(recs[0],'First question',true)
+  await waitFor(()=>expect(utterances.length).toBe(1),{timeout:2500})
+  expect(recs).toHaveLength(2)
+  const canceled=synth.cancel.mock.calls.length
+  emit(recs[1],'Here is the first answer',true)
+  expect(ask).toHaveBeenCalledTimes(1)
+  expect(synth.cancel.mock.calls).toHaveLength(canceled)
+  emit(recs[1],'Wait another question',false)
+  expect(synth.cancel.mock.calls.length).toBeGreaterThan(canceled)
+  expect(event).toHaveBeenCalledWith({type:'transcript',final:'',interim:'Wait another question'})
+  emit(recs[1],'Wait another question',true)
+  await waitFor(()=>expect(ask).toHaveBeenCalledTimes(2),{timeout:2500})
+  expect(ask.mock.calls[1][0]).toBe('Wait another question')
+  connection.close()
+})
+
+it('interrupts provider speech from local voice activity before sending another STT request',async()=>{
+  const {pipeline}=await import('./speech')
+  const records:any[]=[]
+  vi.stubGlobal('MediaRecorder',class {
+    static isTypeSupported(){return true}
+    state='inactive';ondataavailable=(_e:unknown)=>{};onstop=()=>{}
+    start(){this.state='recording';records.push(this)}
+    stop(){if(this.state==='inactive')return;this.state='inactive';this.ondataavailable({data:new Blob(['synthetic speech'])});this.onstop()}
+  })
+  const fetcher=vi.fn(async()=>new Response(JSON.stringify({text:'User utterance'}),{headers:{'content-type':'application/json'}}))
+  vi.stubGlobal('fetch',fetcher)
+  const utterances:any[]=[]
+  const synth={getVoices:()=>[],speak:vi.fn(u=>utterances.push(u)),cancel:vi.fn(),resume:vi.fn(),pause:vi.fn()}
+  vi.stubGlobal('speechSynthesis',synth)
+  vi.stubGlobal('SpeechSynthesisUtterance',class {constructor(public text:string){}})
+  const ask=vi.fn(async(_text:string)=>({text:'A spoken answer.',privateReply:false}))
+  const transport=pipeline(()=>({settings:{...initialState().settings,recognition:'test:model'},client:fixtureClient('voice-test'),ask,validate:()=>{}}))
+  const connection=await transport.connect({context,microphone:stream(track()),signal:new AbortController().signal,getFile:()=>undefined,onEvent:()=>{}})
+  connection.setMicrophoneEnabled(true)
+  expect(records).toHaveLength(1)
+  connection.finishInput?.()
+  await waitFor(()=>expect(utterances).toHaveLength(1))
+  expect(records).toHaveLength(1)
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  const canceled=synth.cancel.mock.calls.length
+  connection.speechActivity?.(true)
+  expect(synth.cancel.mock.calls.length).toBeGreaterThan(canceled)
+  expect(records).toHaveLength(2)
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  connection.finishInput?.()
+  await waitFor(()=>expect(ask).toHaveBeenCalledTimes(2))
+  expect(fetcher).toHaveBeenCalledTimes(2)
+  connection.close()
+})

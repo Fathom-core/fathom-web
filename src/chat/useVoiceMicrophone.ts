@@ -44,7 +44,7 @@ export function useVoiceMicrophone() {
     setState('requesting')
     setError('')
     try {
-      const media = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true }, video: false })
+      const media = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false })
       if (attempt.signal.aborted) { stopTracks(media); return null }
       const tracks = media.getAudioTracks()
       if (!tracks.some(track => track.readyState === 'live')) { stopTracks(media); throw new DOMException('No microphone', 'NotFoundError') }
