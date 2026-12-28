@@ -6,7 +6,7 @@ import './providers.css'
 
 type Model = { id: string; ref: string; name: string; capabilities: string[]; context: string; focus?: string[]; group?: { members: string[] }; legacy?: boolean; billing?: 'free_allowance' | 'metered' | 'unknown' }
 type Connection = { id: string; provider: string; mask: string; endpoint: string; models: Model[]; checkedAt: string }
-type Catalog = { sharedKeysEnabled?: boolean; legacyModels?: {provider: string; model: Model; mask: string}[]; connections: Connection[]; favoriteModels: string[]; defaultModel: string }
+type Catalog = { sharedKeysEnabled?: boolean; sharedModels?: Model[]; legacyModels?: {provider: string; model: Model; mask: string}[]; connections: Connection[]; favoriteModels: string[]; defaultModel: string }
 const empty: Catalog = { connections: [], favoriteModels: [], defaultModel: '' }
 
 export function useProviders() {
@@ -43,11 +43,11 @@ export function useProviders() {
     const option = (m: Model, providerId: string, mask: string) => ({
       id: m.ref, name: m.name, provider: (providers[providerId] || providerId) + ' ' + mask,
       providerLabel: ({gemini:'Google',evomap:'EvoMap',evomap_gateway:'EvoMap',freeai:'FreeAI',custom:'Custom API'} as Record<string,string>)[providerId] || providers[providerId] || providerId,
-      category: m.id, group: m.group, legacy: m.legacy, billing: m.billing, providerId, capabilities: m.capabilities, context: m.context,
+      builtIn: providerId === 'fathom', category: m.id, group: m.group, legacy: m.legacy, billing: m.billing, providerId, capabilities: m.capabilities, context: m.context,
       ...describeModel(m, providerId),
     })
     return {
-      catalogModels: catalog.connections.flatMap(c => c.models.filter(m => !m.group && !m.legacy && !m.id.startsWith('fathom-group/')).map(m => option(m, c.provider, c.mask))),
+      catalogModels: [...(catalog.sharedKeysEnabled !== false ? (catalog.sharedModels || []).map(m => option(m, 'fathom', '')) : []), ...catalog.connections.flatMap(c => c.models.filter(m => !m.group && !m.legacy && !m.id.startsWith('fathom-group/')).map(m => option(m, c.provider, c.mask)))],
       legacyModels: (catalog.legacyModels || []).map(c => option(c.model, c.provider, c.mask)),
     }
   }, [catalog])
@@ -213,7 +213,7 @@ export function ApiKeysUsageSettings({engine}: {engine: Engine}) {
     <div className="fc-settings-group fc-providers">
       <h2>General keys</h2>
       <label className="fc-general-keys"><span><strong>Use Fathom’s free general keys</strong><small>Show shared models alongside your personal API keys when available.</small></span><input type="checkbox" checked={sharedKeysEnabled} disabled={busy||!signedIn} onChange={e=>void run({action:'shared-keys',enabled:e.target.checked})}/></label>
-      <p>No platform-provided keys are currently available. This preference will be used when they are offered; your own connected keys are unaffected.</p>
+      <p>{engine.sharedModels?.length ? 'Apollo uses a shared allowance. Your prompt and relevant chat context go to Fathom’s hosted model and a separate OpenAI text safety service; generated text is also checked before delivery. Availability depends on capacity and remaining credits.' : 'No platform-provided keys are currently available. Your own connected keys are unaffected.'}</p>
       <label>Default model<select disabled={busy || !models.length} value={defaultModel} onChange={e=>void run({action:'default',model:e.target.value})}>
         <option value="">{models.length ? 'Choose automatically' : 'Connect a provider first'}</option>
         {defaultModel&&!models.some(m=>m.id===defaultModel)&&<option value={defaultModel} disabled>{legacyModels.find(m=>m.id===defaultModel)?.name||'Saved model unavailable'}</option>}

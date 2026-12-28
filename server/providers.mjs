@@ -3,6 +3,7 @@ import { Router } from 'express'
 import { z } from 'zod'
 import { providers } from '../shared/providers.mjs'
 import { baseFor, discover, ProviderError } from './discovery.mjs'
+import { apolloModel, sharedModels } from './apollo.mjs'
 import { legacyModelGroup } from './model-groups.mjs'
 import { usageForAccount } from './provider-usage.mjs'
 
@@ -49,13 +50,16 @@ export function unseal(user, c) {
 }
 
 // Explicit output projection. Never spread stored connection objects into a response.
-function present({ connections, defaultModel, favoriteModels, sharedKeysEnabled }) {
+function present(registry) {
+  const { connections, defaultModel, favoriteModels, sharedKeysEnabled } = registry
+  const shared = sharedModels(registry)
   const legacyModels = connections.flatMap(c => {
     const model = legacyModelGroup(c)
     return model ? [{provider: c.provider, model, mask: c.mask}] : []
   })
   return {
     defaultModel, favoriteModels,
+    ...(shared.length ? { sharedModels: shared } : {}),
     ...(sharedKeysEnabled === undefined ? {} : {sharedKeysEnabled}),
     ...(legacyModels.length ? { legacyModels } : {}),
     connections: connections.map(c => ({ id: c.id, provider: c.provider, endpoint: c.endpoint,
@@ -68,13 +72,14 @@ async function apply(user, registry, input, load) {
   const { action } = input
   if (action === 'shared-keys') {
     registry.sharedKeysEnabled = input.enabled
-    // There are currently no enabled platform-owned/default keys. Never turn
-    // on an upstream shared provider or modify a personal key here.
+    if (!input.enabled && registry.defaultModel === apolloModel.ref) registry.defaultModel = ''
+    // This preference controls access to the server-owned catalog only.
+    // It never modifies a personal connection or its token.
     return
   }
   if (action === 'default' || action === 'favorite') {
     const removeOldFavorite = action === 'favorite' && !input.enabled && registry.favoriteModels.includes(input.model)
-    if (input.model && !removeOldFavorite && !connections.some(c => c.models.some(m => m.ref === input.model)))
+    if (input.model && !removeOldFavorite && !connections.some(c => c.models.some(m => m.ref === input.model)) && !sharedModels(registry).some(m => m.ref === input.model))
       throw new ProviderError('Model unavailable. Reload your connections.')
     if (action === 'default') registry.defaultModel = input.model
     else {
@@ -111,7 +116,7 @@ async function apply(user, registry, input, load) {
     }))
     c.checkedAt = new Date().toISOString()
   }
-  const refs = new Set(connections.flatMap(row => [...row.models.map(m => m.ref), legacyModelGroup(row)?.ref].filter(Boolean)))
+  const refs = new Set([...connections.flatMap(row => [...row.models.map(m => m.ref), legacyModelGroup(row)?.ref].filter(Boolean)), ...sharedModels(registry).map(m=>m.ref)])
   registry.favoriteModels = registry.favoriteModels.filter(ref => refs.has(ref))
   if (!refs.has(registry.defaultModel)) registry.defaultModel = ''
 }
