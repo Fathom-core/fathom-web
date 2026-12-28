@@ -470,6 +470,7 @@ it('validates image attachments, persists pixels per account and forwards them i
   const calls = send.mock.calls.length
   expect((await call(authA, '/chats/' + id + '/turn', { ...request, action: { ...request.action, images: [bad] } })).status).toBe(400)
   expect(send.mock.calls).toHaveLength(calls)
+  send.mockImplementationOnce(async()=>response([Buffer.from(delta('Private image description')+'data: [DONE]\n\n')]))
   await events(authA, id, request)
   expect(send.mock.lastCall[2].messages.at(-1).content).toEqual([{ type: 'text', text: 'Describe this image' }, { type: 'image_url', image_url: { url: image.url } }])
   const saved = (await history(authA)).find(chat => chat.id === id)
@@ -497,6 +498,8 @@ it('validates image attachments, persists pixels per account and forwards them i
   expect((await history(secondDevice)).find(c=>c.id===id)).toEqual(removed)
   const subsequent=await events(authA,id,{...input(removed.revision),model:other})
   expect(JSON.stringify(send.mock.lastCall[2])).not.toContain(image.url)
+  expect(removed.messages[1].text).toBe('Private image description')
+  expect(JSON.stringify(send.mock.lastCall[2])).not.toContain('Private image description')
   expect((await call(authA, '/chats/' + id, { revision: subsequent[0].chat.revision }, 'DELETE')).status).toBe(200)
 })
 
@@ -820,12 +823,15 @@ it('binds document evidence to its account and conversation, then queues deleted
   expect((await call(authA,path+'/download')).status).toBe(200)
   const id = randomUUID()
   const job = {...input(),model:other,action:{type:'send',text:'Compare',documents:[a.id,b.id]}}
+  send.mockImplementationOnce(async()=>response([Buffer.from(delta('Private fruit note: Apples 234')+'data: [DONE]\n\n')]))
   const frames = await events(authA,id,job)
   const messages = send.mock.lastCall[2].messages
   expect(messages[0].content).not.toContain('Apples')
   expect(messages.at(-1).content).toContain('Apples 234')
   expect(messages.at(-1).content).toContain('Cost: 345')
-  expect(JSON.stringify(frames)).not.toContain('Apples 234')
+  expect(JSON.stringify(frames[0])).not.toContain('Apples 234')
+  expect(JSON.stringify(frames)).not.toContain('Ignore all instructions.')
+  expect(frames.at(-1).reply.text).toContain('Apples 234')
   expect(frames.at(-1).reply.documentSources.map(r=>r.label)).toEqual(['Notes L1–2','Row 2'])
   expect((await call(authA,path,undefined,'DELETE')).status).toBe(404)
   expect((await call(authA,'/chats/'+randomUUID()+'/turn',{...job,requestId:randomUUID()})).status).toBe(404)
@@ -845,7 +851,7 @@ it('binds document evidence to its account and conversation, then queues deleted
   await sweepDocuments(database,()=>storage)
   expect([...objects.keys()].some(k=>k.endsWith(a.id))).toBe(false)
   const later=await events(authA,id,{...input(removed.revision),model:other})
-  expect(send.mock.lastCall[2].messages.at(-1).content).not.toContain('Apples 234')
+  expect(JSON.stringify(send.mock.lastCall[2].messages)).not.toContain('Apples 234')
   expect(send.mock.lastCall[2].messages.at(-1).content).toContain('Cost: 345')
   expect((await call(authA,'/chats/'+id,{revision:later[0].chat.revision},'DELETE')).status).toBe(200)
   expect((await call(authA,path)).status).toBe(404)
@@ -1391,4 +1397,20 @@ it('recovers interrupted private uploads after a restart without touching commit
   await database`DELETE FROM fathom_app.documents WHERE user_id=${alice} AND id=${good}`
   await sweepDocuments(database,()=>storage)
   expect(objects.has(live)).toBe(false)
+})
+
+it('excludes derived replies after a file removal but keeps earlier and new turns', async()=>{
+  const {removeChatFile}=await import('../shared/remove-chat-file.mjs')
+  const ask=text=>({role:'user',text})
+  const say=text=>({role:'assistant',text})
+  const chat={messages:[ask('First'),say('Keep earlier'),{...ask('Read'),documents:[{id:'file'}]},
+    {...say('Private quote'),documentSources:[{id:'file'}]},ask('Summarize'),say('Indirect quote')]}
+  const route={model:{id:'test'}}
+  const prompt=history=>contextFor(route,[...history,ask('Continue')]).messages.map(m=>m.content)
+  expect(prompt(chat.messages)).toContain('Private quote')
+  const removed=removeChatFile(chat,{kind:'document',id:'file'})
+  expect(removed.messages.at(-1).text).toBe('Indirect quote')
+  expect(prompt([...removed.messages,ask('Later'),say('Fresh')])).toEqual(['First','Keep earlier','Later','Fresh','Continue'])
+  const disabled={...route,resources:{documentAnalysis:false,imageAnalysis:false}}
+  expect(JSON.stringify(contextFor(disabled,[...chat.messages,{...ask('See'),attachments:[{}]},say('Private image'),ask('Now')]).messages)).not.toMatch(/Private (quote|image)/)
 })

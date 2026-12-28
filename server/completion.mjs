@@ -133,6 +133,9 @@ export function contextFor(route, history) {
     if (reply.imageOperation || reply.state || reply.role !== 'assistant' || prompt.role !== 'user') continue
     // A previous answer can echo a fact. Never replay it after editing, disabling,
     // deleting or switching to tools, even via a later assistant response.
+    if (reply.removedFileContext || reply.documentSources?.some(source => source.deleted)) continue
+    if (reply.documentSources?.length && (route.web || route.resources?.documentAnalysis === false)) continue
+    if (prompt.attachments?.length && (route.web || route.resources?.imageAnalysis === false)) continue
     if (reply.skillRef && (route.web || reply.skillRef.id !== route.skill?.id || reply.skillRef.version !== route.skill?.version)) continue
     if (reply.projectRevision && reply.projectRevision !== route.project?.revision) continue
     if (reply.memoryRefs?.some(ref => !memoryRefs.some(m => m.id === ref.id && m.version === ref.version))) continue

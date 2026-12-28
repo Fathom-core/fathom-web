@@ -539,7 +539,7 @@ export default function ChatApp() {
   const openLibraryFile = (file: LibraryFile) => account.user && file.kind !== 'attachment'
     ? docs.select({...file,bytes:file.size}) : setSelectedFile(file)
   const removeLibraryFile = (file: LibraryFile) => confirm(
-    'Delete “'+file.name+'” from '+(file.kind==='project'?'project':'conversation')+' “'+file.ownerName+'”? Existing messages will remain. This file and its previews will no longer be available there.',
+    'Delete “'+file.name+'” from '+(file.kind==='project'?'project':'conversation')+' “'+file.ownerName+'”? Existing messages will remain. '+(file.kind==='project'?'This file and its previews will no longer be available there.':'Fathom will leave existing turns from the first attachment of this file onward out of future model requests.'),
     async () => {
       if (libraryRemoving.current) return
       libraryRemoving.current=true
