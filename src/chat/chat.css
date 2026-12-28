@@ -95,3 +95,7 @@
 .fc-chat-scroll{scroll-behavior:auto;overflow-anchor:none}
 .fc-earlier{display:block;margin:0 auto 16px;padding:8px 14px;border:1px solid var(--fc-line);border-radius:8px;color:var(--fc-muted)}
 .fc-message-files .fc-sent-image{display:block;max-width:min(220px,55vw);max-height:180px;object-fit:contain;border-radius:6px}
+
+/* Preserve the exact line breaks typed into user messages. */
+.fc-message.user .fc-message-content p{white-space:pre-wrap;overflow-wrap:anywhere}
+.fc-library-info small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fc-library-info .fc-library-remove{flex:none;min-width:32px;min-height:32px}.fc-library-remove:disabled{opacity:.4;cursor:not-allowed}

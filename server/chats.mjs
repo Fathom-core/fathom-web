@@ -1,3 +1,5 @@
+import { temporaryChatHandler } from './temporary-chat.mjs'
+import { removeChatFile } from '../shared/remove-chat-file.mjs'
 import { automaticPublicSearch, automaticPublicRead, automaticWebAllowed } from '../shared/explicit-search.mjs'
 import { projectsFor, activeProject } from './projects.mjs'
 import { recall } from './memory.mjs'
@@ -39,7 +41,7 @@ const turn = z.strictObject({
 const patch = z.strictObject({
   revision: uuid, title: z.string().trim().min(1).max(160).regex(/^[^\x00]+$/).refine(v => v.isWellFormed()).optional(),
   pinned: z.boolean().optional(), archived: z.boolean().optional(),
-  projectId: uuid.nullable().optional(), model: ref.optional(), reasoning: reasoning.optional(), clear: z.literal(true).optional(),
+  projectId: uuid.nullable().optional(), model: ref.optional(), reasoning: reasoning.optional(), clear: z.literal(true).optional(), removeFile: z.strictObject({kind:z.enum(['document','attachment']),id:uuid}).optional(),
 })
 const conflict = () => new ChatError('Conversation changed or generation already submitted. Reload before retrying.', 409)
 const expired = 'The stream was interrupted. Retry manually to request a new reply.'
@@ -153,6 +155,7 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
     const chats = rows.map(row => row.document)
     res.json({ chats, projects: after ? undefined : await projectsFor(sql,user), webAvailable: !!searchEndpoint(), after: rows.length === 50 || Number(rows[0]?.total) > rows.length ? chats.at(-1).id : null })
   })
+  router.post('/temporary/turn', temporaryChatHandler(sql, generate))
   router.param('id', (_req, _res, next, value) => {
     next(uuid.safeParse(value).success ? undefined : new ChatError('Invalid chat ID.', 400))
   })
@@ -197,8 +200,14 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
     return row.document
   }
   router.patch('/:id', async (req, res) => {
-    const { revision, clear, ...values } = read(req.body, patch)
-    const chat = await current(req, revision)
+    const { revision, clear, removeFile: file, ...values } = read(req.body, patch)
+    let chat = await current(req, revision)
+    if (file) {
+      if (clear || Object.keys(values).length) throw new ChatError('Delete one file at a time.',400)
+      const next = removeChatFile(chat,file)
+      if (!next) throw new ChatError('File unavailable in this conversation.',404)
+      chat = next
+    }
     if (values.model) await routeModel(sql, req.accountId, values.model)
     if (values.projectId) await activeProject(sql, req.accountId, values.projectId)
     Object.assign(chat, values, { revision: randomUUID() })
