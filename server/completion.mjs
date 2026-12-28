@@ -307,7 +307,7 @@ async function* streamRound({ url, headers, body, signal, send, gemini, messages
     try { identity = clodResponseIdentity(response.headers, body.model) }
     catch (error) { response.destroy(); throw error }
   }
-  let finish, emitted = false, buffer = '', content = ''
+  let finish, emitted = false, buffer = '', content = '', pendingHigh = ''
   // Hold back any prefix of the secret, including across SSE boundaries.
   for await (const data of events(response)) {
     if (data.trim() === '[DONE]') { finish ??= 'stop'; break }
@@ -324,9 +324,19 @@ async function* streamRound({ url, headers, body, signal, send, gemini, messages
     }
     if (choice.error) throw failure(Number(choice.error.code), JSON.stringify(choice.error))
     finish = choice.finishReason || choice.finish_reason || finish
-    const text = gemini ? choice.content?.parts?.filter(p => !p.thought).map(p => p.text || '').join('') : choice.delta?.content
-    if (typeof text !== 'string' || !text) continue
-    if (text.includes('\0')) throw failure()
+    const rawText = gemini ? choice.content?.parts?.filter(p => !p.thought).map(p => p.text || '').join('') : choice.delta?.content
+    if (typeof rawText !== 'string' || !rawText) continue
+    // A provider may split an emoji's UTF-16 pair across JSON events. Hold
+    // the trailing high surrogate, but reject malformed text before it can
+    // poison the persisted PostgreSQL JSON document or emitted NDJSON.
+    let text = pendingHigh + rawText
+    pendingHigh = ''
+    if (/[\uD800-\uDBFF]$/.test(text)) {
+      pendingHigh = text.at(-1)
+      text = text.slice(0, -1)
+    }
+    if (text.includes('\0') || !text.isWellFormed()) throw failure()
+    if (!text) continue
     if (body.tools && !gemini) content += text
     buffer += text
     if (buffer.includes(token)) throw failure()
@@ -339,7 +349,7 @@ async function* streamRound({ url, headers, body, signal, send, gemini, messages
     }
   }
   identity?.requireVerified()
-  if (!finish) throw failure()
+  if (!finish || pendingHigh) throw failure()
   if (buffer) { emitted = true; yield buffer }
   if (['MAX_TOKENS', 'length'].includes(finish)) throw new ChatError('Response stopped at the provider token limit.')
   if (collector.count && (gemini ? finish === 'STOP' : finish === 'tool_calls')) {
