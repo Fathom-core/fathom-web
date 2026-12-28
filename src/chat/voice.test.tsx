@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import {fixtureClient} from './account-fixture'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ChatApp from './ChatApp'
@@ -328,7 +329,7 @@ it('replays the same paid-provider audio after autoplay denial without another r
     constructor(){audioInstances.push(this)}
   })
   const notify=vi.fn()
-  const client={token:async()=>({data:{token:'test-only'}})} as never
+  const client=fixtureClient('voice-test')
   const job=playback('Test response.',{client,settings:{...initialState().settings,synthesis:'test:model'}},false,notify)
   await waitFor(()=>expect(notify).toHaveBeenCalledWith(true))
   expect(fetcher).toHaveBeenCalledTimes(1)
@@ -352,7 +353,7 @@ it('cancels audio blocked by autoplay and revokes its object URL without refetch
     removeAttribute=vi.fn()
   })
   const notify=vi.fn()
-  const client={token:async()=>({data:{token:'test-only'}})} as never
+  const client=fixtureClient('voice-test')
   const job=playback('Test response.',{client,settings:{...initialState().settings,synthesis:'test:model'}},false,notify)
   await waitFor(()=>expect(notify).toHaveBeenCalledWith(true))
   job.stop()
@@ -387,7 +388,7 @@ it('read-aloud shows Enable playback for blocked audio and uses the same downloa
     removeAttribute=vi.fn()
     constructor(){audio=this}
   })
-  const client={token:async()=>({data:{token:'test-only'}})} as never
+  const client=fixtureClient('voice-test')
   const fail=vi.fn()
   function Reader(){
     const reader=useReader({client,settings:{...initialState().settings,synthesis:'test:model'}},'/app',fail)

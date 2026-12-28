@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import {fixtureClient,fixtureToken} from './account-fixture'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { playback } from './speech'
@@ -25,7 +26,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 // The UI exercises the HTTP boundary. The server suite separately checks signed
 // tokens, real SQL, provider routing and the raw upstream stream parser.
 async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = false, options: { withRecall?: boolean; noDefault?: boolean; initial?: Conversation; modelId?: string; catalog?: object } = {}) {
-  const client = { token: async () => ({ data: { token: 'test' } }) }
+  const client = fixtureClient('account')
   vi.spyOn(accountModule, 'useAccount').mockReturnValue({
     client: client as unknown as ReturnType<typeof accountModule.useAccount>['client'],
     user: { id: 'account', name: 'Tester', email: 'qa@example.test' }, preferences: null,
@@ -96,7 +97,7 @@ async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = f
   render(<ChatApp />)
   await screen.findByText('Test model')
   await waitFor(() => expect(screen.queryByText('Loading conversations…')).toBeNull())
-  return { current: () => chat, fetcher }
+  return { current: () => chat, fetcher, client }
 }
 
 describe('local chat workspace', () => {
@@ -742,4 +743,28 @@ it('handles recalled voice turns and read-aloud with on-device speech only', asy
   await expect(playback('Private reply',{settings,client:accountModule.useAccount().client},true).done).rejects.toThrow(/on-device/)
   expect(fetcher.mock.calls.some(([url]) => url.includes('/api/speech'))).toBe(false)
   Reflect.deleteProperty(navigator,'mediaDevices')
+})
+
+it('rejects a switched account before opening a document upload XHR',async()=>{
+  const {client}=await signedInChat()
+  vi.spyOn(client,'token').mockResolvedValue({data:{token:fixtureToken('other-account')},error:null} as never)
+  const xhr=vi.fn()
+  vi.stubGlobal('XMLHttpRequest',xhr)
+  fireEvent.change(document.querySelector('input[type=file]')!,{target:{files:[new File(['synthetic'],'scope-test.pdf')]}})
+  expect(await screen.findByText(/Your sign-in changed/)).toBeTruthy()
+  expect(xhr).not.toHaveBeenCalled()
+})
+
+it('never submits a memory suggestion from a previously mounted account after session rotation',async()=>{
+  const {fetcher,client}=await signedInChat()
+  fireEvent.change(screen.getByLabelText('Message Fathom'),{target:{value:'Remember that I prefer tea'}})
+  fireEvent.click(screen.getByTitle('Send'))
+  await screen.findByText('result')
+  fireEvent.click(screen.getByText('Review suggested memory'))
+  const confirm=screen.getByText('Confirm save') as HTMLButtonElement
+  await waitFor(()=>expect(confirm.disabled).toBe(false))
+  vi.spyOn(client,'token').mockResolvedValue({data:{token:fixtureToken('other-account')},error:null} as never)
+  fireEvent.click(confirm)
+  expect(await screen.findByText(/Could not sync memory/)).toBeTruthy()
+  expect(fetcher.mock.calls.some(([url,init])=>url==='/api/memory'&&init.method==='POST')).toBe(false)
 })
