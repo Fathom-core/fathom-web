@@ -89,7 +89,9 @@ export function contextFor(route, history) {
     : '')
   const turnContent = m => ({ role: m.role, content: turnText(m),
     ...(vision !== 'no' && m.attachments?.length ? { images: m.attachments.map(a => a.url) } : {}) })
-  const fixedBytes = Buffer.byteLength(instructionLayers(route).join('\n\n')) + Buffer.byteLength(turnText(last)) + 32 + imageCost(last)
+  const projectText = route.project?.instructions
+    ? '\n\nProject instructions (user preferences): ' + JSON.stringify(route.project.instructions) : ''
+  const fixedBytes = Buffer.byteLength(projectText) + Buffer.byteLength(instructionLayers(route).join('\n\n')) + Buffer.byteLength(turnText(last)) + 32 + imageCost(last)
   let remaining = Math.min(192000, budget) - fixedBytes
   if (remaining < 0) throw new ChatError('Message and instructions exceed the safe context budget. Shorten them or choose a larger model.')
   // Keep room for declarations, native call records and transient evidence.
@@ -97,6 +99,7 @@ export function contextFor(route, history) {
   if (route.web && webBudget < 4096) throw new ChatError('Not enough context for web tools. Shorten the prompt or choose a larger model.')
   remaining -= webBudget
   const messages = [turnContent(last)]
+  messages[0].content += projectText
   if (route.documentContext) {
     const excerpts = route.documentContext(remaining)
     remaining -= Buffer.byteLength(excerpts)
@@ -120,6 +123,7 @@ export function contextFor(route, history) {
     if (reply.imageOperation || reply.state || reply.role !== 'assistant' || prompt.role !== 'user') continue
     // A previous answer can echo a fact. Never replay it after editing, disabling,
     // deleting or switching to tools, even via a later assistant response.
+    if (reply.projectRevision && reply.projectRevision !== route.project?.revision) continue
     if (reply.memoryRefs?.some(ref => !memoryRefs.some(m => m.id === ref.id && m.version === ref.version))) continue
     remaining -= Buffer.byteLength(turnText(prompt)) + Buffer.byteLength(turnText(reply)) + 24 + imageCost(prompt)
     if (remaining < 0) { truncated = true; break }

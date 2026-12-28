@@ -1,0 +1,10 @@
+.fc-project,.fc-project button,.fc-project h1,.fc-grid .fc-tile{overflow-wrap:anywhere;min-width:0}
+.fc-project .fc-inline-actions{display:flex;flex-wrap:wrap;gap:14px}
+.fc-project .fc-settings-group>label:not(.fc-setting-line){display:grid;gap:8px;margin:14px 0}
+.fc-project input:not([type=checkbox]),.fc-project textarea,.fc-project select{box-sizing:border-box;width:100%;min-width:0;max-width:100%;border:1px solid var(--fc-line);background:var(--fc-panel);color:var(--fc-text);border-radius:10px;padding:12px;font:inherit}
+.fc-project textarea{min-height:120px;resize:vertical}
+.fc-project .fc-row{gap:12px;white-space:normal}
+.fc-project button:disabled{opacity:.55}
+@media(max-width:600px){.fc-project .fc-inline-actions button,.fc-project .fc-row button{min-height:44px}.fc-project input,.fc-project textarea,.fc-project select{font-size:16px}}
+.fc-project fieldset{min-width:0;border:0;margin:0}
+.fc-chat-layout>.fc-banner{overflow-wrap:anywhere}
