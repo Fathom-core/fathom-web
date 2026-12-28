@@ -45,7 +45,7 @@ export function saveState(state: State, scope = KEY) {
   catch { /* Storage disabled or quota exhausted: in-memory state remains usable. */ }
 }
 export function exportState(state: State) {
-  const blob = new Blob([JSON.stringify(state, (_key, value) => _key === 'url' ? undefined : value, 2)], { type: 'application/json' })
+  const blob = new Blob([JSON.stringify({ ...state, conversations: state.conversations.filter(c => !c.temporary) }, (_key, value) => _key === 'url' ? undefined : value, 2)], { type: 'application/json' })
   download(blob, 'fathom-local-data.json')
 }
 export function download(blob: Blob, name: string) {
