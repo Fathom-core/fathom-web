@@ -111,3 +111,29 @@ it('selects a CLōD free allowance model by default but never auto-selects a met
   await screen.findByRole('button',{name:/Paid model, CLōD/})
   expect(screen.getByTestId('default').textContent).toBe('')
 })
+
+it('shows Apollo as a compact default and hides it when general keys are disabled', async () => {
+  const client=fixtureClient('tester')
+  vi.spyOn(account,'useAccount').mockReturnValue({
+    user:{id:'tester',name:'Tester',email:'qa@example.test'},
+    client:client as unknown as ReturnType<typeof account.useAccount>['client'],
+    preferences:null,
+  })
+  const shared={id:'dolphin-mistral-24b-venice',ref:'apollo',name:'Apollo 1.0',capabilities:['Input: text','Output: text','No tools'],context:'8192',billing:'free_allowance'}
+  let catalog={connections:[],defaultModel:'',favoriteModels:[],sharedModels:[shared],sharedKeysEnabled:true}
+  vi.stubGlobal('fetch',vi.fn(async (_path:string,opts:RequestInit)=>{
+    if(opts.method==='POST')catalog={...catalog,sharedKeysEnabled:false}
+    return Response.json(catalog)
+  }))
+  function Picker(){
+    const engine=useProviders()
+    return <><p data-testid="chosen">{engine.defaultModel}</p><button onClick={()=>void engine.run({action:'shared-keys',enabled:false})}>Disable general keys</button>
+      <ModelCatalogDropdown models={engine.catalogModels} query="" setQuery={vi.fn()} activeModel={engine.defaultModel} favorites={[]} busy={engine.busy} working={false} hasImages={false} onSelect={vi.fn()} onFavorite={vi.fn()} onConnect={vi.fn()}/></>
+  }
+  render(<Picker/>)
+  const option=await screen.findByRole('button',{name:/Apollo 1.0/})
+  expect(option.textContent).toBe('Apollo 1.0Direct text model')
+  expect(screen.getByTestId('chosen').textContent).toBe('apollo')
+  fireEvent.click(screen.getByText('Disable general keys'))
+  await waitFor(()=>expect(screen.queryByRole('button',{name:/Apollo 1.0/})).toBeNull())
+})
