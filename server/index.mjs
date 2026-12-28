@@ -85,7 +85,9 @@ app.get('/api/health', async (_req, res) => {
     await sql`SELECT key_usage_id FROM fathom_app.provider_usage LIMIT 0`;
     await sql`SELECT fathom_app.account_exists('00000000-0000-0000-0000-000000000000'::uuid)`;
     await sql`SELECT id FROM fathom_app.image_deletions LIMIT 0`;
-    await sql`SELECT id FROM fathom_app.artifacts LIMIT 1`
+    await sql`SELECT id FROM fathom_app.artifacts LIMIT 0`
+    await sql`SELECT artifact_id FROM fathom_app.artifact_versions LIMIT 0`
+    await sql`SELECT object_key FROM fathom_app.artifact_cleanup LIMIT 0`
     const documentsReady = await documentReadiness();
     const ready = process.env.DOCUMENT_RUNTIME_REQUIRED !== '1' || documentsReady;
     res.status(ready ? 200 : 503).json({ status: ready ? 'ok' : 'unavailable', database: true, documentsReady, skills: true, profileSettings: true, resourceSettings: true, providerUsage: true, phase: 10, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, clodProvider: true, malibuLatencyTuning: true, modelGroups: false, personalModelGroups: false }); }

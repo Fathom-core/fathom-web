@@ -19,12 +19,15 @@ CREATE TABLE IF NOT EXISTS fathom_app.artifact_cleanup (
   object_key text PRIMARY KEY, due timestamptz NOT NULL DEFAULT now()
 );
 REVOKE ALL ON fathom_app.artifacts,fathom_app.artifact_versions,fathom_app.artifact_cleanup FROM PUBLIC;
-CREATE OR REPLACE FUNCTION fathom_app.queue_artifact_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+-- Account deletion cascades from Neon Auth, whose role cannot write app tables.
+CREATE OR REPLACE FUNCTION fathom_app.queue_artifact_delete() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 BEGIN
   IF OLD.object_key IS NOT NULL THEN
     INSERT INTO fathom_app.artifact_cleanup(object_key) VALUES(OLD.object_key) ON CONFLICT DO NOTHING;
   END IF;
   RETURN OLD;
 END $$;
+REVOKE EXECUTE ON FUNCTION fathom_app.queue_artifact_delete() FROM PUBLIC;
 CREATE OR REPLACE TRIGGER queue_artifact_delete AFTER DELETE ON fathom_app.artifact_versions
 FOR EACH ROW EXECUTE FUNCTION fathom_app.queue_artifact_delete();
