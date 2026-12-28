@@ -118,12 +118,15 @@ export async function requestImage(route, prompt, source, signal, send = postByt
 export const objectKey = (user, chat, id) => 'images/' + user + '/' + chat + '/' + id
 
 export async function readImage(sql, store, user, chat, id, signal) {
-  const [row] = await sql`SELECT mime, bytes FROM fathom_app.images i
+  const owned = () => sql`SELECT mime, bytes FROM fathom_app.images i
     WHERE user_id=${user} AND chat_id=${chat} AND id=${id}
     AND EXISTS (SELECT 1 FROM fathom_app.conversations c, jsonb_array_elements(c.document->'messages') m
       WHERE c.user_id=i.user_id AND c.id=i.chat_id AND m->>'imageId'=i.id::text)`
+  const [row] = await owned()
   if (!row) throw new ChatError('Image unavailable.', 404)
   const bytes = await store('GET', objectKey(user, chat, id), signal)
+  // Deletion may have committed while private storage was reading.
+  if (!(await owned()).length) throw new ChatError('Image unavailable.', 404)
   if (bytes.length !== row.bytes) throw storageError()
   return { bytes, mime: row.mime }
 }
@@ -140,11 +143,18 @@ export async function prepareImageJob(sql, store, user, chat, action, signal) {
 export async function saveImage(sql, store, user, chat, reply, result, signal) {
   const key = objectKey(user, chat, reply.id)
   try {
+    // Reserve cleanup before uploading so a process restart cannot strand
+    // bytes without a durable key. Release it only with the metadata commit.
+    await sql`INSERT INTO fathom_app.artifact_cleanup VALUES(${key},now()+interval '1 hour')`
     await store('PUT', key, signal, result.bytes, result.mime)
     signal.throwIfAborted()
-    const rows = await sql`INSERT INTO fathom_app.images(user_id,chat_id,id,model_ref,mime,bytes)
+    const rows = await sql`WITH saved AS (
+      INSERT INTO fathom_app.images(user_id,chat_id,id,model_ref,mime,bytes)
       SELECT user_id,id,active_request,${reply.model},${result.mime},${result.bytes.length}
-      FROM fathom_app.conversations WHERE user_id=${user} AND id=${chat} AND active_request=${reply.id} RETURNING id`
+      FROM fathom_app.conversations WHERE user_id=${user} AND id=${chat} AND active_request=${reply.id} FOR UPDATE RETURNING id
+    ), cleared AS (
+      DELETE FROM fathom_app.artifact_cleanup WHERE object_key=${key} AND EXISTS (SELECT FROM saved)
+    ) SELECT id FROM saved`
     if (!rows.length) throw storageError()
     signal.throwIfAborted()
     reply.imageId = reply.id

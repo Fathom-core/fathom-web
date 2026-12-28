@@ -1,4 +1,3 @@
-import { prototype } from './prototype'
 import { useEffect, useRef, useState } from 'react'
 import { Download, Maximize2, X } from 'lucide-react'
 import type { Artifact, Attachment } from './domain'
@@ -11,20 +10,35 @@ import MessageCopy from './MessageCopy'
 // for remote images, styles or frames. Install the CSP before artifact markup is
 // parsed, allowing offline presentation only. A later meta tag cannot relax it.
 const OFFLINE_PREVIEW_POLICY = "default-src 'none'; script-src 'none'; connect-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; frame-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; media-src data:"
-export const offlineHtml = (content: string) => '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + OFFLINE_PREVIEW_POLICY + '"><meta name="referrer" content="no-referrer">' + prototype(content).html
+export const offlineHtml = async (content: string) => '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + OFFLINE_PREVIEW_POLICY + '"><meta name="referrer" content="no-referrer">' + (await import('./prototype')).prototype(content).html
 
-function useOverlayFocus(onClose: () => void) {
+function OfflinePreview({content}:{content:string}) {
+  const [markup,setMarkup]=useState<string>()
+  useEffect(()=>{
+    let live=true
+    offlineHtml(content).then(value=>{if(live)setMarkup(value)},()=>{if(live)setMarkup('')})
+    return ()=>{live=false}
+  },[content])
+  if(markup===undefined)return <p role="status">Loading preview…</p>
+  if(!markup)return <p role="alert">Preview unavailable. Open Source to inspect this file.</p>
+  return <iframe title="Isolated HTML preview" sandbox="" referrerPolicy="no-referrer" srcDoc={markup}/>
+}
+
+export function useOverlayFocus(onClose: () => void, trap=true) {
   const ref = useRef<HTMLElement | null>(null)
   const closeRef = useRef(onClose)
   closeRef.current = onClose
+  const modal=useRef(trap)
+  modal.current=trap
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const root = ref.current
     root?.focus()
     const onKey = (e: KeyboardEvent) => {
+      if (!modal.current && !root?.contains(document.activeElement)) return
       if (e.key === 'Escape') { e.stopPropagation(); closeRef.current(); return }
-      if (e.key !== 'Tab' || !root) return
-      const controls = Array.from(root.querySelectorAll<HTMLElement>('button:not(:disabled),a[href],input:not(:disabled),textarea:not(:disabled),select:not(:disabled)'))
+      if (!modal.current || e.key !== 'Tab' || !root) return
+      const controls = Array.from(root.querySelectorAll<HTMLElement>('button:not(:disabled),a[href],input:not(:disabled),textarea:not(:disabled),select:not(:disabled),iframe,[role=separator]')).filter(el=>!el.hidden && getComputedStyle(el).display!=='none')
       if (!controls.length) { e.preventDefault(); return }
       const first = controls[0], last = controls[controls.length - 1]
       if (e.shiftKey && (document.activeElement === first || document.activeElement === root)) { e.preventDefault(); last.focus() }
@@ -59,7 +73,7 @@ export function ArtifactPanel({ artifact, close, update }: { artifact: Artifact;
   const originalLines = artifact.content.split('\n')
   const selectedLines = content.split('\n')
   const save = () => download(new Blob([content], { type: 'text/plain' }), artifact.title.replace(/[^\w.-]+/g, '-') + (artifact.kind === 'html' ? '.html' : artifact.kind === 'markdown' ? '.md' : '.txt'))
-  return <aside className={'fc-artifact ' + (expanded ? 'expanded' : '')} aria-label="Artifact preview"><header><div><small>WORKSPACE · V{artifact.version}</small><h2>{artifact.title}</h2>{artifact.kind === 'html' && view === 'preview' && !editing && <small>Offline preview · external resources blocked</small>}</div><button aria-label="Close artifact" onClick={close}><X size={20} /></button></header><div className="fc-toolbar"><button className={view === 'preview' ? 'selected' : ''} onClick={() => setView('preview')}>Preview</button><button className={view === 'source' ? 'selected' : ''} onClick={() => setView('source')}>Source</button><select aria-label="Artifact version" value={selectedVersion ?? artifact.version} onChange={e => { setSelectedVersion(Number(e.target.value) === artifact.version ? null : Number(e.target.value)); setEditing(false); setCompare(false) }}><option value={artifact.version}>Version {artifact.version} · current</option>{[...(artifact.revisions || [])].reverse().map(r => <option value={r.version} key={r.version}>Version {r.version}</option>)}</select>{revision && <button onClick={() => { setCompare(!compare); setView('source') }} aria-pressed={compare}>Compare</button>}<span /><MessageCopy text={content} source /><button title="Download" onClick={save}><Download size={16} /></button><button title="Toggle full screen" onClick={() => setExpanded(!expanded)}><Maximize2 size={16} /></button></div><div className="fc-artifact-body">{editing ? <textarea aria-label="Edit artifact source" value={draft} onChange={e => setDraft(e.target.value)} /> : compare && revision ? <div className="fc-version-diff" aria-label="Version comparison"><h3>Version {revision.version} compared with current</h3><pre>{selectedLines.map((line, i) => <div key={'old-' + i} className={line === originalLines[i] ? '' : 'removed'}>{line === originalLines[i] ? '  ' : '− '}{line || ' '}</div>)}{originalLines.map((line, i) => line === selectedLines[i] ? null : <div key={'new-' + i} className="added">+ {line || ' '}</div>)}</pre></div> : view === 'source' ? <pre>{content}</pre> : artifact.kind === 'html' ? <iframe title="Isolated HTML preview" sandbox="" referrerPolicy="no-referrer" srcDoc={offlineHtml(content)} /> : artifact.kind === 'markdown' ? <div className="fc-prose"><ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} components={{
+  return <aside className={'fc-artifact ' + (expanded ? 'expanded' : '')} aria-label="Artifact preview"><header><div><small>WORKSPACE · V{artifact.version}</small><h2>{artifact.title}</h2>{artifact.kind === 'html' && view === 'preview' && !editing && <small>Offline preview · external resources blocked</small>}</div><button aria-label="Close artifact" onClick={close}><X size={20} /></button></header><div className="fc-toolbar"><button className={view === 'preview' ? 'selected' : ''} onClick={() => setView('preview')}>Preview</button><button className={view === 'source' ? 'selected' : ''} onClick={() => setView('source')}>Source</button><select aria-label="Artifact version" value={selectedVersion ?? artifact.version} onChange={e => { setSelectedVersion(Number(e.target.value) === artifact.version ? null : Number(e.target.value)); setEditing(false); setCompare(false) }}><option value={artifact.version}>Version {artifact.version} · current</option>{[...(artifact.revisions || [])].reverse().map(r => <option value={r.version} key={r.version}>Version {r.version}</option>)}</select>{revision && <button onClick={() => { setCompare(!compare); setView('source') }} aria-pressed={compare}>Compare</button>}<span /><MessageCopy text={content} source /><button title="Download" onClick={save}><Download size={16} /></button><button title="Toggle full screen" onClick={() => setExpanded(!expanded)}><Maximize2 size={16} /></button></div><div className="fc-artifact-body">{editing ? <textarea aria-label="Edit artifact source" value={draft} onChange={e => setDraft(e.target.value)} /> : compare && revision ? <div className="fc-version-diff" aria-label="Version comparison"><h3>Version {revision.version} compared with current</h3><pre>{selectedLines.map((line, i) => <div key={'old-' + i} className={line === originalLines[i] ? '' : 'removed'}>{line === originalLines[i] ? '  ' : '− '}{line || ' '}</div>)}{originalLines.map((line, i) => line === selectedLines[i] ? null : <div key={'new-' + i} className="added">+ {line || ' '}</div>)}</pre></div> : view === 'source' ? <pre>{content}</pre> : artifact.kind === 'html' ? <OfflinePreview key={selectedVersion??artifact.version} content={content}/> : artifact.kind === 'markdown' ? <div className="fc-prose"><ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} components={{
       img: ({ alt }) => <span>{alt || 'Image unavailable'}</span>,
       a: ({ href, children }) => <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>,
     }}>{content}</ReactMarkdown></div> : artifact.kind === 'chart' ? <div className="fc-chart">{content.split(',').map((item, i) => <div key={i}><i style={{ height: `${Math.max(5, Math.min(100, Number(item) || 5))}%` }} /><span>{i + 1}</span></div>)}</div> : artifact.kind === 'table' ? <table className="fc-data-table"><tbody>{content.split('\n').map((row, i) => <tr key={i}>{row.split(',').map((cell, j) => i === 0 ? <th key={j}>{cell}</th> : <td key={j}>{cell}</td>)}</tr>)}</tbody></table> : artifact.kind === 'diagram' ? <div className="fc-diagram">{content.split('→').map((step, i) => <div key={i}>{step.trim()}</div>)}</div> : <pre>{content}</pre>}</div><footer><span>Version {selectedVersion ?? artifact.version}</span>{editing ? <><button onClick={() => { setEditing(false); setDraft(content) }}>Cancel</button><button onClick={() => { if (draft !== artifact.content) update({ content: draft, version: artifact.version + 1, revisions: [...(artifact.revisions || []), { version: artifact.version, content: artifact.content, at: Date.now() }] }); setEditing(false); setSelectedVersion(null); setCompare(false); setView('preview') }}>Save version</button></> : <>{revision && <button onClick={() => { update({ content: revision.content, version: artifact.version + 1, revisions: [...(artifact.revisions || []), { version: artifact.version, content: artifact.content, at: Date.now() }] }); setSelectedVersion(null); setCompare(false) }}>Restore as new version</button>}<button onClick={() => { setSelectedVersion(null); setDraft(artifact.content); setEditing(true); setView('source') }}>Edit source</button><button onClick={() => update({ saved: !artifact.saved })}>{artifact.saved ? 'Saved to library' : 'Save to library'}</button></>}</footer></aside>

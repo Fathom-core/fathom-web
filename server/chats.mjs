@@ -353,7 +353,6 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
       const heartbeat = setInterval(() => emit({ ping: true }), 8000)
       try {
         signal.throwIfAborted()
-        signal.throwIfAborted()
         if (input.operation) {
           const result = await render(route, action.text, source, signal)
           signal.throwIfAborted()

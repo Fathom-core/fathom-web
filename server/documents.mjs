@@ -62,9 +62,12 @@ export async function sweepDocuments(sql, storage = imageStore) {
 export async function persistStagedDocument(sql,store,user,id,name,body,chunks,disconnected) {
   if(disconnected()) return false
   try {
+    await sql`INSERT INTO fathom_app.artifact_cleanup VALUES(${key(user,id)},now()+interval '1 hour')`
     await store('PUT',key(user,id),AbortSignal.timeout(30000),body,'application/octet-stream',name)
-    await sql`INSERT INTO fathom_app.documents(user_id,id,name,bytes,chunks)
-      VALUES(${user},${id},${name},${body.length},${JSON.stringify(chunks)}::jsonb)`
+    await sql`WITH saved AS (
+      INSERT INTO fathom_app.documents(user_id,id,name,bytes,chunks)
+      VALUES(${user},${id},${name},${body.length},${JSON.stringify(chunks)}::jsonb) RETURNING id
+    ) DELETE FROM fathom_app.artifact_cleanup WHERE object_key=${key(user,id)} AND EXISTS (SELECT FROM saved)`
   } catch(err) {
     // A network failure can leave a partially accepted PUT or insert.
     // Reclaim this exact unclaimed id and queue the object for retry.
