@@ -34,6 +34,7 @@ export default function ModelCatalogDropdown({models,query,setQuery,activeModel,
         disabled={working || busy || !m.available || (hasImages && m.vision==='no')} onClick={()=>onSelect(m.id)}>
         <span>
           <strong>{m.name}</strong>
+          {m.builtIn ? <small>Direct text model</small> : <>
           <small title={m.provider+' · '+m.category}>{m.providerLabel}</small>
           {m.group && <small>Automatic selection · {m.group.members.length} connected {m.group.members.length === 1 ? 'model' : 'models'}</small>}
           {m.providerId === 'clod' && <small>{m.billing === 'free_allowance' ? 'Free allowance · limits apply; excess may bill' : m.billing === 'metered' ? 'Metered · charges may apply' : 'Pricing unknown · check CLōD'}</small>}
@@ -43,10 +44,11 @@ export default function ModelCatalogDropdown({models,query,setQuery,activeModel,
           {!m.available && <small>{m.capabilities.includes('No inference access') ? 'Check Venice balance or key limit; refresh models' : m.operations.generate || m.operations.edit ? 'Select in Image mode' : m.imageGeneration === 'yes' ? 'Image endpoint unverified' : m.providerId === 'clod' && m.capabilities.some(c => /Output: (video|speech|music|transcription)/.test(c)) ? 'Future media support' : 'Not available in Fathom chat'}</small>}
           {m.available && (m.operations.generate || m.operations.edit) && <small>Select in Image mode</small>}
           {hasImages && m.available && m.vision==='no' && <small>Text only</small>}
+          </>}
         </span>
         {m.id===activeModel && <Check size={16}/>}
       </button>
-      {onFavorite && <button type="button" title={favorites.includes(m.id) ? 'Remove favorite' : 'Favorite model'} aria-label={(favorites.includes(m.id)?'Remove favorite: ':'Favorite model: ')+m.name} aria-pressed={favorites.includes(m.id)} disabled={busy} onClick={()=>onFavorite(m.id,!favorites.includes(m.id))}>{favorites.includes(m.id)?'★':'☆'}</button>}
+      {onFavorite && !m.builtIn && <button type="button" title={favorites.includes(m.id) ? 'Remove favorite' : 'Favorite model'} aria-label={(favorites.includes(m.id)?'Remove favorite: ':'Favorite model: ')+m.name} aria-pressed={favorites.includes(m.id)} disabled={busy} onClick={()=>onFavorite(m.id,!favorites.includes(m.id))}>{favorites.includes(m.id)?'★':'☆'}</button>}
     </div>)}
     {results.length>limit && <button className="fc-option" type="button" onClick={()=>setLimit(value=>value+60)}>Show more models</button>}
     {!models.length && (busy ? <p>Loading models…</p> : <button className="fc-option" onClick={onConnect}>Connect a provider in Settings</button>)}
