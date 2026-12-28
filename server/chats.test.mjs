@@ -802,3 +802,30 @@ it('never deletes an accepted private image when the database read-back is also 
   expect((await call(authA,'/chats/'+id,{revision:stored.revision},'DELETE')).status).toBe(200)
   await vi.waitFor(()=>expect(objects.size).toBe(beforeObjects))
 })
+
+it('does not return a new signed document link after deletion during signing',async()=>{
+  const file=await fetch('http://127.0.0.1:'+server.address().port+'/documents?name=private.md',{
+    method:'POST',headers:{Authorization:'Bearer '+authA,'Content-Type':'application/octet-stream'},body:'# Private fixture',
+  })
+  expect(file.status).toBe(200)
+  const {id}=await file.json()
+  const path='/documents/'+id
+  const entered=Promise.withResolvers(),release=Promise.withResolvers()
+  const signed='https://bucket.test/signed-once'
+  storage.mockImplementationOnce(async(method)=>{
+    expect(method).toBe('SIGN');entered.resolve();await release.promise;return signed
+  })
+  const pending=call(authA,path+'/download')
+  await entered.promise
+  try {
+    expect((await call(authB,path+'/download')).status).toBe(404)
+    expect((await call(authA,path,undefined,'DELETE')).status).toBe(204)
+  }finally{release.resolve()}
+  const result=await pending
+  expect(result.status).toBe(404)
+  expect(await result.text()).not.toContain(signed)
+  const before=storage.mock.calls.length
+  expect((await call(authA,path+'/download')).status).toBe(404)
+  expect(storage.mock.calls.length).toBe(before)
+  await sweepDocuments(database,()=>storage)
+})
