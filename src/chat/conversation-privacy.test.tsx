@@ -28,6 +28,7 @@ async function setup() {
   vi.spyOn(accountModule,'useAccount').mockReturnValue({client,user:{id:'account',name:'Test',email:'test@example.test'},preferences:null})
   const fetcher=vi.fn(async(url:string,options?:RequestInit)=>{
     if(url==='/api/providers')return Response.json({defaultModel:'connected',favoriteModels:[],connections:[{id:'provider',provider:'groq',mask:'••••test',models:[{id:'test',ref:'connected',name:'Test model',capabilities:[]}]}]})
+    if(url==='/api/projects')return Response.json({id:'project',revision:'new'})
     if(url==='/api/chats')return Response.json({chats,webAvailable:true})
     if(options?.method==='PATCH'){
       const target=chats.find(c=>url.endsWith('/'+c.id))

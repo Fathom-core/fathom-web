@@ -37,6 +37,7 @@ async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = f
   const entry = { id: 'm1', version: 'v1', content: 'Front center is private', created: 1 }
   let memory = { enabled: !!withRecall, entries: withRecall ? [entry] : [], revision: 'initial' }
   const noDefault = options.noDefault
+  const projects: object[] = []
   const customCatalog = options.catalog
   const fetcher = vi.fn(async (url: string, options: RequestInit) => {
     if (url === '/api/memory') {
@@ -51,7 +52,17 @@ async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = f
     }
     if (url === '/api/providers') return Response.json(customCatalog ?? { defaultModel: noDefault ? '' : model.ref, favoriteModels: [],
       connections: [{ id: 'provider', provider: 'groq', mask: '••••test', models: [model] }] })
-    if (url === '/api/chats') return Response.json({ chats: chat ? [chat] : [], webAvailable: true })
+    if (url === '/api/projects/new-project') {
+      const body=JSON.parse(String(options.body))
+      projects[0]={...projects[0],...body,revision:'r2'}
+      return Response.json({id:'new-project',revision:'r2'})
+    }
+    if (url === '/api/projects') {
+      const project = {...JSON.parse(String(options.body)),id:'new-project',revision:'r1',instructions:'',files:[],memory:false}
+      projects.push(project)
+      return Response.json(project)
+    }
+    if (url === '/api/chats') return Response.json({ projects, chats: chat ? [chat] : [], webAvailable: true })
     if (url.startsWith('/api/documents/')) return Response.json({chunks:[{label:'Page 1',text:'Verified excerpt'}]})
     if (url.includes('/images/')) return new Response('pixels', { headers: { 'Content-Type': 'image/png' } })
     if (url.includes('/source-icons/')) return Response.json({ icons: { 'example.org':'data:image/png;base64,AAAA' } })
@@ -266,6 +277,21 @@ describe('local chat workspace', () => {
     expect(within(catalog).queryByText('Mystery 9000')).toBeNull()
   })
 
+  it('saves project instructions and memory preference to the account without caching them locally', async () => {
+    const api=await signedInChat()
+    fireEvent.click(screen.getByRole('button',{name:'Create project'}))
+    fireEvent.change(screen.getByLabelText('Name'),{target:{value:'Design'}})
+    fireEvent.click(screen.getByRole('dialog').querySelector('.fc-button')!)
+    fireEvent.change(await screen.findByLabelText('Project instructions'),{target:{value:'Use metric units'}})
+    fireEvent.change(screen.getByLabelText('Project name'),{target:{value:'Engineering'}})
+    fireEvent.click(screen.getByLabelText('Use account memory'))
+    fireEvent.click(screen.getByText('Save changes'))
+    await screen.findByRole('heading',{name:'Engineering'})
+    const write=api.fetcher.mock.calls.find(([url])=>url==='/api/projects/new-project')
+    expect(JSON.parse(String(write![1].body))).toMatchObject({revision:'r1',type:'settings',memory:true,instructions:'Use metric units'})
+    expect(localStorage.getItem('fathom-chat-v1:account:account') || '').not.toContain('Use metric units')
+  })
+
   it('creates a project and associates a new conversation with it', async () => {
     const api = await signedInChat()
     fireEvent.click(screen.getByRole('button', { name: 'Create project' }))
@@ -275,7 +301,8 @@ describe('local chat workspace', () => {
     fireEvent.click(screen.getByRole('button', { name: 'New project chat' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Message Fathom' }), { target: { value: 'First steps' } })
     fireEvent.click(screen.getByTitle('Send'))
-    await waitFor(() => expect(api.current()?.projectId).toBe(loadState().projects[0]?.id))
+    await waitFor(() => expect(api.current()?.projectId).toBe('new-project'))
+    expect(loadState('fathom-chat-v1:account:account').projects).toEqual([])
   })
 
   it('removes ephemeral file URLs and excludes temporary chats from persistence', () => {

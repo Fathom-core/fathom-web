@@ -58,17 +58,19 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
     reading.current = true
     const version = ++sequence.current
     const chats: Conversation[] = []
+    let projects: State['projects'] = []
     try {
       let after = ''
       do {
         const page = await (await api(after ? '?after=' + encodeURIComponent(after) : '')).json()
         if (version !== sequence.current) return
         if (!after) setWebAvailable(page.webAvailable === true)
+        if (!after) projects = page.projects ?? []
         chats.push(...page.chats)
         after = page.after
       } while (after)
       uncertain.current = false
-      setState(s => ({ ...s, conversations: chats }))
+      setState(s => ({ ...s, projects, conversations: chats }))
       setPoll(chats.some(c => c.messages.at(-1)?.state === 'streaming'))
       setProblem('')
     } catch {
@@ -82,11 +84,15 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
     const refresh = () => { if (document.visibilityState === 'visible') void reload() }
     document.addEventListener('visibilitychange', refresh)
     window.addEventListener('online', refresh)
+    window.addEventListener('focus', refresh)
+    const timer = window.setInterval(() => { if (!reading.current && location.pathname.startsWith('/app/projects')) refresh() }, 30000)
     return () => {
       sequence.current++
       task.current?.controller.abort()
       document.removeEventListener('visibilitychange', refresh)
       window.removeEventListener('online', refresh)
+      window.removeEventListener('focus', refresh)
+      clearInterval(timer)
     }
   }, [reload])
   useEffect(() => {
