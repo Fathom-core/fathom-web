@@ -384,7 +384,7 @@ export default function ChatApp() {
           begin(){}, accepted(id){voiceChat.current=id}, rejected(){},
         })
         if (!result || result.state || !result.text) throw Error(result?.error || 'Voice turn interrupted. Check chat history before trying again.')
-        return { text: result.text, privateReply: !!result.memoryRefs?.length }
+        return { text: result.text, privateReply: !!result.memoryRefs?.length, sensitiveReply: !!result.documentSources?.length || !!chat?.projectId || !!newProjectId }
       } finally { signal.removeEventListener('abort',cancel) }
     },
   }

@@ -169,3 +169,13 @@
 .fv-panel[data-native=true][data-phase=listening] .fv-wave i:nth-child(3n){animation-delay:-.3s}
 .fv-panel[data-native=true][data-phase=listening] .fv-wave i:nth-child(4n){animation-delay:-.65s}
 .fv-panel[data-native=true][data-phase=listening] .fv-wave i:nth-child(5n){animation-delay:-.85s}
+
+/* Live conversation captions stay readable and don't push the mic off-screen. */
+.fv-transcript { color:var(--fc-text); font-size:clamp(14px,3.7vw,17px); line-height:1.5; width:min(100%,460px); min-height:48px; max-height:clamp(64px,16dvh,118px); overflow:auto; overflow-wrap:anywhere; padding:8px 4px; }
+.fv-transcript .fv-interim { color:var(--fc-muted); }
+.fv-panel[data-native=true][data-phase=input] .fv-wave i {height:15px;animation:fv-listen 1.05s ease-in-out infinite alternate}
+.fv-panel[data-phase=speaking] .fv-wave i {height:17px;animation:fv-listen .72s ease-in-out infinite alternate}
+.fv-panel[data-phase=speaking] .fv-wave i:nth-child(3n){animation-delay:-.22s}
+.fv-panel[data-phase=speaking] .fv-wave i:nth-child(4n){animation-delay:-.48s}
+.fv-panel[data-motion=reduced] .fv-wave i{animation:none!important}
+@media(prefers-reduced-motion:reduce){.fv-panel .fv-wave i{animation:none!important}}
