@@ -420,7 +420,7 @@ it('keeps general preferences separate from release gates and enforces them on d
   const before=await api(alice)
   expect(before.generalModels.map(m=>[m.name,m.enabled,m.available])).toEqual([
     ['Apollo 1.0',true,false],['Apollo Vision',true,false]])
-  const settings={APOLLO_ENABLED:'true', APOLLO_MODAL_KEY:'wk-test.ws-test', APOLLO_MONTHLY_REQUEST_LIMIT:'1',
+  const settings={APOLLO_ENABLED:'true', APOLLO_MODAL_KEY:'wk-test.ws-test',
     APOLLO_MODERATION_KEY:'sk-restricted-fixture',APOLLO_VISION_PUBLIC:'true',
     CF_WORKERS_AI_ACCOUNT_ID:'a'.repeat(32), CF_WORKERS_AI_TOKEN:randomUUID(), FATHOM_IMAGE_PILOT_DAILY_LIMIT:'1'}
   for (const [name,value] of Object.entries(settings)) vi.stubEnv(name,value)
@@ -450,13 +450,9 @@ it('keeps general preferences separate from release gates and enforces them on d
   const a=await routeModel(sql,alice,image.ref,'generate'), b=await routeModel(sql,bob,image.ref,'generate')
   expect((await Promise.all([a.claimImage(),b.claimImage()])).sort()).toEqual([false,true])
   await toggle('apollo',true)
-  const lease=await (await routeModel(sql,bob,text.ref)).acquire()
-  expect(lease.status).toBe('ok')
-  lease.release()
-  expect((await (await routeModel(sql,alice,text.ref)).acquire()).status).toBe('quota')
-  expect((await api(bob)).sharedModels).toBeUndefined()
-  expect((await api(alice)).generalModels.every(m=>m.enabled&&!m.available)).toBe(true)
-  await api(alice,{action:'default',model:text.ref},422)
+  expect((await api(bob)).sharedModels).toEqual([text])
+  expect((await api(alice)).generalModels.map(model=>[model.enabled,model.available])).toEqual([[true,true],[true,false]])
+  await api(alice,{action:'default',model:text.ref})
   await api(alice,{action:'general-model',id:'unknown',enabled:true},422)
 })
 

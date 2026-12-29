@@ -232,7 +232,7 @@ export function ApiKeysUsageSettings({engine}: {engine: Engine}) {
             onChange={e=>void run({action:'general-model',id:item.id,enabled:e.target.checked})}/>
         </label>)}
         {unavailable.length>0 && <p className="fu-note">Currently unavailable · {unavailable.join(' and ')}. Your preferences remain saved.</p>}
-        {engine.sharedModels?.length ? <p className="fu-note">Shared limits apply. Public Apollo requests and results are checked by OpenAI for safety.</p> : null}
+        {engine.sharedModels?.some(model=>model.provider==='fathom_image_pilot') ? <p className="fu-note">Apollo Vision has a shared allowance. Public image requests and results are checked by OpenAI for safety.</p> : null}
         {engine.error && <p role="status">Could not update models. Check the connection details below.</p>}
       </section>}
       <section className="fc-settings-group fc-providers fu-default">
