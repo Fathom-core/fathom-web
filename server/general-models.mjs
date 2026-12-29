@@ -5,12 +5,7 @@ import { fluxModel, fluxConfig } from './flux-pilot.mjs'
 // enter the model picker. A legacy account opt-out applies to new entries too.
 export const generalModels = [
   { id:'apollo', provider:'fathom_apollo', model:apolloModel, description:'General-purpose text assistant.',
-    configured: () => !!apolloConfig(),
-    remaining: async sql => {
-      const [row]=await sql`SELECT requests FROM fathom_app.apollo_monthly_usage
-        WHERE month=date_trunc('month',now() AT TIME ZONE 'UTC')::date`
-      return (row?.requests ?? 0) < apolloConfig().limit
-    } },
+    configured: () => !!apolloConfig() },
   { id:'vision', provider:'fathom_image_pilot', model:fluxModel(), description:'AI image generation with FLUX.1 Schnell.',
     configured: user => !!fluxConfig(user),
     remaining: async (sql,user) => {
@@ -28,7 +23,7 @@ export function generalEnabled(registry, id) {
 export async function unavailableModels(sql,user,images) {
   const blocked = new Set()
   await Promise.all(generalModels.map(async item=>{
-    if (!item.configured(user)) return
+    if (!item.remaining || !item.configured(user)) return
     try {
       if ((item.id==='vision' && !images) || !await item.remaining(sql,user)) blocked.add(item.id)
     } catch { blocked.add(item.id) }

@@ -124,14 +124,12 @@ Apply migrations as the schema owner before deploying the API. Check existing ta
 
 The daily table contains aggregate metadata only, including for temporary chat. It has no credentials, keys, message content or conversation IDs. Account deletion cascades. The API limits visibility to 90 days. Older rows stay until account deletion unless the operator applies a separate retention policy.
 
-#### Public release gates
+#### Built-in models
 
-Apollo 1.0 is the default for signed-in accounts with no saved selection when configured and within quota. Explicit user defaults and opt-outs are respected. Apollo Vision remains independently controlled.
+Apollo 1.0 is available to signed-in accounts with a dedicated server-side `APOLLO_MODAL_KEY` for the fixed Modal endpoint. It is the default when the account has no saved selection. Explicit model preferences and opt-outs are respected. Set `APOLLO_ENABLED=false` to disable the text route.
 
-1. In an isolated staging environment, check migration grants, signed accounts, opt-out, direct route denial, quotas and token reporting. Test restricted credentials, timeouts, policy rejections, cancellation, private R2 and provider responses with authorized benign requests. Confirm zero paid overage and no downstream fallback. Never use a personal key for these routes.
-2. Disclose the processors and confirm privacy approval. Public Apollo text uses a fixed Modal route and checks bounded context and buffered responses through OpenAI moderation. Public Vision uses Cloudflare FLUX.1 Schnell and checks the prompt and generated image before storage. Both require a separate, restricted server-only `APOLLO_MODERATION_KEY`. Missing or invalid checks block delivery.
-3. Text requires a dedicated `APOLLO_MODAL_KEY` proxy credential, a verified endpoint matching `server/apollo.mjs`, and `APOLLO_MONTHLY_REQUEST_LIMIT` from 1 to 10,000. Confirm the Modal spend cap and single GPU container. The local concurrency lease assumes a single Render instance. A complete configuration enables all accounts without a verification flag. Set `APOLLO_ENABLED=false` to disable the route. Remove credentials from any environment where inference should stay off.
-4. Vision requires the server-only Workers AI account ID and scoped token in [IMAGES.md](IMAGES.md). Verify the free plan, remaining capacity, image safety and storage. Set `FATHOM_IMAGE_PILOT_DAILY_LIMIT` from 1 to 10 globally. Keep the private pilot off outside an approved private test. Only after review set `APOLLO_VISION_PUBLIC_VERIFIED` and, after approval, `APOLLO_VISION_PUBLIC` to true.
-5. The database reserves capacity before public moderation or inference. Failures and cancellations can consume reservations. Quotas are global UTC counters. Exhausted or unreadable quotas hide the route on catalog reload. To stop new shared requests disable both public switches and the private pilot switch on all instances. Keep the additive tables for rollback.
+Apollo 1.0 sends its text context to Modal and streams the response. Fathom limits concurrent requests to one on its single backend instance. Modal plan limits and spending settings apply separately. The text route does not use the legacy monthly usage counter. Keep the additive database tables for rollback.
+
+Public Apollo Vision uses Cloudflare FLUX.1 Schnell and checks the prompt and generated image before storage using the restricted server-side `APOLLO_MODERATION_KEY`. Configure the Workers AI account ID, scoped token, and daily quota as described in [IMAGES.md](IMAGES.md). Verify free plan capacity, image safety, cancellation, and private storage before setting the public Vision switches. The image quota is reserved before inference.
 
 Local evidence uses mocked providers and disposable PGlite. Run `npm test`, `npx tsc -b --force` and `npm run build`. Screenshots in `.github/qa/usage` show synthetic fixture activity and simulated route availability exclusively for visual testing.

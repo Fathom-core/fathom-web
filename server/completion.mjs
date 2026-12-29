@@ -55,9 +55,7 @@ export async function routeModel(sql, user, ref, operation, options) {
     return {provider:'custom', base:config.endpoint, model:apolloModel, apollo:true,
       instructions:row?.instructions || '', resources:resourcePermissions(row?.tool_preferences),
       webPermissions:{search:false,read:false}, credential:()=>config.key,
-      recordUsage:meter('fathom','modal',apolloModel.name),
-      acquire:signal=>acquireApollo(sql,config.limit,signal),
-      moderate:(content,signal)=>moderateApollo(config.moderationKey,content,signal)}
+      recordUsage:meter('fathom','modal',apolloModel.name) }
   }
   if (ref === fluxRef) {
     const config = generalEnabled(row?.registry,'vision') && fluxConfig(user)
@@ -251,41 +249,13 @@ async function* events(response) {
 export async function* complete(route, context, signal, send = post) {
   if (!route.apollo) return yield* completeInternal(route, context, signal, send)
   if (context.messages.some(message => message.images?.length)) throw new ChatError('Apollo is text only.')
-  async function check(content) {
-    let allowed
-    try { allowed = await route.moderate(content, signal) }
-    catch { signal?.throwIfAborted(); throw new ChatError('Apollo safety check unavailable. Try again later.', 503) }
-    signal?.throwIfAborted()
-    if (allowed !== true) throw new ChatError('Apollo could not complete this request. Try a different, safe question.')
-  }
-  const lease = await route.acquire(signal)
-  if (lease.status !== 'ok') throw new ChatError(lease.status === 'busy'
-    ? 'Apollo is busy. Try again in a moment.'
-    : 'Apollo’s shared monthly allowance is exhausted. Try another connected model.', 429)
+  const release = acquireApollo(signal)
+  if (!release) throw new ChatError('Apollo is busy. Try again in a moment.', 429)
   try {
-    // Reserve shared capacity first so rejected or stalled moderation cannot
-    // create an unbounded second public endpoint.
-    await check(JSON.stringify({ preferences: route.instructions || '', messages: context.messages }))
-    const pending = []
-    let text = '', bytes = 0, reviewed = 0, checks = 0
-    for await (const piece of completeInternal(route, context, signal, send)) {
-      bytes += Buffer.byteLength(typeof piece === 'string' ? piece : JSON.stringify(piece))
-      if (bytes > 65536) throw new ChatError('Apollo response exceeded the safe delivery limit.')
-      pending.push(piece)
-      if (typeof piece === 'string') text += piece
-      // Review the cumulative prefix, never just the latest fragment.
-      // Bound additional checks and keep the ordinary chat path unchanged.
-      if (route.voice && checks < 4 && text.length-reviewed >= (checks ? 160 : 1) &&
-          /[.!?。！？](?:\s|$)/u.test(text.slice(reviewed))) {
-        await check(text)
-        reviewed=text.length
-        checks++
-        for (const chunk of pending.splice(0)) { signal.throwIfAborted(); yield chunk }
-      }
-    }
-    if (text.slice(reviewed).trim()) await check(text)
-    for (const piece of pending) { signal?.throwIfAborted(); yield piece }
-  } finally { lease.release() }
+    yield* completeInternal(route, context, signal, send)
+  } finally {
+    release()
+  }
 }
 
 async function* completeInternal(route, context, signal, send) {
