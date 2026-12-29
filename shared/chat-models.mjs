@@ -162,7 +162,7 @@ export function chooseDefault(models, preferred, favorites = []) {
 // whether a third-party gateway implements the native tool-call protocol.
 export function toolSupport(model, provider) {
   const caps = capsOf(model)
-  if (!canChat(model, provider) || caps.includes('no tools')) return 'no'
+  if (!canChat(model, provider) || (caps.includes('no tools') || caps.includes('no native tools'))) return 'no'
   if (caps.some(c => /^(tools|tool use|tool[_ -]calling|function[_ -]calling|functioncalling)$/.test(c))) return 'yes'
   if ((provider === 'gemini' && geminiChat(model)) || (provider === 'openai' && gptChat(model)) ||
       (provider === 'groq' && (gptOss(model) || llamaText(model) || llamaVision(model)))) return 'yes'
