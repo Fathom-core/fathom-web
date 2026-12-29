@@ -1,3 +1,4 @@
+import { planApolloWeb } from './apollo-web.mjs'
 import { artifactRequest, planArtifact, publish } from './artifacts.mjs'
 import { decode } from './artifact-formats.mjs'
 import { invokedSkill } from '../shared/skill-command.mjs'
@@ -327,7 +328,7 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
       // A direct public request authorizes retrieval only on this turn. An
       // ordinary chat keeps project/files/recall; native tools are available
       // automatically only when no private context will be supplied.
-      const explicit=!!input.web || !!(input.webAuto && !hasPrivate && !input.operation && ((permissions.search&&directSearch&&!!searchEndpoint())||(permissions.read&&directRead)))
+      const explicit=!route.apollo && (!!input.web || !!(input.webAuto && !hasPrivate && !input.operation && ((permissions.search&&directSearch&&!!searchEndpoint())||(permissions.read&&directRead))))
       if(explicit){
         if(input.operation||hasPrivate)throw new ChatError('Use a separate text chat without private files or skills for public web search.')
         if((directSearch&&!permissions.search)||(directRead&&!permissions.read)||(!permissions.search&&!permissions.read))throw new ChatError('Web tools are disabled in Settings.')
@@ -343,13 +344,27 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
       if(!input.operation && route.resources?.documentAnalysis !== false)await ground(sql,user,chat,input,route,reply)
       ensureActive()
       if(!input.operation&&!explicit&&route.resources?.memoryRecall!==false&&(!project||project.memory))route.memories=await recall(sql,user,prompt.text)
-      const canAuto=automaticWebAllowed(prompt.text)&&!input.operation&&input.webAuto&&!explicit&&!hasPrivate&&!project&&!route.documentContext&&!route.memories?.length&&toolSupport(route.model,route.provider)!=='no'
-      if(explicit||canAuto){
+      const apolloLookup=route.apollo && !input.operation && !input.artifact && !hasPrivate &&
+        !project && !route.documentContext && !route.memories?.length && planApolloWeb(prompt.text)
+      const apolloToolEnabled = apolloLookup &&
+        (apolloLookup.name === 'web_search' ? permissions.search : permissions.read)
+      const apolloToolConfigured = apolloLookup && (apolloLookup.name === 'read_page' || !!searchEndpoint())
+      const permittedApolloLookup = apolloToolEnabled && apolloToolConfigured &&
+        (apolloLookup.explicit || input.webAuto !== false)
+      const canAuto=!route.apollo && automaticWebAllowed(prompt.text)&&!input.operation&&input.webAuto&&!explicit&&!hasPrivate&&!project&&!route.documentContext&&!route.memories?.length&&toolSupport(route.model,route.provider)!=='no'
+      if (apolloLookup?.explicit && !apolloToolEnabled)
+        throw new ChatError(apolloLookup.name === 'read_page'
+          ? 'Webpage reading is disabled in Tools & resources.'
+          : 'Web search is disabled in Tools & resources.', 403)
+      if (apolloLookup?.explicit && !apolloToolConfigured)
+        throw new ChatError('Web search is not configured on this server.')
+      if(explicit||canAuto||permittedApolloLookup){
         route.webPermissions={search:permissions.search&&!!searchEndpoint(),read:permissions.read}
         if(!route.webPermissions.search&&!route.webPermissions.read) {
           if(explicit)throw new ChatError('Web access is not configured on this server.')
         }else{
-          route.webAuto=!!canAuto
+          route.webAuto=!!canAuto || !!(permittedApolloLookup && !apolloLookup.explicit)
+          if (permittedApolloLookup) route.webLookup=apolloLookup
           const tools=webFactory(prompt.text)
           let claimed=false
           route.web={async *execute(call,signal,secret){

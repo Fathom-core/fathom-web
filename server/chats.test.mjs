@@ -19,6 +19,7 @@ import { createWeb, webAllowance } from './web.mjs'
 import sharp from 'sharp'
 import { chatRouter } from './chats.mjs'
 import { complete, contextFor } from './completion.mjs'
+import { apolloModel } from './apollo.mjs'
 import { fluxRef } from './flux-pilot.mjs'
 import { visionSupport } from '../shared/chat-models.mjs'
 
@@ -134,7 +135,13 @@ beforeAll(async () => {
   app.use('/chats', chatRouter(sql, (route, context, signal) => complete(route, context, signal, send),
     prompt => createWeb(prompt, {
       resolve: async () => ({ address: '8.8.8.8', family: 4 }),
-      read: async () => ({ body: JSON.stringify({ results: [{ title: 'Weather', url: 'https://weather.example.org/', content: 'private transient snippet' }] }) }),
+      tavily: async () => {
+        if (mode==='search-failure') throw new Error('Mock lookup failed')
+        return {body:JSON.stringify({results:[{title:'Official release',url:'https://release.example.org/',content:'A new version shipped Tuesday.'}]})}
+      },
+      read: async url => url.hostname==='release.example.org'
+        ? {type:'text/plain',body:'Published release notes for the Tuesday update.'}
+        : ({ body: JSON.stringify({ results: [{ title: 'Weather', url: 'https://weather.example.org/', content: 'private transient snippet' }] }) }),
     }), iconsFor, () => storage, render))
   server = app.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -1421,6 +1428,86 @@ it('checks public image input and output before storage, counts only delivered g
   } finally {
     mock.mockRestore()
     for(const [key,val] of Object.entries(old)){if(val===undefined)delete process.env[key];else process.env[key]=val}
+  }
+})
+
+
+it('grounds Apollo search and page requests with one plain chat call, honoring independent settings and privacy', async()=>{
+  const {rows:[row]} = await db.query('SELECT preferences FROM fathom_app.user_preferences WHERE user_id=$1',[alice])
+  const settings = prefs => db.query('UPDATE fathom_app.user_preferences SET preferences=$1 WHERE user_id=$2',[{...row.preferences,...prefs},alice])
+  const env = Object.fromEntries(['APOLLO_ENABLED','APOLLO_MODAL_KEY','TAVILY_API_KEY'].map(k=>[k,process.env[k]]))
+  vi.stubEnv('APOLLO_ENABLED','true')
+  vi.stubEnv('APOLLO_MODAL_KEY','wk-example.ws-fixture')
+  vi.stubEnv('TAVILY_API_KEY','tvly-example-fixture-key')
+  const aliceTurn = text => events(authA,randomUUID(),{...input(),model:apolloModel.ref,webAuto:true,action:{type:'send',text}})
+  const activity = frames => frames.filter(frame=>frame.web)
+  const newCalls = () => send.mock.calls.length
+  try {
+    mode='ok'
+    await settings({webSearch:true,webRead:true,memoryRecall:false})
+    await db.query('DELETE FROM fathom_app.web_usage WHERE user_id=$1',[alice])
+    const first = newCalls()
+    const explicit = await aliceTurn('Search online for the Aurora language release')
+    expect(activity(explicit).map(f=>f.web.activity[0].status)).toEqual(['running','done'])
+    expect(explicit.at(-1).reply.citations).toEqual([{title:'Official release',url:'https://release.example.org/'}])
+    expect(newCalls()).toBe(first+1)
+    const wire=send.mock.lastCall[2]
+    expect(wire).not.toHaveProperty('tools')
+    expect(wire.messages.at(-1).content).toContain('A new version shipped Tuesday.')
+    expect(wire.messages.at(-1).content).toContain('"source":1')
+    expect((await history(authB)).some(chat=>chat.id===explicit[0].chat.id)).toBe(false)
+
+    const page=await aliceTurn('Summarize https://release.example.org/')
+    expect(activity(page).at(-1).web).toMatchObject({
+      activity:[{name:'read_page',status:'done'}],citations:[{url:'https://release.example.org/'}],
+    })
+    expect(send.mock.lastCall[2].messages.at(-1).content).toContain('Published release notes')
+
+    for (const prompt of ['What version of Python was released this week?', 'What is RFC 9110?'])
+      expect(activity(await aliceTurn(prompt))).toHaveLength(2)
+
+    for (const prompt of ['Explain CSS flexbox','Find the latest price for my uploaded receipt','What are the latest results for that one?'])
+      expect(activity(await aliceTurn(prompt))).toHaveLength(0)
+
+    await settings({webSearch:false,webRead:true,memoryRecall:false})
+    const disabled = text => call(authA,'/chats/'+randomUUID()+'/turn',{
+      ...input(),model:apolloModel.ref,web:true,webAuto:true,action:{type:'send',text},
+    })
+    const off = await disabled('Search online for the Aurora language release')
+    expect(off.status).toBe(403)
+    expect((await off.json()).error).toContain('Web search is disabled')
+    expect(activity(await aliceTurn('What version of Python was released this week?'))).toHaveLength(0)
+    expect(activity(await aliceTurn('Summarize https://release.example.org/'))).toHaveLength(2)
+    await settings({webSearch:true,webRead:false,memoryRecall:false})
+    const readOff=await disabled('Summarize https://release.example.org/')
+    expect(readOff.status).toBe(403)
+    expect((await readOff.json()).error).toContain('Webpage reading is disabled')
+
+    mode='denied'
+    const beforeDenial=newCalls()
+    const denied = await aliceTurn('Search online for the Aurora language release')
+    expect(activity(denied).at(-1).web.citations).toHaveLength(1)
+    expect(denied.at(-1).reply).toMatchObject({state:'error',error:expect.stringContaining('denied')})
+    expect(newCalls()).toBe(beforeDenial+1)
+
+    mode='search-failure'
+    const before=newCalls()
+    const failed = await aliceTurn('Search online for the Aurora language release')
+    expect(activity(failed).at(-1).web).toMatchObject({activity:[{status:'failed'}],citations:[]})
+    expect(failed.at(-1).reply.text).toMatch(/couldn’t retrieve usable search results/)
+    expect(newCalls()).toBe(before)
+
+    const temporary = await call(authA,'/chats/temporary/turn',{
+      requestId:randomUUID(),model:apolloModel.ref,reasoning:'Balanced',text:'Search online for the Aurora release',history:[],
+    })
+    expect(temporary.status).toBe(200)
+    expect(await temporary.text()).not.toContain('web_search')
+    expect(send.mock.lastCall[2]).not.toHaveProperty('tools')
+  } finally {
+    mode='ok'
+    for (const [key,value] of Object.entries(env)) vi.stubEnv(key,value)
+    await settings({})
+    await db.query('DELETE FROM fathom_app.web_usage WHERE user_id=$1',[alice])
   }
 })
 

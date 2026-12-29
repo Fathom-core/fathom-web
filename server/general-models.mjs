@@ -1,4 +1,4 @@
-import { apolloModel, apolloConfig } from './apollo.mjs'
+import { apolloModel, apolloCatalogModel, apolloConfig } from './apollo.mjs'
 import { fluxModel, fluxConfig } from './flux-pilot.mjs'
 
 // Preferences can be set before rollout. Only configured, authorized routes
@@ -37,7 +37,7 @@ export function generalCatalog(user, registry, blocked = new Set()) {
     const enabled = generalEnabled(registry, id)
     const available = !blocked.has(id) && configured(user)
     settings.push({id, name:model.name, description, enabled, available})
-    if (enabled && available) sharedModels.push({...model, provider})
+    if (enabled && available) sharedModels.push({...(id==='apollo' ? apolloCatalogModel() : model), provider})
   }
   return {settings, sharedModels}
 }
