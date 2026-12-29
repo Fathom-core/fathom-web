@@ -4,6 +4,7 @@ import type { ChangeEvent, RefObject } from 'react'
 import { AudioLines, Camera, Check, ChevronDown, FileText, Image, Mic, MicOff, PhoneOff, Plus, Volume2, VolumeX, X } from 'lucide-react'
 import type { ModelOption } from './Providers'
 import type { Attachment } from './domain'
+import { supportsRecognitionTrack } from './speech'
 import VoiceCamera from './VoiceCamera'
 import { voiceAttachmentSource } from './voice-attachments'
 import type { VoiceContext, VoiceTransport, VoiceTurn } from './voice-transport'
@@ -73,14 +74,13 @@ export default function VoiceMode({ models, close, context, selectModel, favorit
   const mic = useVoiceMicrophone()
   const [nativeEnabled,setNativeEnabled] = useState(false)
   const [nativeStarted,setNativeStarted] = useState(false)
-  const micState = nativeRecognition ? nativeEnabled ? 'live' : nativeStarted ? 'muted' : 'idle' : mic.state
+  const micState = nativeRecognition && mic.state!=='requesting' ? nativeEnabled ? 'live' : nativeStarted ? 'muted' : 'idle' : mic.state
   const heard = useRef(false)
   const voice = useVoiceConnection(transport, mic.stream.current, online, context, onTurn, nativeRecognition && nativeEnabled, nativeRecognition && nativeStarted)
   useEffect(()=>{ if(caption.current)caption.current.scrollTop=caption.current.scrollHeight },[voice.transcript])
   useEffect(()=>{
     voice.working.current?.setSpeakerMuted?.(speakerMuted)
   },[speakerMuted,voice.phase])
-  useEffect(()=>{ voice.working.current?.speechActivity?.(mic.speaking) },[mic.speaking])
   useEffect(()=>{
     if (!transport || voice.phase!=='listening' || !mic.speaking) return
     // The meter holds speech for 350ms. Wait another 650ms after it drops.
@@ -157,6 +157,7 @@ export default function VoiceMode({ models, close, context, selectModel, favorit
   }
   const toggleMic = async () => {
     if (nativeRecognition) {
+      if (!nativeStarted && supportsRecognitionTrack()) await mic.start()
       if (voice.phase==='error') { setNativeEnabled(true); voice.retry(); return }
       setNativeStarted(true);setNativeEnabled(v=>!v);return
     }
@@ -186,10 +187,10 @@ export default function VoiceMode({ models, close, context, selectModel, favorit
     transcribing:'Transcribing…', input: 'You’re speaking', muted: 'Microphone muted', processing: 'Fathom is thinking',
     speaking: 'Fathom is speaking', 'playback-blocked':'Audio ready to play', error: micState === 'error' ? 'Microphone unavailable' : 'Voice paused',
   }[mode]
-  const detail = mic.error || voice.error || (voice.phase==='playback-blocked' ? 'Tap Enable playback. The generated audio is ready; this does not request it again.' : !online
+  const detail = (!nativeRecognition && mic.error) || voice.error || (voice.phase==='playback-blocked' ? 'Tap Enable playback. The generated audio is ready; this does not request it again.' : !online
     ? 'You’re offline. Local controls and attachments still work.'
     : !transport ? 'AI voice isn’t connected. Audio stays on this device.' : micState==='idle' ? 'Tap the mic to start. Speech is sent automatically. Selected providers may charge. Browser speech may use online services.' :
-      context.attachments.length ? 'Draft attachments stay in the composer. Only speech is sent.' : '')
+      voice.phase==='speaking' ? 'Tap Interrupt response to speak again.' : context.attachments.length ? 'Draft attachments stay in the composer. Only speech is sent.' : '')
   const micLabel = { idle: 'Enable microphone', requesting: 'Waiting for microphone', live: 'Mute microphone', muted: 'Unmute microphone', error: 'Retry microphone' }[micState]
 
   return <div className="fc-overlay fv-overlay">

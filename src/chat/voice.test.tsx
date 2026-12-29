@@ -450,6 +450,11 @@ it('keeps obvious speaker echo out of the interruption transcript',async()=>{
   expect(discardPlaybackEcho('we can build a website today',spoken)).toBe('')
   expect(discardPlaybackEcho('Here is the answer, actually hold on',spoken)).toBe('actually hold on')
   expect(discardPlaybackEcho('Wait what about mobile?',spoken)).toBe('Wait what about mobile?')
+  expect(discardPlaybackEcho('we can bill a website today',spoken)).toBe('')
+  expect(discardPlaybackEcho('we can build website today',spoken)).toBe('')
+  expect(discardPlaybackEcho('website today',spoken)).toBe('')
+  expect(discardPlaybackEcho('first dancer','First answer.')).toBe('first dancer')
+  expect(discardPlaybackEcho('good knight','Good night.')).toBe('')
 })
 
 it('shows a live transcript without a Finish turn control',async()=>{
@@ -469,38 +474,45 @@ it('shows a live transcript without a Finish turn control',async()=>{
 
 it('interrupts native playback for novel speech without losing the beginning of the next turn',async()=>{
   const {pipeline}=await import('./speech')
+  vi.spyOn(navigator,'userAgent','get').mockReturnValue('Mozilla/5.0 Chrome/140.0.0.0')
+  const mic = Object.assign(track(),{getSettings:()=>({echoCancellation:true})})
   const recs:any[]=[]
   vi.stubGlobal('SpeechRecognition',class {
-    start(){recs.push(this)} stop(){this.onend()} abort(){}
+    start(audioTrack?:MediaStreamTrack){recs.push(this);this.audioTrack=audioTrack}
+    audioTrack?:MediaStreamTrack; stop(){this.onend()} abort(){}
     onend=()=>{}; onresult=(_e:unknown)=>{}
   })
   const utterances:any[]=[]
-  const synth={getVoices:()=>[],speak:vi.fn(u=>utterances.push(u)),cancel:vi.fn(),resume:vi.fn(),pause:vi.fn()}
+  const synth={getVoices:()=>[],speak:vi.fn(u=>{utterances.push(u);u.onstart()}),cancel:vi.fn(),resume:vi.fn(),pause:vi.fn()}
   vi.stubGlobal('speechSynthesis',synth)
   vi.stubGlobal('SpeechSynthesisUtterance',class {constructor(public text:string){}})
   const ask=vi.fn(async(_text:string)=>({text:'Here is the first answer.',privateReply:false}))
   const event=vi.fn()
   const transport=pipeline(()=>({settings:initialState().settings,client:null,ask,validate:()=>{}}))
-  const connection=await transport.connect({context,microphone:null,signal:new AbortController().signal,getFile:()=>undefined,onEvent:event})
+  const connection=await transport.connect({context,microphone:stream(mic),signal:new AbortController().signal,getFile:()=>undefined,onEvent:event})
   const emit=(r:any,text:string,isFinal:boolean)=>r.onresult({results:[Object.assign([{transcript:text}],{isFinal})]})
   connection.setMicrophoneEnabled(true)
   emit(recs[0],'First question',true)
   await waitFor(()=>expect(utterances.length).toBe(1),{timeout:2500})
   expect(recs).toHaveLength(2)
+  expect(recs[1].audioTrack).toBe(mic)
   const canceled=synth.cancel.mock.calls.length
   emit(recs[1],'Here is the first answer',true)
   expect(ask).toHaveBeenCalledTimes(1)
   expect(synth.cancel.mock.calls).toHaveLength(canceled)
+  emit(recs[1],'Here is a first answer',true)
   emit(recs[1],'Wait another question',false)
-  expect(synth.cancel.mock.calls.length).toBeGreaterThan(canceled)
-  expect(event).toHaveBeenCalledWith({type:'transcript',final:'',interim:'Wait another question'})
+  expect(synth.cancel.mock.calls).toHaveLength(canceled)
+  expect(ask).toHaveBeenCalledOnce()
   emit(recs[1],'Wait another question',true)
+  expect(synth.cancel.mock.calls.length).toBeGreaterThan(canceled)
+  expect(event).toHaveBeenCalledWith({type:'transcript',final:'Wait another question',interim:''})
   await waitFor(()=>expect(ask).toHaveBeenCalledTimes(2),{timeout:2500})
   expect(ask.mock.calls[1][0]).toBe('Wait another question')
   connection.close()
 })
 
-it('interrupts provider speech from local voice activity before sending another STT request',async()=>{
+it('uses manual interrupt for provider STT and ignores loud playback activity',async()=>{
   const {pipeline}=await import('./speech')
   const records:any[]=[]
   vi.stubGlobal('MediaRecorder',class {
@@ -512,7 +524,7 @@ it('interrupts provider speech from local voice activity before sending another 
   const fetcher=vi.fn(async()=>new Response(JSON.stringify({text:'User utterance'}),{headers:{'content-type':'application/json'}}))
   vi.stubGlobal('fetch',fetcher)
   const utterances:any[]=[]
-  const synth={getVoices:()=>[],speak:vi.fn(u=>utterances.push(u)),cancel:vi.fn(),resume:vi.fn(),pause:vi.fn()}
+  const synth={getVoices:()=>[],speak:vi.fn(u=>{utterances.push(u);u.onstart()}),cancel:vi.fn(),resume:vi.fn(),pause:vi.fn()}
   vi.stubGlobal('speechSynthesis',synth)
   vi.stubGlobal('SpeechSynthesisUtterance',class {constructor(public text:string){}})
   const ask=vi.fn(async(_text:string)=>({text:'A spoken answer.',privateReply:false}))
@@ -526,8 +538,12 @@ it('interrupts provider speech from local voice activity before sending another 
   expect(fetcher).toHaveBeenCalledTimes(1)
   const canceled=synth.cancel.mock.calls.length
   connection.speechActivity?.(true)
+  expect(synth.cancel.mock.calls).toHaveLength(canceled)
+  expect(records).toHaveLength(1)
+  connection.interrupt()
   expect(synth.cancel.mock.calls.length).toBeGreaterThan(canceled)
-  expect(records).toHaveLength(2)
+  expect(records).toHaveLength(1)
+  await waitFor(()=>expect(records).toHaveLength(2))
   expect(fetcher).toHaveBeenCalledTimes(1)
   connection.finishInput?.()
   await waitFor(()=>expect(ask).toHaveBeenCalledTimes(2))
