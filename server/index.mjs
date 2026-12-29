@@ -1,3 +1,4 @@
+import { webRoute } from '../shared/web-routes.mjs';
 import { apolloConfig } from './apollo.mjs'
 import { artifactRouter, sweepArtifacts } from './artifacts.mjs'
 import { resourceKeys } from '../shared/tool-permissions.mjs'
@@ -142,8 +143,11 @@ app.patch('/api/account/resource-settings', requireAccount, async (req,res) => {
 });
 app.use('/api', (_req, res) => res.status(404).json({ error: 'API route not found.' }));
 app.use(express.static(resolve('dist'), { index: false }));
-app.get(/^(?:\/|\/login\/?|\/signup\/?|\/app(?:\/.*)?|\/cloud(?:\/.*)?)$/, (_req, res) => res.sendFile(resolve('dist/index.html')));
-app.use((_req, res) => res.sendStatus(404));
+app.get(webRoute, (_req, res) => res.sendFile(resolve('dist/index.html')));
+app.use((req, res) => {
+  if ((req.method === 'GET' || req.method === 'HEAD') && req.accepts('html')) return res.status(404).sendFile(resolve('dist/404.html'));
+  return res.sendStatus(404);
+});
 app.use((err, _req, res, _next) => {
   if (err.status === 400 || err.status === 413) return res.status(err.status).json({ error: 'Invalid request.' });
   console.error('Request failed:', err.code || err.name);
