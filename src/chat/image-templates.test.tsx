@@ -5,6 +5,8 @@ import ChatApp from './ChatApp'
 import { ImagesPage } from './ExplorePages'
 import { imageTemplates } from './image-templates'
 import type { Conversation } from './domain'
+import * as account from './account'
+import { fixtureClient } from './account-fixture'
 
 beforeEach(() => {
   history.replaceState(null, '', '/app/explore/images')
@@ -78,4 +80,58 @@ it('keeps generated image history separate from the gallery', () => {
   fireEvent.click(screen.getByRole('button',{name:/Your images/}))
   expect(screen.getByText('Generated subject')).toBeTruthy()
   expect(screen.queryByRole('button',{name:'Use Space graphic novel template'})).toBeNull()
+})
+
+
+it('loads generated images across conversations even before chat history hydrates; supports download, pagination and reopening chat', async () => {
+  vi.spyOn(account,'useAccount').mockReturnValue({client:fixtureClient('gallery-owner'),user:{id:'gallery-owner',name:'Tester',email:'test@example.test'},preferences:null})
+  const fetcher=vi.fn(async(url: string) => {
+    if(url.startsWith('/api/chats/images')) return Response.json(url.includes('?before=') ?
+      {images:[{id:'older',chat:'project-chat',prompt:'Older artwork',created:1}],before:null} :
+      {images:[{id:'latest',chat:'archived-chat',prompt:'Latest artwork',created:2}],before:'next'})
+    return new Response(new Blob(['image data'], {type:'image/png'}),{headers:{'Content-Type':'image/png'}})
+  })
+  vi.stubGlobal('fetch',fetcher)
+  const open=vi.fn()
+  render(<ImagesPage chats={[]} startChat={vi.fn()} openChat={open}/>)
+  fireEvent.click(screen.getByRole('button',{name:'Your images'}))
+  await screen.findByText('Latest artwork')
+  await screen.findByRole('img',{name:'Latest artwork'})
+  expect(screen.getByRole('link',{name:'Download'}).getAttribute('download')).toBe('fathom-latest.png')
+  fireEvent.click(screen.getByRole('button',{name:'Open chat'}))
+  expect(open).toHaveBeenCalledWith('archived-chat')
+  fireEvent.click(screen.getByRole('button',{name:'Show more'}))
+  await screen.findByText('Older artwork')
+  expect(screen.getByText('Latest artwork')).toBeTruthy()
+  expect(fetcher.mock.calls.some(([url])=>url==='/api/chats/images?before=next')).toBe(true)
+})
+
+it('shows gallery loading failures instead of misleading empty history, and retries', async () => {
+  vi.spyOn(account,'useAccount').mockReturnValue({client:fixtureClient('gallery-owner'),user:{id:'gallery-owner',name:'Tester',email:'test@example.test'},preferences:null})
+  const fetcher=vi.fn().mockResolvedValueOnce(new Response('',{status:503})).mockResolvedValueOnce(Response.json({images:[],before:null}))
+  vi.stubGlobal('fetch',fetcher)
+  render(<ImagesPage chats={[]} startChat={vi.fn()}/>)
+  fireEvent.click(screen.getByRole('button',{name:'Your images'}))
+  await screen.findByRole('alert')
+  expect(screen.queryByText('No generated images yet')).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'Retry'}))
+  await screen.findByText('No generated images yet')
+})
+
+it('refreshes the gallery when a generation saves while it is open', async () => {
+  vi.spyOn(account,'useAccount').mockReturnValue({client:fixtureClient('gallery-owner'),user:{id:'gallery-owner',name:'Tester',email:'test@example.test'},preferences:null})
+  let saved=false
+  vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+    if(url==='/api/chats/images') return Response.json({images:saved?[{id:'new-image',chat:'chat',prompt:'New artwork',created:3}]:[],before:null})
+    return new Response(new Blob(['image data'],{type:'image/png'}))
+  }))
+  const startChat=vi.fn()
+  const {rerender}=render(<ImagesPage chats={[]} startChat={startChat}/>)
+  fireEvent.click(screen.getByRole('button',{name:'Your images'}))
+  await screen.findByText('No generated images yet')
+  saved=true
+  const chats:Conversation[]=[{id:'chat',title:'Artwork',updated:3,revision:'r',model:'paint',reasoning:'Fast',tools:[],messages:[{id:'reply',role:'assistant',text:'',imageId:'new-image',at:3}]}]
+  rerender(<ImagesPage chats={chats} startChat={startChat}/>)
+  await screen.findByText('New artwork')
+  expect(screen.queryByText('No generated images yet')).toBeNull()
 })

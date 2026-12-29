@@ -1423,3 +1423,47 @@ it('checks public image input and output before storage, counts only delivered g
     for(const [key,val] of Object.entries(old)){if(val===undefined)delete process.env[key];else process.env[key]=val}
   }
 })
+
+it('lists every saved generated image independently of chat history, with stable pagination and account isolation', async () => {
+  const owner = alice, chat = randomUUID(), otherChat = randomUUID(), privateChat = randomUUID()
+  const ids = Array.from({length:14},()=>randomUUID())
+  const privateId = randomUUID()
+  const stamp = '2022-01-01T00:00:00.123456Z'
+  const add = async (user, chatId, imageIds, temporary=false) => {
+    const messages = imageIds.flatMap((imageId,index)=>[
+      {id:randomUUID(),role:'user',text:'Gallery prompt '+index},
+      {id:imageId,role:'assistant',imageId,text:''},
+    ])
+    await db.query('INSERT INTO fathom_app.conversations(user_id,id,document,revision) VALUES ($1,$2,$3,$4)',[user,chatId,JSON.stringify({id:chatId,messages,archived:true,temporary}),randomUUID()])
+    for(const id of imageIds) await db.query('INSERT INTO fathom_app.images(user_id,chat_id,id,model_ref,mime,bytes,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)',[user,chatId,id,model,'image/png',1,stamp])
+  }
+  try {
+    await add(owner,chat,ids)
+    await add(bob,otherChat,[randomUUID()])
+    await add(owner,privateChat,[privateId],true)
+    const orphan=randomUUID()
+    await db.query('INSERT INTO fathom_app.images(user_id,chat_id,id,model_ref,mime,bytes,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)',[owner,chat,orphan,model,'image/png',1,stamp])
+    expect((await call('invalid','/chats/images')).status).toBe(401)
+    expect((await call(authA,'/chats/images?before=bogus')).status).toBe(400)
+    const gathered=[]
+    let cursor=null
+    do {
+      const response=await call(secondDevice,'/chats/images'+(cursor?'?before='+encodeURIComponent(cursor):''))
+      expect(response.status).toBe(200)
+      expect(response.headers.get('cache-control')).toContain('no-store')
+      const page=await response.json()
+      expect(page.images.length).toBeLessThanOrEqual(12)
+      gathered.push(...page.images)
+      cursor=page.before
+    } while(cursor)
+    expect(gathered.filter(i=>i.chat===chat).map(i=>i.id).sort()).toEqual(ids.sort())
+    expect(gathered.find(i=>i.chat===chat)).toMatchObject({prompt:expect.stringMatching(/^Gallery prompt /),created:1640995200123})
+    expect(gathered.some(i=>i.id===orphan||i.id===privateId||i.chat===otherChat)).toBe(false)
+    const bobPage=await (await call(authB,'/chats/images')).json()
+    expect(bobPage.images.some(i=>i.chat===chat)).toBe(false)
+    await db.query('DELETE FROM fathom_app.conversations WHERE user_id=$1 AND id=$2',[owner,chat])
+    expect((await (await call(authA,'/chats/images')).json()).images.some(i=>i.chat===chat)).toBe(false)
+  } finally {
+    await db.query('DELETE FROM fathom_app.conversations WHERE id IN ($1,$2,$3)',[chat,otherChat,privateChat])
+  }
+})

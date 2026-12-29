@@ -159,6 +159,36 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
     const chats = rows.map(row => row.document)
     res.json({ chats, projects: after ? undefined : await projectsFor(sql,user), webAvailable: !!searchEndpoint(), after: rows.length === 50 || Number(rows[0]?.total) > rows.length ? chats.at(-1).id : null })
   })
+  // Gallery metadata is independent of transcript hydration. Include only
+  // images still referenced by a saved reply, never pending/orphaned objects.
+  router.get('/images', async (req, res) => {
+    const cursor = read(req.query.before, z.string().max(110).optional())
+    const [stamp, chatId, imageId, extra] = cursor?.split('|') ?? []
+    if (cursor !== undefined && (!z.iso.datetime().safeParse(stamp).success ||
+        !uuid.safeParse(chatId).success || !uuid.safeParse(imageId).success || extra !== undefined))
+      throw new ChatError('Invalid image gallery cursor.', 400)
+    const rows = await sql`SELECT i.id, i.chat_id AS chat, COALESCE(left(g.prompt, 1000), '') AS prompt,
+        floor(extract(epoch FROM i.created_at)*1000)::float8 AS created,
+        to_char(i.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS stamp
+      FROM fathom_app.images i JOIN fathom_app.conversations c ON c.user_id=i.user_id AND c.id=i.chat_id
+      JOIN LATERAL (
+        SELECT c.document->'messages'->((m.pos-2)::int)->>'text' AS prompt
+        FROM jsonb_array_elements(c.document->'messages') WITH ORDINALITY AS m(message,pos)
+        WHERE m.message->>'imageId'=i.id::text AND m.message->>'role'='assistant'
+        LIMIT 1
+      ) g ON true
+      WHERE i.user_id=${req.accountId}
+        AND (c.document->>'temporary') IS DISTINCT FROM 'true'
+        AND (${stamp ?? null}::timestamptz IS NULL OR
+             (i.created_at,i.chat_id,i.id) < (${stamp ?? null}::timestamptz,${chatId ?? null}::uuid,${imageId ?? null}::uuid))
+      ORDER BY i.created_at DESC,i.chat_id DESC,i.id DESC LIMIT 13`
+    const page = rows.slice(0,12)
+    const last = page.at(-1)
+    res.set('Cache-Control','private, no-store').json({
+      images: page.map(({stamp, ...image}) => image),
+      before: rows.length > 12 ? [last.stamp,last.chat,last.id].join('|') : null,
+    })
+  })
   router.post('/temporary/turn', temporaryChatHandler(sql, generate))
   router.param('id', (_req, _res, next, value) => {
     next(uuid.safeParse(value).success ? undefined : new ChatError('Invalid chat ID.', 400))
