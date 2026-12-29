@@ -580,7 +580,7 @@ it.each(['gemini', 'groq'])('requires native system instructions even when %s re
   else expect(body.messages[0]).toEqual({ role: 'system', content: protocol })
 })
 
-it('reserves image turns once, scopes private files and edits to a chat, preserves text selection and cleans up', async () => {
+it('reserves image turns once, scopes private files and edits to a chat, persists selected image model and cleans up', async () => {
   const catalog = await (await call(authA, '/providers')).json()
   const creator = catalog.connections[0].models[1].ref
   const id = randomUUID(), path = '/chats/' + id
@@ -593,7 +593,7 @@ it('reserves image turns once, scopes private files and edits to a chat, preserv
   expect((await call(authA, path + '/turn', job)).status).toBe(503)
   expect(render).not.toHaveBeenCalled()
   const frames = await events(authA, id, job)
-  expect(frames[0].chat.model).toBe(other)
+  expect(frames[0].chat.model).toBe(creator)
   expect(frames.at(-1).reply.imageId).toBe(job.requestId)
   expect((await call(authA, path + '/turn', job)).status).toBe(409)
   expect(render).toHaveBeenCalledTimes(1)

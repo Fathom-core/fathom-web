@@ -81,10 +81,8 @@ function prepare(chat, input) {
     chat.messages.push({ id: randomUUID(), role: 'user', text: action.text, ...(retained.length ? {documents:retained} : {}), ...(attachments?.length ? { attachments } : {}), branch, at: Date.now() })
   }
   chat.updated = Date.now()
-  if (input.operation) {
-    chat.model ??= ''
-    chat.messages.at(-1).imageOperation = input.operation
-  } else chat.model = model
+  chat.model = model
+  if (input.operation) chat.messages.at(-1).imageOperation = input.operation
   chat.revision = randomUUID()
   const reply = { id: requestId, role: 'assistant', model, text: '', at: chat.updated, state: 'streaming' }
   if (input.operation) reply.imageOperation = input.operation

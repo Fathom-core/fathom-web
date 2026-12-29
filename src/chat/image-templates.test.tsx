@@ -46,7 +46,7 @@ it('displays 24 distinct template cards with editable detailed prompts and categ
   expect(screen.getByText('No generated images yet')).toBeTruthy()
 })
 
-it('stages a real photo and custom prompt in the dedicated image composer', async () => {
+it('stages a real photo and custom prompt in the normal composer prefilled from image template', async () => {
   render(<ChatApp />)
   fireEvent.click(screen.getByRole('button', {name:'Use Rainy city crossing template'}))
   const dialog = screen.getByRole('dialog')
@@ -55,8 +55,8 @@ it('stages a real photo and custom prompt in the dedicated image composer', asyn
   await waitFor(() => expect(location.pathname).toBe('/app/create-image'))
   expect((screen.getByLabelText('Message Fathom') as HTMLTextAreaElement).value).toBe('Make this photo a rainy city scene')
   expect(screen.getByText('reference.jpg')).toBeTruthy()
-  expect(screen.getByRole('button',{name:'Image'}).getAttribute('aria-pressed')).toBe('true')
-  expect(screen.getByLabelText('Image model')).toBeTruthy()
+  expect(screen.queryByRole('button',{name:'Image'})).toBeNull()
+  expect(screen.getByRole('button',{name:'Choose model'})).toBeTruthy()
   expect(localStorage.getItem('fathom-chat-v1:draft:/app')).toBeNull()
 })
 

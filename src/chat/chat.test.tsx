@@ -154,8 +154,8 @@ describe('local chat workspace', () => {
       fireEvent.change(input,{target:{value}})
       fireEvent.keyDown(input,{key:'Enter'})
     }
-    fireEvent.click(screen.getByRole('button',{name:'Artifact'}))
-    sendText('Draft a proposal')
+    expect(screen.queryByRole('button',{name:'Artifact'})).toBeNull()
+    sendText('Create an artifact for a proposal')
     fireEvent.click(await screen.findByLabelText('Preview Proposal'))
     const panel=within(screen.getByLabelText('Artifact canvas'))
     expect(await panel.findByRole('heading',{name:'Heading'})).toBeTruthy()
@@ -488,10 +488,7 @@ describe('artifact revisions', () => {
 
 it('automatically uses web, receives activity and renders a clickable source', async () => {
   const { fetcher } = await signedInChat(true)
-  fireEvent.click(screen.getByRole('button', { name: 'Tools' }))
-  expect(screen.queryByRole('checkbox')).toBeNull()
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Close/ }))
-  expect(screen.getByRole('button', { name: 'Tools' }).textContent).toContain('Web available')
+  expect(screen.queryByRole('button', { name: 'Tools' })).toBeNull()
   fireEvent.change(screen.getByLabelText('Message Fathom'), { target: { value: 'Check online for the next eclipse' } })
   fireEvent.click(screen.getByTitle('Send'))
   expect(await screen.findByText(/Search · lunar eclipse/)).toBeTruthy()
@@ -507,7 +504,7 @@ it('automatically uses web, receives activity and renders a clickable source', a
   fireEvent.click(within(panel).getByRole('button', { name: 'Close sources' }))
   expect(screen.queryByRole('dialog', { name: 'Sources' })).toBeNull()
   expect(screen.queryByRole('link', { name: '[9]' })).toBeNull()
-  expect(screen.getByRole('button', { name: 'Tools' }).textContent).toContain('Web available')
+  expect(screen.queryByRole('button', { name: 'Tools' })).toBeNull()
   expect(JSON.parse(String(fetcher.mock.calls.find(([path]) => path.endsWith('/turn'))?.[1].body)).web).toBe(true)
   fireEvent.click(screen.getByTitle('Stop response'))
   await screen.findByText('Stopped')
@@ -519,12 +516,12 @@ it('marks models with explicit negative capability metadata as unavailable for w
       { id: 'a', name: 'Test model', capabilities: ['No tools'], ref: 'ref' },
     ] }], favoriteModels: [], defaultModel: 'ref',
   } })
-  fireEvent.click(screen.getByRole('button', { name: 'Tools' }))
-  expect(screen.getByText(/backend retrieval/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Choose model' }))
+  expect(screen.getByText('Native tools · No')).toBeTruthy()
   expect(screen.queryByRole('checkbox')).toBeNull()
 })
 
-it('explains unavailable EvoMap image routes inside Image mode without enabling requests', async () => {
+it('explains unavailable EvoMap image routes in the normal dropdown without enabling requests', async () => {
   const { fetcher } = await signedInChat(false, undefined, false, { catalog: {
     defaultModel: 'connected', favoriteModels: [], connections: [{
       id: 'evo', provider: 'evomap_gateway', mask: '••••test', models: [
@@ -533,18 +530,13 @@ it('explains unavailable EvoMap image routes inside Image mode without enabling 
       ],
     }],
   } })
-  fireEvent.click(screen.getByRole('button', { name: 'Image' }))
-  const select = screen.getByLabelText('Image model') as HTMLSelectElement
-  const unavailable = within(select).getByRole('option', {name: /Other Image Model.*Image API route unverified/}) as HTMLOptionElement
+  fireEvent.click(screen.getByRole('button', { name: 'Choose model' }))
+  const unavailable = screen.getByRole('button', {name:/Other Image Model, EvoMap/}) as HTMLButtonElement
   expect(unavailable.disabled).toBe(true)
-  expect(select.value).toBe('')
-  expect(screen.getByText(/Image models were discovered, but their API routes are not verified/)).toBeTruthy()
-  // Even a manipulated selection cannot schedule a provider request.
-  fireEvent.change(select, {target: { value: 'unverified' }})
-  fireEvent.change(screen.getByLabelText('Message Fathom'), {target: { value: 'A blue sky' }})
-  fireEvent.click(screen.getByTitle('Send'))
-  expect(screen.getByText(/Discovered image models have no verified image API route/)).toBeTruthy()
+  expect(screen.getByText('Image endpoint unverified')).toBeTruthy()
+  fireEvent.click(unavailable)
   expect(fetcher.mock.calls.some(([url]) => url.endsWith('/turn'))).toBe(false)
+
 })
 
 it('selects the EvoMap Gemini image model for generation without using the text chat model', async () => {
@@ -556,11 +548,10 @@ it('selects the EvoMap Gemini image model for generation without using the text 
       ],
     }],
   } })
-  fireEvent.click(screen.getByRole('button', { name: 'Image' }))
-  const select = screen.getByLabelText('Image model') as HTMLSelectElement
-  const option = within(select).getByRole('option', {name:/Gemini 3.1 Flash Image/}) as HTMLOptionElement
+  fireEvent.click(screen.getByRole('button', { name: 'Choose model' }))
+  const option = screen.getByRole('button', {name:/Gemini 3.1 Flash Image, EvoMap/}) as HTMLButtonElement
   expect(option.disabled).toBe(false)
-  fireEvent.change(select,{target:{value:'evo-image'}})
+  fireEvent.click(option)
   fireEvent.change(screen.getByLabelText('Message Fathom'),{target:{value:'A golden apple'}})
   fireEvent.click(screen.getByTitle('Send'))
   await screen.findByRole('link',{name:'Download'})
@@ -577,12 +568,12 @@ it('uses an explicitly selected image model for creation and editing, then retur
       ] },
     ],
   } })
-  const toggle = () => fireEvent.click(screen.getByRole('button', { name: 'Image' }))
-  toggle()
-  const select = screen.getByLabelText('Image model') as HTMLSelectElement
-  expect(select.value).toBe('')
-  expect(select.options.length).toBe(2)
-  fireEvent.change(select, { target: { value: 'paint' } })
+  const choose = (name:RegExp) => {
+    fireEvent.click(screen.getByRole('button', {name:'Choose model'}))
+    fireEvent.click(screen.getByRole('button',{name}))
+  }
+  expect(screen.queryByRole('button',{name:'Image'})).toBeNull()
+  choose(/Painter, OpenAI/)
   const submit = (value: string) => {
     fireEvent.change(screen.getByLabelText('Message Fathom'), { target: { value } })
     fireEvent.click(screen.getByTitle('Send'))
@@ -596,7 +587,7 @@ it('uses an explicitly selected image model for creation and editing, then retur
   submit('Add a boat')
   await waitFor(() => expect(turns()[1]?.action.referenceId).toBe(turns()[0].requestId))
   await screen.findByText('Edit image')
-  toggle()
+  choose(/Test model, OpenAI/)
   expect(screen.getByText('Test model')).toBeTruthy()
   expect(fetcher.mock.calls.some(([url, opts]) => url === '/api/providers' && opts.method === 'POST')).toBe(false)
 })
@@ -622,8 +613,9 @@ it('opens a template as an editable image prompt and sends only after choosing a
   await waitFor(() => expect((screen.getByLabelText('Message Fathom') as HTMLTextAreaElement).value).toBe('A custom illustrated astronaut'))
   expect(location.pathname).toBe('/app/create-image')
   expect(fetcher.mock.calls.filter(([url]) => url.endsWith('/turn'))).toHaveLength(0)
-  expect(screen.getByRole('button', { name: 'Image' }).getAttribute('aria-pressed')).toBe('true')
-  fireEvent.change(screen.getByLabelText('Image model'), { target: { value: 'paint' } })
+  expect(screen.queryByRole('button', {name:'Image'})).toBeNull()
+  fireEvent.click(screen.getByRole('button', {name:'Choose model'}))
+  fireEvent.click(screen.getByRole('button', {name:/Painter, OpenAI/}))
   fireEvent.click(screen.getByTitle('Send'))
   await screen.findByRole('link', { name: 'Download' })
   const turns = fetcher.mock.calls.filter(([url]) => url.endsWith('/turn')).map(([, opts]) => JSON.parse(String(opts.body)))
@@ -1001,7 +993,7 @@ it('replaces response feedback and local-note icons with an exact text download'
 it('automatically searches an explicitly public online lookup without opening Tools',async()=>{
   const {fetcher}=await signedInChat(false,undefined,false,{catalog:{connections:[{id:'c',provider:'custom',mask:'••••test',models:[{id:'a',name:'Test model',capabilities:['No tools'],ref:'ref'}]}],favoriteModels:[],defaultModel:'ref'}})
   fireEvent.change(screen.getByLabelText('Message Fathom'),{target:{value:'Check online for the next lunar eclipse'}})
-  expect(screen.getByRole('button',{name:'Tools'}).textContent).toContain('Web available')
+  expect(screen.queryByRole('button',{name:'Tools'})).toBeNull()
   fireEvent.click(screen.getByTitle('Send'))
   await screen.findByText(/Search · lunar eclipse/)
   const turn=fetcher.mock.calls.find(([url])=>url.endsWith('/turn'))
@@ -1130,4 +1122,45 @@ it('keeps mobile Enter as a newline and preserves the sent multiline text', asyn
   const message='First line\nSecond line\n\nFourth line'
   expect(current()?.messages[0].text).toBe(message)
   expect(document.querySelector('.fc-message.user .fc-message-content p')?.textContent).toBe(message)
+})
+
+it('selects a Google image model directly and sends generation without a second tool toggle', async () => {
+  const {fetcher} = await signedInChat(false, undefined, false, {catalog:{
+    defaultModel:'chat', favoriteModels:[], connections:[{id:'g',provider:'gemini',mask:'••••test',models:[
+      {id:'gemini-3-flash',ref:'chat',name:'Test model',capabilities:['generateContent']},
+      {id:'gemini-3.1-flash-image',ref:'nano',name:'Nano Banana',capabilities:['generateContent']},
+    ]}]
+  }})
+  fireEvent.click(screen.getByRole('button',{name:'Choose model'}))
+  const image=screen.getByRole('button',{name:/Nano Banana,/}) as HTMLButtonElement
+  expect(image.disabled).toBe(false)
+  fireEvent.click(image)
+  expect(screen.getByRole('button',{name:'Choose model'}).textContent).toContain('Nano Banana')
+  fireEvent.change(screen.getByLabelText('Message Fathom'),{target:{value:'Generate an image of a golden apple'}})
+  fireEvent.click(screen.getByTitle('Send'))
+  await screen.findByRole('link',{name:'Download'})
+  const turns=fetcher.mock.calls.filter(([url])=>url.endsWith('/turn')).map(([,opts])=>JSON.parse(String(opts.body)))
+  expect(turns).toHaveLength(1)
+  expect(turns[0]).toMatchObject({model:'nano',action:{type:'image',text:'Generate an image of a golden apple'}})
+  expect(screen.getByRole('button',{name:'Choose model'}).textContent).toContain('Nano Banana')
+})
+
+it('respects the account-wide image-generation setting in the unified selector', async () => {
+  const {fetcher} = await signedInChat(false, undefined, false, {catalog:{
+    defaultModel:'chat', favoriteModels:[], connections:[{id:'g',provider:'gemini',mask:'••••test',models:[
+      {id:'gemini-3-flash',ref:'chat',name:'Test model',capabilities:['generateContent']},
+      {id:'gemini-3.1-flash-image',ref:'nano',name:'Nano Banana',capabilities:['generateContent']},
+    ]}]
+  }})
+  fireEvent.click(screen.getByRole('button',{name:'Open profile and settings'}))
+  fireEvent.click(screen.getByRole('link',{name:/Tools & resources/}))
+  const toggle=screen.getByLabelText('Image generation & editing') as HTMLInputElement
+  expect(toggle.checked).toBe(true)
+  fireEvent.click(toggle)
+  await waitFor(()=>expect(toggle.checked).toBe(false))
+  fireEvent.click(screen.getByRole('button',{name:'New chat'}))
+  fireEvent.click(screen.getByRole('button',{name:'Choose model'}))
+  expect((screen.getByRole('button',{name:/Nano Banana,/}) as HTMLButtonElement).disabled).toBe(true)
+  expect(screen.getByText('Disabled in Tools & resources')).toBeTruthy()
+  expect(fetcher.mock.calls.filter(([url])=>url.endsWith('/turn'))).toHaveLength(0)
 })

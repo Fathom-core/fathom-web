@@ -1,6 +1,6 @@
 # Phase 5 · Images in chat
 
-In Settings, connect a provider or refresh its models. In a signed-in chat choose **Image**, select a model and enter a prompt. Attach one image for an edit or use **Edit image** on an earlier result in that chat. **Download** saves the original result. Explore → Images shows saved results. Turn Image off to resume text chat, vision analysis or Web. The image choice lasts for the current app session and does not change the chat default.
+In Settings, connect a provider or refresh its models. Image generation & editing is on by default in Tools & resources and may be disabled account-wide. In a signed-in chat select a verified image model from the normal model dropdown and send a prompt. Attach one image for an edit or use **Edit image** on an earlier result in that chat. **Download** saves the original result. Explore → Images shows saved results and templates, which use the same model dropdown. Switch to a text model to resume text chat, analysis or web search. The selected model is saved with the conversation, not as a global default. Temporary chats do not store image-generation results.
 
 ## Server setup
 
@@ -28,7 +28,7 @@ The server checks the metadata table and bucket HEAD before provider submission.
 
 ## Troubleshooting discovered but unavailable image models
 
-Image capability metadata describes a model, not an API transport. Unverified routes remain under **Unavailable image models**. Reconnect the same provider in Settings → API keys & usage to refresh its catalog. For EvoMap, the documented API Management gateway is distinct from TokenHub; only the listed Gemini image family uses the chat-completions generation adapter. A real response is needed to verify the exact output format; do not silently retry or route to other providers.
+Image capability metadata describes a model, not an API transport. Unverified routes remain disabled in the ordinary model dropdown. Reconnect the same provider in Settings → API keys & usage to refresh its catalog. For EvoMap, the documented API Management gateway is distinct from TokenHub; only the listed Gemini image family uses the chat-completions generation adapter. A real response is needed to verify the exact output format; do not silently retry or route to other providers.
 
 ## Data and verification
 
