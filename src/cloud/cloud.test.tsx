@@ -26,18 +26,39 @@ it('creates a local workspace and saves a file for the isolated preview', () => 
   expect(screen.getByTitle('Local site preview').getAttribute('srcdoc')).toContain('Edited')
 })
 
-it('never presents terminal text or a repository URL as executed or connected', () => {
+it('requires GitHub connection instead of accepting pasted repository URLs', () => {
   render(<CloudApp />)
   fireEvent.click(screen.getByRole('button', { name: /create workspace/i }))
-  fireEvent.click(screen.getByRole('button', { name: /connect a repository/i }))
-  fireEvent.change(screen.getByPlaceholderText('My next idea'), { target: { value: 'Repo preview' } })
-  fireEvent.change(screen.getByPlaceholderText('https://github.com/owner/repo'), { target: { value: 'https://github.com/acme/site' } })
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /create workspace/i }))
+  fireEvent.click(screen.getByRole('button', { name: /github repository/i }))
+  expect(screen.queryByPlaceholderText('https://github.com/owner/repo')).toBeNull()
+  const dialog = screen.getByRole('dialog')
+  expect(within(dialog).getByRole('button', { name: 'Connect GitHub' }).hasAttribute('disabled')).toBe(true)
+  expect(within(dialog).getByRole('button', { name: /import repository/i }).hasAttribute('disabled')).toBe(true)
+  expect(within(dialog).getByText(/authorization is not configured/i)).toBeTruthy()
+  fireEvent.click(within(dialog).getByRole('button', { name: /start from scratch/i }))
+  fireEvent.change(screen.getByPlaceholderText('My next idea'), { target: { value: 'Local preview' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: /create workspace/i }))
   fireEvent.click(screen.getByRole('button', { name: /terminal/i }))
   fireEvent.change(screen.getByRole('textbox', { name: /terminal command preview/i }), { target: { value: 'npm test' } })
   fireEvent.submit(screen.getByRole('textbox', { name: /terminal command preview/i }).closest('form')!)
   expect(screen.getByText(/command not executed/i)).toBeTruthy()
-  expect(screen.getAllByText(/not connected/i).length).toBeGreaterThan(0)
+})
+
+it('shows a connected account repository list, allows searching and selection without a URL', () => {
+  render(<CloudApp github={{status: 'connected', login: 'example', repositories: [
+    {id: 1, fullName: 'example/site', defaultBranch: 'main', private: false},
+    {id: 2, fullName: 'team/internal', defaultBranch: 'develop', private: true}
+  ]}} />)
+  fireEvent.click(screen.getByRole('button', { name: /select repository/i }))
+  expect(screen.getByRole('button', { name: /example\/site/i })).toBeTruthy()
+  fireEvent.change(screen.getByRole('textbox', { name: 'Search repositories' }), {target:{value:'internal'}})
+  expect(screen.queryByRole('button', { name: /example\/site/i })).toBeNull()
+  const repo = screen.getByRole('button', { name: /team\/internal/i })
+  fireEvent.click(repo)
+  expect(repo.getAttribute('aria-pressed')).toBe('true')
+  expect(screen.getByText(/Selected team\/internal/i)).toBeTruthy()
+  expect(screen.getByRole('button', {name:'Import repository'}).hasAttribute('disabled')).toBe(true)
+  expect(localStorage.getItem('fathom-cloud-preview-v1')).not.toContain('team/internal')
 })
 
 it('adds a preview annotation to the central conversation', () => {
@@ -79,16 +100,16 @@ it('filters the workspace list and opens the repository setup directly', () => {
   fireEvent.change(screen.getByRole('textbox', { name: 'Search workspaces' }), { target: { value: 'not-found' } })
   expect(screen.getByText('No matching workspaces')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
-  expect(screen.getByRole('button', { name: /First light.*Local/i })).toBeTruthy()
+  expect(screen.getByRole('button', { name: /First light.*A space to make something new/i })).toBeTruthy()
   fireEvent.change(screen.getByRole('combobox', { name: 'Filter workspaces' }), { target: { value: 'github' } })
   expect(screen.getByText('No matching workspaces')).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: /repository/i }))
-  expect(screen.getByPlaceholderText('https://github.com/owner/repo')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Connect GitHub' }))
+  expect(screen.getByRole('region', {name:'GitHub repository picker'})).toBeTruthy()
 })
 
 it('keeps workspace drafts separate and expands the inspector without losing the conversation', () => {
   render(<CloudApp />)
-  fireEvent.click(screen.getByRole('button', { name: /First light.*Local/i }))
+  fireEvent.click(screen.getByRole('button', { name: /First light.*A space to make something new/i }))
   const firstUrl = location.pathname
   fireEvent.change(screen.getByRole('textbox', { name: 'Ask Fathom agent' }), { target: { value: 'Draft for first workspace' } })
   fireEvent.click(screen.getByRole('button', { name: 'Toggle Code panel' }))
