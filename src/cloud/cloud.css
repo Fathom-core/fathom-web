@@ -179,3 +179,8 @@
 .cw-workbar-menu-anchor .cw-card-menu{top:36px;right:0;min-width:205px}
 .cw-workbar-menu-trigger[aria-expanded=true]{background:#ffffff12;color:var(--cw-text)}
 @media(max-width:760px){.cw-workbar-right .cw-workbar-menu-trigger{display:grid;width:28px;height:30px}.cw-workbar-left .cw-branch{display:none}.cw-crumb{max-width:24vw}}
+
+/* Share the chat attachment sheet and its mobile bottom-sheet layout. */
+.cw-composer-wrap .fc-attach-dialog header h2{margin:0;line-height:1.3}
+.cw-composer-wrap .fc-attach-dialog header button{display:grid;place-items:center;min-width:34px;min-height:34px;border-radius:7px}
+.cw-composer-wrap .fc-attach-dialog header button:hover{background:var(--cw-raised)}

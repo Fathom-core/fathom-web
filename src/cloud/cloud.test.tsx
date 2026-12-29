@@ -3,7 +3,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import CloudApp from './CloudApp'
 
-beforeEach(() => { localStorage.clear(); history.replaceState({}, '', '/cloud') })
+beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', '') }
+  HTMLDialogElement.prototype.close = function () { this.removeAttribute('open') }
+  localStorage.clear(); history.replaceState({}, '', '/cloud')
+})
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 it('creates a local workspace and saves a file for the isolated preview', () => {
@@ -231,4 +235,40 @@ it('uses the same menu from the workbar and preserves the active workspace', () 
   expect(screen.getByRole('dialog').textContent).toContain('First light')
   fireEvent.click(screen.getByRole('button',{name:'Done'}))
   expect(location.pathname).toBe('/cloud/workspaces/welcome')
+})
+
+it('opens the same Camera, Photos and Files attachment sheet before choosing a picker', () => {
+  render(<CloudApp />)
+  fireEvent.click(screen.getByRole('button', {name:/^First light$/}))
+  const trigger = screen.getByRole('button', {name:'Add files'})
+  const files = screen.getByLabelText('Attach files') as HTMLInputElement
+  const photos = screen.getByLabelText('Select photos') as HTMLInputElement
+  const camera = screen.getByLabelText('Take photo') as HTMLInputElement
+  const fileClick = vi.spyOn(files, 'click').mockImplementation(()=>{})
+  const photoClick = vi.spyOn(photos, 'click').mockImplementation(()=>{})
+  const cameraClick = vi.spyOn(camera, 'click').mockImplementation(()=>{})
+  fireEvent.click(trigger)
+  expect(fileClick).not.toHaveBeenCalled()
+  const sheet = screen.getByRole('dialog', {name:'Add to workspace'})
+  expect(within(sheet).getByRole('button', {name:'Camera'})).toBeTruthy()
+  expect(within(sheet).getByRole('button', {name:'Photos'})).toBeTruthy()
+  expect(within(sheet).getByRole('button', {name:'Files'})).toBeTruthy()
+  fireEvent.click(within(sheet).getByRole('button', {name:'Files'}))
+  expect(fileClick).toHaveBeenCalledTimes(1)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  fireEvent.click(trigger)
+  fireEvent.click(screen.getByRole('button', {name:'Photos'}))
+  expect(photoClick).toHaveBeenCalledTimes(1)
+  expect(photos.accept).toBe('image/*')
+  fireEvent.change(photos, {target:{files:[new File(['photo'],'reference.png',{type:'image/png'})]}})
+  expect(screen.getByText('reference.png')).toBeTruthy()
+  fireEvent.click(trigger)
+  fireEvent.click(screen.getByRole('button', {name:'Camera'}))
+  expect(cameraClick).toHaveBeenCalledTimes(1)
+  expect(camera.getAttribute('capture')).toBe('environment')
+  fireEvent.change(camera,{target:{files:[new File(['camera'],'captured.jpg',{type:'image/jpeg'})]}})
+  expect(screen.getByText('captured.jpg')).toBeTruthy()
+  fireEvent.click(trigger)
+  fireEvent.click(screen.getByRole('button', {name:'Close dialog'}))
+  expect(screen.queryByRole('dialog')).toBeNull()
 })
