@@ -2,6 +2,7 @@ import { AwsClient } from 'aws4fetch'
 import sharp from 'sharp'
 import { ChatError, postBytes, clodResponseIdentity } from './completion.mjs'
 import { reportedTokens } from './provider-usage.mjs'
+import { evomapImageChat } from '../shared/chat-models.mjs'
 
 const limit = 16 * 1024 * 1024
 const storageError = () => new ChatError('Private image storage unavailable. Check the bucket and database configuration.', 503)
@@ -56,19 +57,47 @@ async function validate(bytes) {
   } catch { throw new ChatError('Invalid or oversized image. Use a still PNG, JPEG or WebP.') }
 }
 
+// Accept structured inline image parts from an OpenAI-compatible multimodal
+// completion, never URLs that would require a second network request.
+function inlineCompletionImage(result) {
+  const message = result.choices?.[0]?.message
+  const parts = [
+    ...(Array.isArray(message?.images) ? message.images : []),
+    ...(Array.isArray(message?.content) ? message.content : []),
+  ]
+  for (const part of parts) {
+    if (part?.type !== 'image_url' || typeof part.image_url?.url !== 'string') continue
+    const match = /^data:image\/(?:png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(part.image_url.url)
+    if (match) return match[1]
+  }
+  // Some gateway translators represent generated inline images in Markdown.
+  // Only decode an embedded data URI; never follow an arbitrary remote URL.
+  if (typeof message?.content === 'string') {
+    const match = /!\[[^\]\r\n]{0,256}\]\(data:image\/(?:png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})\)/.exec(message.content)
+    if (match) return match[1]
+  }
+  return undefined
+}
+
 export async function requestImage(route, prompt, source, signal, send = postBytes) {
   const google = route.provider === 'gemini'
+  const evoCatalog = evomapImageChat(route.model, route.provider)
+  const endpoints = route.model.capabilities || []
+  if (evoCatalog && source && !endpoints.includes('Endpoint: /images/edits')) throw new ChatError('EvoMap reference image editing is not verified.')
+  const evo = evoCatalog && !source && !endpoints.includes('Endpoint: /images/generations')
   const model = route.model.id
   const key = route.credential()
   const headers = google ? { 'x-goog-api-key': key } : { Authorization: 'Bearer ' + key }
   const clod = route.provider === 'clod'
   if (clod) headers['X-Clod-Strict'] = 'true'
-  const path = google ? '/models/' + model + ':generateContent' : source ? '/images/edits' : '/images/generations'
+  const path = google ? '/models/' + model + ':generateContent' : evo ? '/chat/completions' : source ? '/images/edits' : '/images/generations'
   let body
   if (google) {
     const parts = [{ text: prompt }]
     if (source) parts.push({ inlineData: { mimeType: source.mime, data: source.bytes.toString('base64') } })
     body = JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { responseModalities: ['TEXT', 'IMAGE'] } })
+  } else if (evo) {
+    body = JSON.stringify({ model, messages: [{ role: 'system', content: 'You are a precise, helpful image generation assistant.' }, { role: 'user', content: prompt }], temperature: 0.7, max_tokens: 2048 })
   } else if (source) {
     const form = new FormData()
     form.set('model', model)
@@ -109,7 +138,7 @@ export async function requestImage(route, prompt, source, signal, send = postByt
     identity?.check(result.model)
     identity?.requireVerified()
     const data = google ? result.candidates?.[0]?.content?.parts?.find(p => !p.thought && p.inlineData?.data)?.inlineData.data
-      : result.data?.[0]?.b64_json
+      : evo ? inlineCompletionImage(result) : result.data?.[0]?.b64_json
     if (typeof data !== 'string') throw new ChatError('No image returned. Check content restrictions and inline image support.')
     return validate(Buffer.from(data, 'base64'))
   } finally { await route.recordUsage?.('image', tokens) }

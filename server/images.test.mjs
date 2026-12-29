@@ -24,21 +24,40 @@ it('requires actual endpoints on gateways and separates output, input and edit p
   expect(imageOperations(model, 'custom')).toEqual({ generate: true, edit: false })
 })
 
-it('requires an advertised image endpoint on the original EvoMap API Management gateway', async () => {
+it('uses a documented chat route for EvoMap Gemini image models but requires explicit endpoints for other models', async () => {
   const catalog = vi.fn(async () => ({ status: 200, body: { data: [
     { id: 'gemini-2.5-flash-image', output_modalities: ['image'], input_modalities: ['text', 'image'] },
     { id: 'paint-example', output_modalities: ['image'], supported_endpoints: ['/v1/images/generations'] },
   ] } }))
-  const [unverified, verified] = await discover('evomap_gateway', '', 'sk-evomap-fixture', catalog)
+  const [geminiImage, verified] = await discover('evomap_gateway', '', 'sk-evomap-fixture', catalog)
   expect(catalog).toHaveBeenCalledTimes(1)
   expect(catalog.mock.lastCall[0].href).toBe('https://api.evomap.ai/v1/models')
-  expect(imageOperations(unverified, 'evomap_gateway')).toEqual({ generate: false, edit: false })
+  expect(imageOperations(geminiImage, 'evomap_gateway')).toEqual({ generate: true, edit: false })
+  expect(imageOperations(geminiImage, 'evomap')).toEqual({ generate: false, edit: false })
   expect(imageOperations(verified, 'evomap_gateway')).toEqual({ generate: true, edit: false })
   const send = vi.fn(async () => respond({ data: [{ b64_json: data }] }))
   expect(await requestImage({ ...route, provider: 'evomap_gateway', base: 'https://api.evomap.ai/v1', model: verified },
     'sky', null, signal, send)).toEqual(source)
   expect(send.mock.lastCall[0].href).toBe('https://api.evomap.ai/v1/images/generations')
   expect(JSON.parse(send.mock.lastCall[2]).model).toBe('paint-example')
+})
+
+it.each(['gemini-2.5-flash-image','gemini-3-pro-image','gemini-3.1-flash-image'])('sends EvoMap image requests through chat completions: %s', async id => {
+  const evo = {...route, provider:'evomap_gateway', base:'https://api.evomap.ai/v1', model:{id}}
+  const image = { type:'image_url', image_url:{url:'data:image/png;base64,' + data} }
+  for (const message of [{images:[image]}, {content:[{type:'text',text:'Generated'},image]}, {content:'![Generated](' + image.image_url.url + ')'}]) {
+    const send = vi.fn(async () => respond({choices:[{message}]}))
+    expect(await requestImage(evo,'A golden apple',null,signal,send)).toEqual(source)
+    const [url,headers,body] = send.mock.lastCall
+    expect(url.href).toBe('https://api.evomap.ai/v1/chat/completions')
+    expect(headers.Authorization).toBe('Bearer fake')
+    expect(JSON.parse(body)).toEqual({model:id,messages:[{role:'system',content:'You are a precise, helpful image generation assistant.'},{role:'user',content:'A golden apple'}],temperature:0.7,max_tokens:2048})
+    expect(send).toHaveBeenCalledTimes(1)
+  }
+  const send = vi.fn(async () => respond({choices:[{message:{images:[{type:'image_url',image_url:{url:'https://example.com/image.png'}}]}}]}))
+  await expect(requestImage(evo,'sky',null,signal,send)).rejects.toThrow('No image returned')
+  await expect(requestImage(evo,'edit',source,signal,send)).rejects.toThrow('not verified')
+  expect(send).toHaveBeenCalledTimes(1)
 })
 
 it('sends JSON generations and multipart edits with one selected OpenAI model', async () => {
