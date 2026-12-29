@@ -11,7 +11,6 @@ export function ErrorPage({ missing = false }: { missing?: boolean }) {
         <p className="error-description">{missing ? "This page may have moved or no longer exists." : "Fathom couldn't load this page. Try again, or return to your workspace."}</p>
         <div className="error-actions">{missing ? <a className="error-action error-primary" href="/app">Open Fathom <span aria-hidden="true">↗</span></a> : <button type="button" className="error-action error-primary" onClick={() => window.location.reload()}>Try again <span aria-hidden="true">↻</span></button>}<a className="error-action error-secondary" href={missing ? '/' : '/app'}>{missing ? 'Back to home' : 'Back to chat'}</a></div>
       </div>
-      <div className="error-visual" aria-hidden="true"><img src="/error-signal.svg" alt="" /></div>
     </main>
   </div>
 }
