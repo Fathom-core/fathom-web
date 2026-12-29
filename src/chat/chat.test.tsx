@@ -25,7 +25,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 // The UI exercises the HTTP boundary. The server suite separately checks signed
 // tokens, real SQL, provider routing and the raw upstream stream parser.
-async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = false, options: { withRecall?: boolean; noDefault?: boolean; initial?: Conversation; modelId?: string; catalog?: object } = {}) {
+async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = false, options: { withRecall?: boolean; noDefault?: boolean; initial?: Conversation; modelId?: string; catalog?: object; athena?: boolean } = {}) {
   const client = fixtureClient('account')
   vi.spyOn(accountModule, 'useAccount').mockReturnValue({
     client: client as unknown as ReturnType<typeof accountModule.useAccount>['client'],
@@ -39,7 +39,9 @@ async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = f
   const noDefault = options.noDefault
   const projects: object[] = []
   const customCatalog = options.catalog
+  const athenaAvailable=options.athena===true
   const fetcher = vi.fn(async (url: string, options: RequestInit) => {
+    if(url==='/api/speech/athena')return Response.json({available:athenaAvailable})
     if (url === '/api/memory') {
       if (options.body) {
         const op = JSON.parse(String(options.body))
@@ -879,7 +881,9 @@ it('handles recalled voice turns and read-aloud with on-device speech only', asy
   Object.assign(synth,{getVoices:()=>[{voiceURI:'cloud',localService:false}]})
   const settings = {...initialState().settings,synthesis:'paid',voice:'cloud'}
   await expect(playback('Private reply',{settings,client:accountModule.useAccount().client},true).done).rejects.toThrow(/on-device/)
-  expect(fetcher.mock.calls.some(([url]) => url.includes('/api/speech'))).toBe(false)
+  // The eligibility GET contains no reply content; no synthesis or transcription request may be made.
+  expect(fetcher.mock.calls.some(([url,init])=>url.startsWith('/api/speech/')&&init.method==='POST')).toBe(false)
+  expect(fetcher.mock.calls.filter(([url])=>url==='/api/speech/athena').every(([,init])=>!init.body)).toBe(true)
   Reflect.deleteProperty(navigator,'mediaDevices')
 })
 
@@ -1163,4 +1167,16 @@ it('respects the account-wide image-generation setting in the unified selector',
   expect((screen.getByRole('button',{name:/Nano Banana,/}) as HTMLButtonElement).disabled).toBe(true)
   expect(screen.getByText('Disabled in Tools & resources')).toBeTruthy()
   expect(fetcher.mock.calls.filter(([url])=>url.endsWith('/turn'))).toHaveLength(0)
+})
+
+it('offers the Athena voice only to eligible accounts and lets them keep Browser speech',async()=>{
+  await signedInChat(false,undefined,false,{athena:true})
+  fireEvent.click(screen.getByRole('button',{name:'Open profile and settings'}))
+  fireEvent.click(screen.getByRole('link',{name:/Voice & audio/i}))
+  const choice=await screen.findByLabelText('Spoken responses') as HTMLSelectElement
+  await waitFor(()=>expect(choice.selectedOptions[0].textContent).toContain('Athena'))
+  expect(screen.getByRole('button',{name:'Test Athena voice'})).toBeTruthy()
+  fireEvent.change(choice,{target:{value:''}})
+  expect(choice.value).toBe('')
+  expect(screen.queryByRole('button',{name:'Test Athena voice'})).toBeNull()
 })
