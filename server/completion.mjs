@@ -53,8 +53,18 @@ export async function routeModel(sql, user, ref, operation, options) {
       throw new ChatError('This connection does not support the requested image operation.')
     if (!operation && model.capabilities?.includes('No inference access'))
       throw new ChatError('Venice inference is unavailable. Check your balance or key spending limit, then refresh models.')
-    if (!operation && !canChat(model, provider))
-      throw new ChatError('This model does not support text chat. Choose a text model.')
+    if (!operation && !canChat(model, provider)) {
+      // Saving a dropdown selection is not an inference request. Allow a
+      // verified image-only model to be saved, but still require an explicit
+      // image action (and the account's permission) at the turn endpoint.
+      if (!options?.selection)
+        throw new ChatError('This model does not support text chat. Choose a text model.')
+      const images = imageOperations(model, provider)
+      if (!images.generate && !images.edit)
+        throw new ChatError('This model has no supported chat or image operation.')
+      if (!resources.imageGeneration)
+        throw new ChatError('Image generation is disabled in Tools & resources.')
+    }
     return { provider, base: baseFor(provider, endpoint), model, instructions: row.instructions || '', webPermissions:{search:row.web_search!==false,read:row.web_read!==false}, resources,
       recordUsage: (category,tokens) => recordProviderUsage(sql,user,connection.usageId??connection.id,category,tokens),
       credential: () => unseal(user, connection) }

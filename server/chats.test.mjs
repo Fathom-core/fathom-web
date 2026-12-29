@@ -1303,3 +1303,39 @@ it('versions real artifacts across sessions and isolates every operation by user
   expect(invalid.at(-1).reply.error).toMatch(/complete artifact/)
   expect((await (await call(authA,'/artifacts')).json()).items).toEqual([])
 },20000)
+
+it('saves a verified image-only model on an existing text chat without inference, then sends an image turn', async () => {
+  mode = ''
+  const catalog = await (await call(authA, '/providers')).json()
+  const creator = catalog.connections.flatMap(c=>c.models).find(m=>m.id==='creator').ref
+  const id = randomUUID(), path = '/chats/' + id
+  const initial = (await events(authA, id, { ...input(), model: other }))[0].chat
+  const before = send.mock.calls.length, rendered = render.mock.calls.length
+  const set = (revision, model) => call(authA,path,{revision,model},'PATCH')
+  const {rows:[old]} = await db.query('SELECT preferences FROM fathom_app.user_preferences WHERE user_id=$1',[alice])
+  try {
+    await db.query('UPDATE fathom_app.user_preferences SET preferences=$1 WHERE user_id=$2',[{...old.preferences,imageGeneration:false},alice])
+    const denied=await set(initial.revision,creator)
+    expect(denied.status).toBe(422)
+    expect(await denied.text()).toContain('Image generation is disabled')
+    await db.query('UPDATE fathom_app.user_preferences SET preferences=$1 WHERE user_id=$2',[{...old.preferences,imageGeneration:true},alice])
+    const selected = await set(initial.revision,creator)
+    expect(selected.status).toBe(200)
+    const chat = await selected.json()
+    expect(chat.model).toBe(creator)
+    expect(send.mock.calls).toHaveLength(before)
+    expect(render.mock.calls).toHaveLength(rendered)
+    expect((await history(authA)).find(c=>c.id===id).model).toBe(creator)
+    // A forged text request is still not allowed to use an image-only model.
+    expect((await call(authA,path+'/turn',{...input(chat.revision),model:creator})).status).toBe(422)
+    const job = await events(authA,id,{...input(chat.revision),model:creator,action:{type:'image',text:'A golden apple'}})
+    expect(job.at(-1).reply.imageOperation).toBe('generate')
+    expect(render.mock.calls).toHaveLength(rendered+1)
+    const switched = await set(job[0].chat.revision,other)
+    expect(switched.status).toBe(200)
+    expect((await switched.json()).model).toBe(other)
+    expect(send.mock.calls).toHaveLength(before)
+  } finally {
+    await db.query('UPDATE fathom_app.user_preferences SET preferences=$1 WHERE user_id=$2',[old.preferences,alice])
+  }
+})

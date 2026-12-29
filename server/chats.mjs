@@ -211,7 +211,7 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
       if (!next) throw new ChatError('File unavailable in this conversation.',404)
       chat = next
     }
-    if (values.model) await routeModel(sql, req.accountId, values.model)
+    if (values.model) await routeModel(sql, req.accountId, values.model, undefined, { selection: true })
     if (values.projectId) await activeProject(sql, req.accountId, values.projectId)
     Object.assign(chat, values, { revision: randomUUID() })
     const previous = chat.messages
