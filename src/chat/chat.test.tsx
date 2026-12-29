@@ -529,13 +529,13 @@ it('explains unavailable EvoMap image routes inside Image mode without enabling 
     defaultModel: 'connected', favoriteModels: [], connections: [{
       id: 'evo', provider: 'evomap_gateway', mask: '••••test', models: [
         { id: 'evomap-glm-5.1', ref: 'connected', name: 'Test model', capabilities: ['Output: text'] },
-        { id: 'gemini-2.5-flash-image', ref: 'unverified', name: 'Gemini 2.5 Flash Image', capabilities: ['Input: text', 'Input: image', 'Output: image'] },
+        { id: 'other-image-model', ref: 'unverified', name: 'Other Image Model', capabilities: ['Input: text', 'Input: image', 'Output: image'] },
       ],
     }],
   } })
   fireEvent.click(screen.getByRole('button', { name: 'Image' }))
   const select = screen.getByLabelText('Image model') as HTMLSelectElement
-  const unavailable = within(select).getByRole('option', {name: /Gemini 2.5 Flash Image.*Image API route unverified/}) as HTMLOptionElement
+  const unavailable = within(select).getByRole('option', {name: /Other Image Model.*Image API route unverified/}) as HTMLOptionElement
   expect(unavailable.disabled).toBe(true)
   expect(select.value).toBe('')
   expect(screen.getByText(/Image models were discovered, but their API routes are not verified/)).toBeTruthy()
@@ -545,6 +545,27 @@ it('explains unavailable EvoMap image routes inside Image mode without enabling 
   fireEvent.click(screen.getByTitle('Send'))
   expect(screen.getByText(/Discovered image models have no verified image API route/)).toBeTruthy()
   expect(fetcher.mock.calls.some(([url]) => url.endsWith('/turn'))).toBe(false)
+})
+
+it('selects the EvoMap Gemini image model for generation without using the text chat model', async () => {
+  const { fetcher } = await signedInChat(false, undefined, false, { catalog: {
+    defaultModel: 'connected', favoriteModels: [], connections: [{
+      id: 'evo', provider: 'evomap_gateway', mask: '••••test', models: [
+        { id: 'evomap-glm-5.1', ref: 'connected', name: 'Test model', capabilities: ['Output: text'] },
+        { id: 'gemini-3.1-flash-image', ref: 'evo-image', name: 'Gemini 3.1 Flash Image', capabilities: ['Input: text','Output: image'] },
+      ],
+    }],
+  } })
+  fireEvent.click(screen.getByRole('button', { name: 'Image' }))
+  const select = screen.getByLabelText('Image model') as HTMLSelectElement
+  const option = within(select).getByRole('option', {name:/Gemini 3.1 Flash Image/}) as HTMLOptionElement
+  expect(option.disabled).toBe(false)
+  fireEvent.change(select,{target:{value:'evo-image'}})
+  fireEvent.change(screen.getByLabelText('Message Fathom'),{target:{value:'A golden apple'}})
+  fireEvent.click(screen.getByTitle('Send'))
+  await screen.findByRole('link',{name:'Download'})
+  const turns = fetcher.mock.calls.filter(([url])=>url.endsWith('/turn')).map(([,opts])=>JSON.parse(String(opts.body)))
+  expect(turns[0]).toMatchObject({model:'evo-image',action:{type:'image',text:'A golden apple'}})
 })
 
 it('uses an explicitly selected image model for creation and editing, then returns to chat', async () => {

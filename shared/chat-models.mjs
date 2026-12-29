@@ -88,6 +88,14 @@ export function focusFromMetadata(...values) {
   return focusRules.filter(([, pattern]) => pattern.test(words)).map(([label]) => label)
 }
 
+// The original EvoMap API Management playground documents a Chat Completions
+// request for its Gemini image model catalog. Do not infer the same transport
+// for TokenHub, other gateways, or arbitrary models.
+export function evomapImageChat(model, provider) {
+  return provider === 'evomap_gateway' &&
+    /^gemini-(?:2\.5-flash-image|3-pro-image|3\.1-flash-image)(?:-preview)?$/.test(model.category || model.id || '')
+}
+
 // A model's modalities alone cannot establish a gateway's HTTP routes.
 export function imageOperations(model, provider) {
   const caps = capsOf(model)
@@ -97,8 +105,8 @@ export function imageOperations(model, provider) {
     : provider === 'openai' && /^gpt-image-\d[\w.-]*$/.test(id)
   const compatible = !['openai', 'gemini'].includes(provider)
   const endpoint = path => compatible && caps.includes('endpoint: /images/' + path)
-  const output = !caps.includes('no image generation') && imageGenerationSupport(model) !== 'no'
-  const generate = output && (native || endpoint('generations')) &&
+  const output = !caps.includes('no image generation') && !caps.includes('no inference access') && imageGenerationSupport(model) !== 'no'
+  const generate = output && (native || endpoint('generations') || evomapImageChat(model, provider)) &&
     (!caps.some(c => c.startsWith('input: ')) || caps.includes('input: text'))
   const edit = output && (native || endpoint('edits')) && !caps.includes('no image editing') &&
     !caps.includes('no image input') && visionSupport(model, provider) !== 'no'
