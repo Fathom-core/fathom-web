@@ -106,3 +106,13 @@
 .fc-profile:hover .fc-profile-settings,.fc-profile:focus-visible .fc-profile-settings{color:var(--fc-accent)}
 .fc-sidebar.collapsed .fc-profile-settings{display:none}
 @media(max-width:800px){.fc-sidebar.collapsed .fc-profile-settings{display:block}}
+
+/* Conversation routes have one scroll owner. Sibling status banners occupy
+   space and the chat flexes into the remainder rather than adding 100% height.
+   Settings, history, projects and library retain the main content scroller. */
+.fc-app{min-height:0}
+.fc-main-wrap{min-height:0}
+.fc-main.fc-main-conversation{display:flex;flex-direction:column;overflow:hidden;overscroll-behavior:contain}
+.fc-main-conversation>.fc-chat-layout{height:auto;flex:1 1 0;min-height:0;min-width:0}
+.fc-main-conversation>.fc-banner,.fc-main-conversation .fc-chat-layout>.fc-banner{flex:none}
+.fc-main-conversation .fc-chat-scroll{flex:1 1 0;min-height:0;overflow-y:auto;overscroll-behavior-y:contain}

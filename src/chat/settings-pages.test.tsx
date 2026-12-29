@@ -61,3 +61,17 @@ it('shows the settings gear within the existing profile navigation button', () =
   fireEvent.click(profile)
   expect(location.pathname).toBe('/app/settings')
 })
+
+it('uses one conversation scroll surface and preserves other settings page scrolling', () => {
+  history.replaceState(null, '', '/app')
+  const {container}=render(<ChatApp />)
+  const main=container.querySelector('#fc-main')!
+  expect(main.classList.contains('fc-main-conversation')).toBe(true)
+  expect(main.querySelectorAll('.fc-chat-scroll')).toHaveLength(1)
+  expect(main.querySelector('.fc-chat-layout > .fc-compose-wrap')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'Open profile and settings'}))
+  expect(main.classList.contains('fc-main-conversation')).toBe(false)
+  act(() => { history.pushState(null,'','/app/temporary'); dispatchEvent(new PopStateEvent('popstate')) })
+  expect(main.classList.contains('fc-main-conversation')).toBe(true)
+  expect(main.querySelectorAll('.fc-chat-scroll')).toHaveLength(1)
+})
