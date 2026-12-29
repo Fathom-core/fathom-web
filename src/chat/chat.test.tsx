@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import {fixtureClient,fixtureToken} from './account-fixture'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { playback } from './speech'
 import ChatApp from './ChatApp'
 import AuthPage from './AuthPage'
@@ -742,6 +742,7 @@ it('keeps dictated text editable, cancels safely and controls Markdown-free play
 })
 
 it('loops real chat submissions into one saved conversation, interrupts and releases the microphone',async()=>{
+  vi.spyOn(navigator,'userAgent','get').mockReturnValue('Mozilla/5.0 (Linux; Android 15) Chrome/140.0.0.0 Mobile')
   const {sessions,synth,track,getUserMedia} = speechBrowser()
   const {fetcher} = await signedInChat()
   const click = (name:string)=>fireEvent.click(screen.getByRole('button',{name}))
@@ -753,17 +754,29 @@ it('loops real chat submissions into one saved conversation, interrupts and rele
   expect(await screen.findByText('Front',{exact:true})).toBeTruthy()
   sessions[0].final('Front center')
   await waitFor(()=>expect(synth.speak).toHaveBeenCalledTimes(1),{timeout:3500})
-  await waitFor(()=>expect(sessions.length).toBe(2))
-  // Echo from the spoken answer is ignored and cannot generate a turn.
-  sessions[1].interim('Actual result')
+  synth.speak.mock.lastCall![0].onstart()
+  expect(sessions).toHaveLength(1)
+  click('Interrupt response')
+  expect(sessions).toHaveLength(1)
+  await waitFor(()=>expect(sessions.length).toBe(2),{timeout:1500})
+  // A late recognition result from a completed recognizer cannot become a turn.
+  sessions[0].final('Actual result')
+  expect(fetcher.mock.calls.filter(([url])=>url.endsWith('/turn'))).toHaveLength(1)
+  sessions[1].final(synth.speak.mock.lastCall![0].text)
   expect(screen.queryByText('Actual result',{exact:true})).toBeNull()
-  sessions[1].interim('Wait another question')
+  await act(async()=>{ await new Promise(resolve=>setTimeout(resolve,900)) })
+  expect(fetcher.mock.calls.filter(([url])=>url.endsWith('/turn'))).toHaveLength(1)
+  // A recognizer can return the genuine utterance in a new cycle.
+  sessions[1].onend()
+  await waitFor(()=>expect(sessions).toHaveLength(3),{timeout:1500})
+  sessions[2].interim('Wait another question')
   expect(await screen.findByText('Wait another question',{exact:true})).toBeTruthy()
-  sessions[1].final('Wait another question')
+  sessions[2].final('Wait another question')
   await waitFor(()=>expect(synth.speak).toHaveBeenCalledTimes(2),{timeout:3500})
-  await waitFor(()=>expect(sessions.length).toBe(3))
+  expect(sessions).toHaveLength(3)
+  synth.speak.mock.lastCall![0].onstart()
   synth.speak.mock.lastCall![0].onend()
-  await waitFor(()=>expect(sessions.length).toBe(4))
+  await waitFor(()=>expect(sessions.length).toBe(4),{timeout:1500})
   click('Mute microphone')
   expect(sessions[3].abort).toHaveBeenCalled()
   click('End voice session')
