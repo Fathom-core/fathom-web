@@ -51,12 +51,27 @@ it.each(['gemini-2.5-flash-image','gemini-3-pro-image','gemini-3.1-flash-image']
     const [url,headers,body] = send.mock.lastCall
     expect(url.href).toBe('https://api.evomap.ai/v1/chat/completions')
     expect(headers.Authorization).toBe('Bearer fake')
-    expect(JSON.parse(body)).toEqual({model:id,messages:[{role:'system',content:'You are a precise, helpful image generation assistant.'},{role:'user',content:'A golden apple'}],temperature:0.7,max_tokens:2048})
+    expect(JSON.parse(body)).toEqual({model:id,messages:[{role:'system',content:'You are a precise, helpful assistant. Keep the answer concise.'},{role:'user',content:'A golden apple'}],temperature:0.7,max_tokens:2048})
     expect(send).toHaveBeenCalledTimes(1)
   }
   const send = vi.fn(async () => respond({choices:[{message:{images:[{type:'image_url',image_url:{url:'https://example.com/image.png'}}]}}]}))
   await expect(requestImage(evo,'sky',null,signal,send)).rejects.toThrow('No image returned')
   await expect(requestImage(evo,'edit',source,signal,send)).rejects.toThrow('not verified')
+  expect(send).toHaveBeenCalledTimes(1)
+})
+
+it.each([
+  [{error:{message:'Upstream max_tokens unsupported: secret value'}}, 'output-token limit'],
+  [{error:{code:'unsupported_parameter',message:'private request body'}}, 'request format'],
+  [{error:{code:'no_available_channel',message:'secret value'}}, 'upstream channel'],
+  [{error:{code:'insufficient_quota'}}, 'quota or credits'],
+  [{error:{message:'unexpected: private request body sk-secret-value'}}, 'upstream server error'],
+])('classifies a failed EvoMap image response safely', async (body, expected) => {
+  const evo = {...route,provider:'evomap_gateway',base:'https://api.evomap.ai/v1',model:{id:'gemini-3.1-flash-image'}}
+  const send = vi.fn(async()=>respond(body,500))
+  const error = await requestImage(evo,'sky',null,signal,send).catch(e=>e)
+  expect(error.message).toContain(expected)
+  expect(error.message).not.toMatch(/secret|private request body/)
   expect(send).toHaveBeenCalledTimes(1)
 })
 
