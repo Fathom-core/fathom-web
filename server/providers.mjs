@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { providers } from '../shared/providers.mjs'
 import { baseFor, discover, ProviderError } from './discovery.mjs'
 import { legacyModelGroup } from './model-groups.mjs'
+import { fluxCatalog, fluxRef } from './flux-pilot.mjs'
 import { usageForAccount } from './provider-usage.mjs'
 
 class DiscoveryBusy extends Error {}
@@ -49,13 +50,15 @@ export function unseal(user, c) {
 }
 
 // Explicit output projection. Never spread stored connection objects into a response.
-function present({ connections, defaultModel, favoriteModels, sharedKeysEnabled }) {
+function present(user, registry) {
+  const { connections, defaultModel, favoriteModels, sharedKeysEnabled } = registry
   const legacyModels = connections.flatMap(c => {
     const model = legacyModelGroup(c)
     return model ? [{provider: c.provider, model, mask: c.mask}] : []
   })
+  const sharedModels = fluxCatalog(user,registry)
   return {
-    defaultModel, favoriteModels,
+    defaultModel, favoriteModels, ...(sharedModels.length ? {sharedModels} : {}),
     ...(sharedKeysEnabled === undefined ? {} : {sharedKeysEnabled}),
     ...(legacyModels.length ? { legacyModels } : {}),
     connections: connections.map(c => ({ id: c.id, provider: c.provider, endpoint: c.endpoint,
@@ -74,7 +77,7 @@ async function apply(user, registry, input, load) {
   }
   if (action === 'default' || action === 'favorite') {
     const removeOldFavorite = action === 'favorite' && !input.enabled && registry.favoriteModels.includes(input.model)
-    if (input.model && !removeOldFavorite && !connections.some(c => c.models.some(m => m.ref === input.model)))
+    if (input.model && !removeOldFavorite && !(action==='favorite' && input.model===fluxRef && fluxCatalog(user,registry).length) && !connections.some(c => c.models.some(m => m.ref === input.model)))
       throw new ProviderError('Model unavailable. Reload your connections.')
     if (action === 'default') registry.defaultModel = input.model
     else {
@@ -112,7 +115,7 @@ async function apply(user, registry, input, load) {
     c.checkedAt = new Date().toISOString()
   }
   const refs = new Set(connections.flatMap(row => [...row.models.map(m => m.ref), legacyModelGroup(row)?.ref].filter(Boolean)))
-  registry.favoriteModels = registry.favoriteModels.filter(ref => refs.has(ref))
+  registry.favoriteModels = registry.favoriteModels.filter(ref => refs.has(ref) || (ref===fluxRef && fluxCatalog(user,registry).length))
   if (!refs.has(registry.defaultModel)) registry.defaultModel = ''
 }
 
@@ -153,7 +156,7 @@ export function providerRouter(sql, load = discover) {
               VALUES (${user}, ${randomUUID()}, ${data}::jsonb) ON CONFLICT DO NOTHING RETURNING revision`
         if (!written.length) return res.status(409).json({ error: 'Connections changed elsewhere. Reload and retry.' })
       }
-      return res.json(present(registry))
+      return res.json(present(user,registry))
     } catch (error) {
       if (error instanceof DiscoveryBusy) return res.status(429).json({ error: 'Model discovery is busy. Wait for the current check and try again.' })
       if (error instanceof ProviderError) return res.status(422).json({ error: error.message })

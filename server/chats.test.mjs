@@ -19,6 +19,7 @@ import { createWeb, webAllowance } from './web.mjs'
 import sharp from 'sharp'
 import { chatRouter } from './chats.mjs'
 import { complete, contextFor } from './completion.mjs'
+import { fluxRef } from './flux-pilot.mjs'
 import { visionSupport } from '../shared/chat-models.mjs'
 
 const audioSend = vi.fn()
@@ -79,7 +80,7 @@ beforeAll(async () => {
   vi.stubEnv('PROVIDER_ENCRYPTION_KEY', randomBytes(32).toString('base64'))
   await db.exec('create schema neon_auth; create table neon_auth."user" (id uuid primary key)')
   await db.query('insert into neon_auth."user" values ($1), ($2)', [alice, bob])
-  for (const name of ['001-account-preferences', '002-provider-engine', '003-text-chat', '004-web-tools', '005-images', '006-documents', '007-memory','008-projects','009-account-skills','012-provider-usage','013-artifacts'])
+  for (const name of ['001-account-preferences', '002-provider-engine', '003-text-chat', '004-web-tools', '005-images', '006-documents', '007-memory','008-projects','009-account-skills','012-provider-usage','013-artifacts','016-flux-pilot'])
     await db.exec(await readFile('migrations/' + name + '.sql', 'utf8'))
   await db.query('insert into fathom_app.user_preferences(user_id,preferences) values ($1,$2)', [alice, '{"instructions":"Concise"}'])
   const sql = database = async (strings, ...args) => {
@@ -1337,5 +1338,44 @@ it('saves a verified image-only model on an existing text chat without inference
     expect(send.mock.calls).toHaveLength(before)
   } finally {
     await db.query('UPDATE fathom_app.user_preferences SET preferences=$1 WHERE user_id=$2',[old.preferences,alice])
+  }
+})
+
+it('offers the server-owned image pilot only to allowlisted users who opt in, caps attempts across instances, and preserves BYOK', async()=>{
+  const conf={FATHOM_IMAGE_PILOT_ENABLED:'true',FATHOM_IMAGE_PILOT_USER_IDS:alice,CF_WORKERS_AI_ACCOUNT_ID:'a'.repeat(32),CF_WORKERS_AI_TOKEN:'test-token-not-a-real-secret',FATHOM_IMAGE_PILOT_DAILY_LIMIT:'1'}
+  const old=Object.fromEntries(Object.keys(conf).map(k=>[k,process.env[k]]))
+  const initial=await (await call(authA,'/providers')).json()
+  expect(initial.sharedModels).toBeUndefined()
+  const oldPrefs=(await db.query('SELECT preferences FROM fathom_app.user_preferences WHERE user_id=$1',[alice])).rows[0].preferences
+  try {
+    Object.assign(process.env,conf)
+    const catalog=await (await call(authA,'/providers')).json()
+    expect(catalog.sharedModels).toEqual([expect.objectContaining({ref:fluxRef,name:'Fathom Image (Pilot)'})])
+    expect(catalog.connections).toEqual(initial.connections)
+    expect(JSON.stringify(catalog)).not.toContain(conf.CF_WORKERS_AI_TOKEN)
+    expect((await (await call(authB,'/providers')).json()).sharedModels).toBeUndefined()
+    const job=()=>({...input(),model:fluxRef,action:{type:'image',text:'A golden apple'}})
+    expect((await call(authB,'/chats/'+randomUUID()+'/turn',job())).status).toBe(422)
+    expect((await call(authA,'/chats/'+randomUUID()+'/turn',{...job(),action:{type:'send',text:'hello'}})).status).toBe(422)
+    const opt=await call(authA,'/providers',{action:'shared-keys',enabled:false})
+    expect((await opt.json()).sharedModels).toBeUndefined()
+    expect((await call(authA,'/chats/'+randomUUID()+'/turn',job())).status).toBe(422)
+    await call(authA,'/providers',{action:'shared-keys',enabled:true})
+    await db.query('UPDATE fathom_app.user_preferences SET preferences=$1 WHERE user_id=$2',[{...oldPrefs,imageGeneration:false},alice])
+    expect((await call(authA,'/chats/'+randomUUID()+'/turn',job())).status).toBe(422)
+    await db.query('UPDATE fathom_app.user_preferences SET preferences=$1 WHERE user_id=$2',[{...oldPrefs,imageGeneration:true},alice])
+    const count=render.mock.calls.length
+    const first=await events(authA,randomUUID(),job())
+    expect(first.at(-1).reply.imageId).toBeTruthy()
+    expect(render.mock.calls).toHaveLength(count+1)
+    const second=await events(authA,randomUUID(),job())
+    expect(second.at(-1).reply.error).toContain('daily pilot limit')
+    expect(render.mock.calls).toHaveLength(count+1)
+    const result=await db.query('SELECT reserved FROM fathom_app.flux_pilot_daily')
+    expect(result.rows).toEqual([{reserved:1}])
+  } finally {
+    for(const [key,val] of Object.entries(old)){if(val===undefined)delete process.env[key];else process.env[key]=val}
+    await db.query('UPDATE fathom_app.user_preferences SET preferences=$1 WHERE user_id=$2',[oldPrefs,alice])
+    await call(authA,'/providers',{action:'shared-keys',enabled:initial.sharedKeysEnabled!==false})
   }
 })

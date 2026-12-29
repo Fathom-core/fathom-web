@@ -152,3 +152,23 @@ it('accepts verified CLōD image response model identity and rejects other or un
     expect(send).toHaveBeenCalledTimes(1)
   }
 })
+
+it('uses a fixed Cloudflare FLUX route and validates the inline image, with no fallback or edits',async()=>{
+  const flux={provider:'fathom_image_pilot',model:{id:'@cf/black-forest-labs/flux-1-schnell',capabilities:['Input: text','Output: image']},base:'https://api.cloudflare.com/client/v4/accounts/'+'a'.repeat(32)+'/ai/run',credential:()=> 'fake'}
+  expect(imageOperations(flux.model,flux.provider)).toEqual({generate:true,edit:false})
+  const jpeg=await sharp(bytes).jpeg().toBuffer()
+  const send=vi.fn(async()=>respond({success:true,result:{image:jpeg.toString('base64')}}))
+  expect(await requestImage(flux,'Golden apple',null,signal,send)).toEqual({bytes:jpeg,mime:'image/jpeg'})
+  expect(send.mock.lastCall[0].href).toBe(flux.base+'/'+flux.model.id)
+  expect(JSON.parse(send.mock.lastCall[2])).toEqual({prompt:'Golden apple',steps:4})
+  expect(send.mock.lastCall[1].Authorization).toBe('Bearer fake')
+  await expect(requestImage(flux,'Edit',source,signal,send)).rejects.toThrow(/only supports/)
+  await expect(requestImage({...flux,base:'https://example.org'},'Sky',null,signal,send)).rejects.toThrow(/not configured/)
+  expect(send).toHaveBeenCalledTimes(1)
+  const bad=vi.fn(async()=>respond({success:false,errors:[{message:'private secret'}]}))
+  await expect(requestImage(flux,'Sky',null,signal,bad)).rejects.toThrow(/no inline image/)
+  expect(bad).toHaveBeenCalledTimes(1)
+  const quota=vi.fn(async()=>respond({},429))
+  await expect(requestImage(flux,'Sky',null,signal,quota)).rejects.toThrow(/free allowance/)
+  expect(quota).toHaveBeenCalledTimes(1)
+})

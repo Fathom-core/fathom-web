@@ -39,3 +39,14 @@ Neon stores account, chat, result ID, model reference, MIME type, size and times
 Deleting, clearing or branching away from results removes access and attempts object cleanup. Reconcile bucket inventory against live message references after account deletion, interrupted writes or cleanup failures. Allow at least a day for in-flight writes before removing confirmed orphans. Configure retention for noncurrent versions if using bucket versioning.
 
 Run `npm test` and `npm run build`. Tests use mocked providers and storage, signed test accounts and PGlite. No live credits, production database or bucket are required.
+
+## Private Fathom Image pilot (disabled until verified)
+
+A separate server-owned model, Fathom Image (Pilot), can call Cloudflare Workers AI FLUX.1 Schnell. This is a capped private pilot, not a public offering or a promise of unrestricted outputs. It uses one four-step text-to-image request to the fixed Cloudflare endpoint, validates the returned raster, and reuses account-private image storage. No reference editing, text inference, retries or paid route fallback. Cloudflare receives the current prompt; other chat content is not sent. The provider's policy applies.
+
+Before enabling:
+- Verify the Cloudflare Workers Free plan and available quota. Use a dedicated account-scoped Workers AI Read/Edit token, separate from R2.
+- Apply migration 016-flux-pilot.sql and grant the runtime only SELECT/INSERT/UPDATE on the daily counter.
+- Supply server-only CF_WORKERS_AI_ACCOUNT_ID and CF_WORKERS_AI_TOKEN; never put these in the client bundle.
+- Set FATHOM_IMAGE_PILOT_USER_IDS to explicitly approved account UUIDs (1–5), FATHOM_IMAGE_PILOT_DAILY_LIMIT to 1–10 globally (default 1), and FATHOM_IMAGE_PILOT_ENABLED=true only for that private pilot. A user's general-key opt-out or image-generation setting still applies.
+- Verify one benign request, latency, actual neuron usage, storage privacy, and close the pilot after testing. Public access requires separate review.

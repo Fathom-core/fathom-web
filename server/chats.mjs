@@ -353,6 +353,9 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
         signal.throwIfAborted()
         signal.throwIfAborted()
         if (input.operation) {
+          if (route.claimImage && !await route.claimImage())
+            throw new ChatError('The private Fathom Image daily pilot limit has been reached.')
+          signal.throwIfAborted()
           const result = await render(route, action.text, source, signal)
           signal.throwIfAborted()
           emit({ savingImage: true })
