@@ -7,8 +7,10 @@ const model = '@cf/deepgram/aura-2-en'
 export function ariesConfig(user,registry,env=process.env) {
   if (env.FATHOM_ARIES_PILOT_ENABLED!=='true'||registry?.sharedKeysEnabled===false) return null
   const account=env.CF_VOICE_ACCOUNT_ID||'', token=env.CF_VOICE_TOKEN||'', allowed=env.FATHOM_ARIES_USER_ID||''
+  // At 2727.27 neurons/1000 characters, 3666 conservative UTF-8 bytes
+  // fit inside a 10,000-neuron free account allocation.
   const limit=env.FATHOM_ARIES_DAILY_BYTES||'500'
-  if (!userId.test(allowed)||allowed!==user||!/^[0-9a-f]{32}$/i.test(account)||account.toLowerCase()===(env.CF_WORKERS_AI_ACCOUNT_ID||'').toLowerCase()||!/^[!-~]{20,200}$/.test(token)||!/^\d{1,4}$/.test(limit)||+limit<1||+limit>1000) return null
+  if (!userId.test(allowed)||allowed!==user||!/^[0-9a-f]{32}$/i.test(account)||account.toLowerCase()===(env.CF_WORKERS_AI_ACCOUNT_ID||'').toLowerCase()||!/^[!-~]{20,200}$/.test(token)||!/^\d{1,4}$/.test(limit)||+limit<1||+limit>3666) return null
   return { account,token,limit:+limit }
 }
 export async function reserveAries(sql,limit,size) {
