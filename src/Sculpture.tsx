@@ -47,7 +47,9 @@ export default function Sculpture({ paused }: { paused: boolean }) {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    // The poster is a low-key, violet studio render. Keep the live
+    // scene in the same tonal range instead of exposing the pale source mesh.
+    renderer.toneMappingExposure = 0.92;
     renderer.setClearColor(0x000000, 0);
     mount.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
@@ -65,17 +67,17 @@ export default function Sculpture({ paused }: { paused: boolean }) {
     const pmrem = new THREE.PMREMGenerator(renderer);
     const env = pmrem.fromScene(environment, 0.04);
     scene.environment = env.texture;
-    scene.environmentIntensity = 0.45;
+    scene.environmentIntensity = 0.22;
     environment.dispose();
     pmrem.dispose();
-    scene.add(new THREE.HemisphereLight(0xe4d5fa, 0x1b1226, 0.65));
-    const key = new THREE.DirectionalLight(0xeee5ff, 2.4);
+    scene.add(new THREE.HemisphereLight(0xcdacee, 0x120c1b, 0.30));
+    const key = new THREE.DirectionalLight(0xe1ccfa, 2.15);
     key.position.set(-1.6, 2, 3);
     scene.add(key);
-    const rim = new THREE.DirectionalLight(0xb665ff, 5);
+    const rim = new THREE.DirectionalLight(0xc297ff, 3.3);
     rim.position.set(-1.8, 0.8, -1.2);
     scene.add(rim);
-    const fill = new THREE.DirectionalLight(0x9853e8, 0.65);
+    const fill = new THREE.DirectionalLight(0x9853e8, 0.24);
     fill.position.set(1.2, -0.25, 1.1);
     scene.add(fill);
 
@@ -119,10 +121,13 @@ export default function Sculpture({ paused }: { paused: boolean }) {
         model.traverse((child) => {
           if (!(child instanceof THREE.Mesh)) return;
           const material = child.material as THREE.MeshStandardMaterial;
-          material.metalness = 0.15;
-          material.roughness = 0.78;
+          // Tint the existing base-color texture; preserve its baked
+          // folds, normal map and sculptural detail.
+          material.color.setHex(0xdac7ec);
+          material.metalness = 0.10;
+          material.roughness = 0.84;
           material.normalScale.setScalar(0.65);
-          material.envMapIntensity = 0.55;
+          material.envMapIntensity = 0.38;
         });
         scene.add(model);
         resize();
