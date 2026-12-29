@@ -57,3 +57,8 @@
   .fc-image-template-detail textarea{font-size:16px}
 }
 @media(prefers-reduced-motion:reduce){.fc-image-template-card img{transition:none}.fc-image-template-card:hover img,.fc-image-template-card:focus-visible img{transform:none}}
+.fc-image-open-chat{display:inline-flex;align-items:center;gap:5px;align-self:flex-start;color:var(--fc-accent);font-size:12px;padding:4px 0;background:none;border:0;cursor:pointer}
+.fc-image-grid figcaption strong{overflow-wrap:anywhere;font-weight:550}
+.fc-image-grid .fc-result{padding:0 0 10px;gap:9px;max-width:none}
+.fc-image-grid .fc-result a{margin:0 13px}
+.fc-image-grid + .fc-button{margin-top:18px}

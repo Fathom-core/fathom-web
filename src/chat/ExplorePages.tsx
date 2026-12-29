@@ -1,28 +1,83 @@
-import { useAccount } from './account'
+import { accountFetch, useAccount } from './account'
 import { useMemories, MemoryStatus, ImportMemories } from './Memory'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, Brain, Image as ImageIcon, Plus, Trash2 } from 'lucide-react'
 import type { State } from './domain'
 
 import ImageResult from './ImageResult'
 import ImageTemplates, { type StartImageChat } from './ImageTemplates'
 
-export function ImagesPage({ chats, startChat }: { chats: State['conversations']; startChat: StartImageChat }) {
-  const images = chats.flatMap(chat => chat.messages.flatMap((m, index) => m.imageId ?
+type GalleryImage = { id: string; chat: string; prompt: string; created: number }
+type GalleryPage = { images: GalleryImage[]; before: string | null }
+
+function SavedImages({ chats, startChat, openChat }: { chats: State['conversations']; startChat: StartImageChat; openChat?: (id: string) => void }) {
+  const { client, user } = useAccount()
+  const [page, setPage] = useState<GalleryPage>()
+  const [error, setError] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [request, setRequest] = useState<{ before?: string; attempt: number }>({ attempt: 0 })
+  const [count, setCount] = useState(12)
+  const signedIn = !!user
+  // Refresh if a generation completes while this view is open, or history
+  // sync reports that a source conversation was removed.
+  const imageVersion = signedIn ? chats.filter(c => !c.temporary).flatMap(c => c.messages.flatMap(m => m.imageId ? [c.id + ':' + m.imageId] : [])).sort().join('|') : ''
+  const previousVersion = useRef(imageVersion)
+  useEffect(() => {
+    if (!signedIn || previousVersion.current === imageVersion) return
+    previousVersion.current = imageVersion
+    setRequest(r => ({ attempt:r.attempt+1 }))
+  }, [signedIn, imageVersion])
+  useEffect(() => {
+    if (!client || !signedIn) return
+    const controller = new AbortController()
+    setBusy(true); setError(false)
+    const suffix = request.before ? '?before=' + encodeURIComponent(request.before) : ''
+    void (async () => {
+      try {
+        const response = await accountFetch(client, '/api/chats/images' + suffix, {
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]),
+        })
+        if (!response.ok) throw Error()
+        const result: GalleryPage = await response.json()
+        if (!Array.isArray(result.images) || (result.before !== null && typeof result.before !== 'string')) throw Error()
+        if (controller.signal.aborted) return
+        setPage(previous => ({
+          before: result.before,
+          images: request.before && previous ? [...new Map([...previous.images, ...result.images].map(image => [image.chat + ':' + image.id, image])).values()] : result.images,
+        }))
+      } catch { if (!controller.signal.aborted) setError(true) }
+      finally { if (!controller.signal.aborted) setBusy(false) }
+    })()
+    return () => controller.abort()
+  }, [client, signedIn, request])
+  const local = signedIn ? [] : chats.filter(chat => !chat.temporary).flatMap(chat => chat.messages.flatMap((m, index) => m.imageId ?
     [{ id: m.imageId, chat: chat.id, prompt: chat.messages[index-1]?.text || '', created: m.at }] : []))
     .sort((a,b) => b.created - a.created)
-  const [count, setCount] = useState(12)
+  const images = signedIn ? page?.images ?? [] : local.slice(0,count)
+  if (signedIn && !page && !error) return <div className="fc-explore-empty" role="status">Loading your images…</div>
+  return <>
+    {images.length > 0 && <div className="fc-image-grid">{images.map(image => <figure key={image.chat + ':' + image.id}>
+      <ImageResult {...image}/><figcaption><strong>{image.prompt || 'Generated image'}</strong><small>{new Date(image.created).toLocaleDateString()}</small>
+        {openChat && <button className="fc-image-open-chat" onClick={() => openChat(image.chat)}>Open chat <ArrowRight size={13}/></button>}
+      </figcaption>
+    </figure>)}</div>}
+    {error ? <div role="alert" className="fc-banner">Could not load your images. <button disabled={busy} onClick={() => setRequest(r => ({...r, attempt:r.attempt+1}))}>Retry</button></div> :
+      signedIn ? page?.before && <button className="fc-button" disabled={busy} onClick={() => setRequest(r => ({before:page.before!, attempt:r.attempt+1}))}>{busy ? 'Loading…' : 'Show more'}</button> :
+      count < local.length && <button className="fc-button" onClick={() => setCount(count+12)}>Show more</button>}
+    {!error && !busy && !images.length && <div className="fc-explore-empty"><ImageIcon size={30} /><h2>No generated images yet</h2><p>Images from your saved chats appear here.</p><button className="fc-button" onClick={() => startChat('')}>Open chat <ArrowRight size={16} /></button></div>}
+  </>
+}
+
+export function ImagesPage({ chats, startChat, openChat }: { chats: State['conversations']; startChat: StartImageChat; openChat?: (id: string) => void }) {
+  const { user } = useAccount()
   const [tab, setTab] = useState<'templates' | 'saved'>('templates')
   return <section className="fc-section fc-explore-page fc-image-explore"><span className="fc-overline">FATHOM / EXPLORE</span><h1>Images</h1>
     <p className="fc-image-explore-subtitle">Find a style you love, or describe something entirely new.</p>
     <div className="fc-image-explore-tabs" aria-label="Image views">
       <button type="button" aria-pressed={tab === 'templates'} onClick={() => setTab('templates')}>Templates</button>
-      <button type="button" aria-pressed={tab === 'saved'} onClick={() => setTab('saved')}>Your images {images.length > 0 && <small>{images.length}</small>}</button>
+      <button type="button" aria-pressed={tab === 'saved'} onClick={() => setTab('saved')}>Your images</button>
     </div>
-    {tab === 'templates' ? <ImageTemplates startChat={startChat} /> : images.length ? <><div className="fc-image-grid">{images.slice(0,count).map(image => <figure key={image.id}>
-      <ImageResult {...image}/><figcaption><strong>{image.prompt}</strong><small>{new Date(image.created).toLocaleDateString()}</small></figcaption>
-    </figure>)}</div>{count < images.length && <button className="fc-button" onClick={() => setCount(count+12)}>Show more</button>}</> :
-    <div className="fc-explore-empty"><ImageIcon size={30} /><h2>No generated images yet</h2><p>Images from your saved chats appear here.</p><button className="fc-button" onClick={() => startChat('')}>Open chat <ArrowRight size={16} /></button></div>}
+    {tab === 'templates' ? <ImageTemplates startChat={startChat} /> : <SavedImages key={user?.id ?? 'guest'} chats={chats} startChat={startChat} openChat={openChat}/>}
   </section>
 }
 
