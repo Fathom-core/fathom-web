@@ -189,7 +189,7 @@ it('closes the workspace menu using Escape or an outside pointer', () => {
 
 it('offers the sidebar actions without navigating away from the current workspace', () => {
   render(<CloudApp />)
-  fireEvent.click(screen.getByRole('button', { name: 'First light', exact:true }))
+  fireEvent.click(screen.getByRole('button', { name: /^First light$/ }))
   expect(location.pathname).toContain('/cloud/workspaces/')
   fireEvent.click(screen.getByRole('button', { name: 'Sidebar actions for First light' }))
   expect(screen.getByRole('menuitem', { name: 'Pin workspace' })).toBeTruthy()
@@ -202,7 +202,7 @@ it('offers the sidebar actions without navigating away from the current workspac
 
 it('shows the chat-style composer with file attachments, microphone and model picker but no voice mode', () => {
   render(<CloudApp />)
-  fireEvent.click(screen.getByRole('button', { name: 'First light', exact:true }))
+  fireEvent.click(screen.getByRole('button', { name: /^First light$/ }))
   expect(screen.getByRole('button', { name: 'Add files' })).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Dictate message' })).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Choose model' })).toBeTruthy()
@@ -224,7 +224,7 @@ it('shows the chat-style composer with file attachments, microphone and model pi
 
 it('uses the same menu from the workbar and preserves the active workspace', () => {
   render(<CloudApp />)
-  fireEvent.click(screen.getByRole('button', {name:'First light',exact:true}))
+  fireEvent.click(screen.getByRole('button', {name:/^First light$/}))
   fireEvent.click(screen.getByRole('button', {name:'Current workspace actions'}))
   expect(screen.getByRole('menuitem', {name:'Pin workspace'})).toBeTruthy()
   fireEvent.click(screen.getByRole('menuitem',{name:'Workspace details'}))
