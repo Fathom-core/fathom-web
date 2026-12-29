@@ -7,12 +7,14 @@ import './model-catalog.css'
 const supportText = (value: CatalogModel['vision']) => value === 'yes' ? 'Yes' : value === 'no' ? 'No' : 'Unknown'
 type Props = {
   models: CatalogModel[]; query: string; setQuery: (value: string) => void; activeModel: string;
-  favorites: string[]; busy: boolean; working: boolean; hasImages: boolean;
+  favorites: string[]; busy: boolean; working: boolean; hasImages: boolean; allowImages?: boolean; imageEnabled?: boolean;
   onSelect: (id: string) => void; onFavorite?: (id: string, enabled: boolean) => void; onConnect: () => void
 }
 
-export default function ModelCatalogDropdown({models,query,setQuery,activeModel,favorites,busy,working,hasImages,onSelect,onFavorite,onConnect}: Props) {
+export default function ModelCatalogDropdown({models,query,setQuery,activeModel,favorites,busy,working,hasImages,allowImages=false,imageEnabled=true,onSelect,onFavorite,onConnect}: Props) {
   const [limit,setLimit] = useState(60)
+  const imageSelectable = (m:CatalogModel) => allowImages && imageEnabled && (hasImages ? m.operations.edit : m.operations.generate || m.operations.edit)
+  const selectable = (m:CatalogModel) => (m.available && (!hasImages || m.vision!=='no')) || imageSelectable(m)
   const results = useMemo(() => {
     const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
     return models.filter(m => {
@@ -21,17 +23,17 @@ export default function ModelCatalogDropdown({models,query,setQuery,activeModel,
         m.imageGeneration === 'yes' ? 'image generation creation text to image' : ''].join(' ').toLowerCase()
       return terms.every(term => haystack.includes(term))
     }).sort((a,b) =>
-      (hasImages ? Number(b.vision === 'yes' && b.available) - Number(a.vision === 'yes' && a.available) : 0)
+      (hasImages ? Number(selectable(b)) - Number(selectable(a)) : 0)
       || Number(favorites.includes(b.id)) - Number(favorites.includes(a.id))
-      || Number(b.available) - Number(a.available)
+      || Number(selectable(b)) - Number(selectable(a))
       || Number(b.billing==='free_allowance') - Number(a.billing==='free_allowance')
       || Number(!!b.group) - Number(!!a.group))
-  }, [models,query,favorites,hasImages])
+  }, [models,query,favorites,hasImages,allowImages,imageEnabled])
   return <div className="fc-model-dropdown" aria-label="Available models">
     <input autoFocus placeholder="Search models or providers" aria-label="Search models or skills" value={query} onChange={e=>{setLimit(60);setQuery(e.target.value)}} />
     {results.slice(0,limit).map(m => <div className="fc-model-row" key={m.id}>
       <button type="button" className="fc-option" aria-label={m.name+', '+m.provider} aria-pressed={m.id===activeModel}
-        disabled={working || busy || !m.available || (hasImages && m.vision==='no')} onClick={()=>onSelect(m.id)}>
+        disabled={working || busy || !selectable(m)} onClick={()=>onSelect(m.id)}>
         <span>
           <strong>{m.name}</strong>
           <small title={m.provider+' · '+m.category}>{m.providerLabel}</small>
@@ -40,8 +42,8 @@ export default function ModelCatalogDropdown({models,query,setQuery,activeModel,
           <small>{m.focus.length ? m.focus.join(' · ') : 'Use cases not reported'}{m.focus.length>0 && !m.specialtiesReported && ' · Specialties not reported'}</small>
           <small>Image input: {supportText(m.vision)} · Image generation: {supportText(m.imageGeneration)}</small>
           {m.available && <small>Native tools · {supportText(toolSupport(m, m.providerId))}</small>}
-          {!m.available && <small>{m.capabilities.includes('No inference access') ? 'Check Venice balance or key limit; refresh models' : m.operations.generate || m.operations.edit ? 'Select in Image mode' : m.imageGeneration === 'yes' ? 'Image endpoint unverified' : m.providerId === 'clod' && m.capabilities.some(c => /Output: (video|speech|music|transcription)/.test(c)) ? 'Future media support' : 'Not available in Fathom chat'}</small>}
-          {m.available && (m.operations.generate || m.operations.edit) && <small>Select in Image mode</small>}
+          {!m.available && <small>{m.capabilities.includes('No inference access') ? 'Check Venice balance or key limit; refresh models' : m.operations.generate || m.operations.edit ? !allowImages ? 'Image generation requires a saved chat' : !imageEnabled ? 'Disabled in Tools & resources' : hasImages && !m.operations.edit ? 'Does not support image editing' : 'Creates images directly in chat' : m.imageGeneration === 'yes' ? 'Image endpoint unverified' : m.providerId === 'clod' && m.capabilities.some(c => /Output: (video|speech|music|transcription)/.test(c)) ? 'Future media support' : 'Not available in Fathom chat'}</small>}
+          {m.available && (m.operations.generate || m.operations.edit) && <small>{imageEnabled ? 'Creates images directly in chat' : 'Image generation disabled in Settings'}</small>}
           {hasImages && m.available && m.vision==='no' && <small>Text only</small>}
         </span>
         {m.id===activeModel && <Check size={16}/>}
