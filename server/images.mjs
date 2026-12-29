@@ -1,7 +1,7 @@
 import { AwsClient } from 'aws4fetch'
 import sharp from 'sharp'
 import { ChatError, postBytes, clodResponseIdentity } from './completion.mjs'
-import { reportedTokens } from './provider-usage.mjs'
+import { reportedTokens, tokenParts } from './provider-usage.mjs'
 import { fluxProvider, fluxModelId } from './flux-pilot.mjs'
 import { evomapImageChat } from '../shared/chat-models.mjs'
 
@@ -106,21 +106,21 @@ async function evomapImageError(response, status) {
 
 export async function requestImage(route, prompt, source, signal, send = postBytes) {
   if (route.provider === fluxProvider) {
-    if (source || route.model.id !== fluxModelId) throw new ChatError('Fathom Image only supports text-to-image generation.')
-    if (!/^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[0-9a-f]{32}\/ai\/run$/i.test(route.base)) throw new ChatError('Fathom Image is not configured.')
-    if (!prompt.trim() || prompt.length>2048) throw new ChatError('Fathom Image supports prompts up to 2,048 characters.')
+    if (source || route.model.id !== fluxModelId) throw new ChatError('Apollo Vision only supports text-to-image generation.')
+    if (!/^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[0-9a-f]{32}\/ai\/run$/i.test(route.base)) throw new ChatError('Apollo Vision is not configured.')
+    if (!prompt.trim() || prompt.length>2048) throw new ChatError('Apollo Vision supports prompts up to 2,048 characters.')
     signal.throwIfAborted()
     const response = await send(new URL(route.base+'/'+fluxModelId), {Authorization:'Bearer '+route.credential(),'Content-Type':'application/json'}, JSON.stringify({prompt,steps:4}), signal)
     if (response.statusCode!==200) {
       const status=response.statusCode
       response.destroy()
-      throw new ChatError([401,403].includes(status) ? 'Fathom Image provider refused access.' : [402,429].includes(status) ? 'Fathom Image free allowance or rate limit reached.' : 'Fathom Image provider returned HTTP '+status+'. No retry was made.')
+      throw new ChatError([401,403].includes(status) ? 'Apollo Vision provider refused access.' : [402,429].includes(status) ? 'Apollo Vision free allowance or rate limit reached.' : 'Apollo Vision provider returned HTTP '+status+'. No retry was made.')
     }
     const raw=await bounded(response,24*1024*1024)
     let result
-    try { result=JSON.parse(raw.toString()) } catch { throw new ChatError('Fathom Image provider returned invalid JSON.') }
+    try { result=JSON.parse(raw.toString()) } catch { throw new ChatError('Apollo Vision provider returned invalid JSON.') }
     const encoded=result?.result?.image
-    if(result?.success!==true || typeof encoded!=='string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) throw new ChatError('Fathom Image returned no inline image.')
+    if(result?.success!==true || typeof encoded!=='string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) throw new ChatError('Apollo Vision returned no inline image.')
     return validate(Buffer.from(encoded,'base64'))
   }
   const google = route.provider === 'gemini'
@@ -167,7 +167,7 @@ export async function requestImage(route, prompt, source, signal, send = postByt
       : [404, 405].includes(status) ? 'Image endpoint unavailable on this connection.'
       : 'Image request failed (HTTP ' + status + '). Check model, prompt and reference.')
   }
-  let tokens
+  let tokens, parts, generated = false
   try {
     let identity
     if (clod) {
@@ -179,13 +179,16 @@ export async function requestImage(route, prompt, source, signal, send = postByt
     try { result = JSON.parse(raw.toString()) }
     catch { throw new ChatError('The image endpoint returned an invalid response.') }
     tokens = reportedTokens(result)
+    parts = tokenParts(result)
     identity?.check(result.model)
     identity?.requireVerified()
     const data = google ? result.candidates?.[0]?.content?.parts?.find(p => !p.thought && p.inlineData?.data)?.inlineData.data
       : evo ? inlineCompletionImage(result) : result.data?.[0]?.b64_json
     if (typeof data !== 'string') throw new ChatError('No image returned. Check content restrictions and inline image support.')
-    return validate(Buffer.from(data, 'base64'))
-  } finally { await route.recordUsage?.('image', tokens) }
+    const image = await validate(Buffer.from(data, 'base64'))
+    generated = true
+    return image
+  } finally { await route.recordUsage?.('image', tokens, {...parts,generated}) }
 }
 
 export const objectKey = (user, chat, id) => 'images/' + user + '/' + chat + '/' + id

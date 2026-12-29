@@ -4,8 +4,9 @@ import { z } from 'zod'
 import { providers } from '../shared/providers.mjs'
 import { baseFor, discover, ProviderError } from './discovery.mjs'
 import { legacyModelGroup } from './model-groups.mjs'
-import { fluxCatalog, fluxRef } from './flux-pilot.mjs'
-import { usageForAccount } from './provider-usage.mjs'
+import { generalCatalog, generalModels, unavailableModels } from './general-models.mjs'
+import { canChat, imageOperations } from '../shared/chat-models.mjs'
+import { activityForAccount, usageForAccount } from './provider-usage.mjs'
 
 class DiscoveryBusy extends Error {}
 const key = z.string().trim().min(8).max(2048).regex(/^[!-~]+$/)
@@ -18,6 +19,7 @@ const command = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('remove'), ...connection }),
   z.strictObject({ action: z.literal('favorite'), model, enabled: z.boolean() }),
   z.strictObject({ action: z.literal('default'), model: z.union([model, z.literal('')]) }),
+  z.strictObject({ action:z.literal('general-model'), id:z.enum(generalModels.map(item=>item.id)), enabled:z.boolean() }),
   z.strictObject({ action: z.literal('shared-keys'), enabled: z.boolean() }),
 ])
 
@@ -50,15 +52,15 @@ export function unseal(user, c) {
 }
 
 // Explicit output projection. Never spread stored connection objects into a response.
-function present(user, registry) {
+function present(user, registry, blocked) {
   const { connections, defaultModel, favoriteModels, sharedKeysEnabled } = registry
   const legacyModels = connections.flatMap(c => {
     const model = legacyModelGroup(c)
     return model ? [{provider: c.provider, model, mask: c.mask}] : []
   })
-  const sharedModels = fluxCatalog(user,registry)
+  const {sharedModels,settings} = generalCatalog(user,registry,blocked)
   return {
-    defaultModel, favoriteModels, ...(sharedModels.length ? {sharedModels} : {}),
+    generalModels:settings, defaultModel, favoriteModels, ...(sharedModels.length ? {sharedModels} : {}),
     ...(sharedKeysEnabled === undefined ? {} : {sharedKeysEnabled}),
     ...(legacyModels.length ? { legacyModels } : {}),
     connections: connections.map(c => ({ id: c.id, provider: c.provider, endpoint: c.endpoint,
@@ -66,18 +68,27 @@ function present(user, registry) {
   }
 }
 
-async function apply(user, registry, input, load) {
+async function apply(user, registry, input, images, blocked, load) {
   const { connections } = registry
   const { action } = input
-  if (action === 'shared-keys') {
-    registry.sharedKeysEnabled = input.enabled
-    // There are currently no enabled platform-owned/default keys. Never turn
-    // on an upstream shared provider or modify a personal key here.
+  if (action === 'general-model' || action === 'shared-keys') {
+    if (action === 'shared-keys') {
+      registry.sharedKeysEnabled = input.enabled
+      delete registry.generalPreferences
+    } else {
+      registry.generalPreferences = {...registry.generalPreferences, [input.id]:input.enabled}
+    }
+    if (!input.enabled && generalModels.some(item => item.model.ref === registry.defaultModel &&
+        (action === 'shared-keys' || item.id === input.id))) registry.defaultModel = ''
     return
   }
+  const { sharedModels } = generalCatalog(user,registry,blocked)
   if (action === 'default' || action === 'favorite') {
     const removeOldFavorite = action === 'favorite' && !input.enabled && registry.favoriteModels.includes(input.model)
-    if (input.model && !removeOldFavorite && !(action==='favorite' && input.model===fluxRef && fluxCatalog(user,registry).length) && !connections.some(c => c.models.some(m => m.ref === input.model)))
+    const connected = connections.some(c => c.models.some(m => m.ref === input.model &&
+      (action === 'favorite' || (!m.group && !m.legacy && !m.id.startsWith('fathom-group/') &&
+        (canChat(m,c.provider) || (images && imageOperations(m,c.provider).generate))))))
+    if (input.model && !removeOldFavorite && !sharedModels.some(m=>m.ref===input.model) && !connected)
       throw new ProviderError('Model unavailable. Reload your connections.')
     if (action === 'default') registry.defaultModel = input.model
     else {
@@ -115,12 +126,14 @@ async function apply(user, registry, input, load) {
     c.checkedAt = new Date().toISOString()
   }
   const refs = new Set(connections.flatMap(row => [...row.models.map(m => m.ref), legacyModelGroup(row)?.ref].filter(Boolean)))
-  registry.favoriteModels = registry.favoriteModels.filter(ref => refs.has(ref) || (ref===fluxRef && fluxCatalog(user,registry).length))
+  for (const item of generalModels) refs.add(item.model.ref)
+  registry.favoriteModels = registry.favoriteModels.filter(ref => refs.has(ref))
   if (!refs.has(registry.defaultModel)) registry.defaultModel = ''
 }
 
 export function providerRouter(sql, load = discover) {
   const router = Router()
+  router.use((_req,res,next)=>{res.set('Cache-Control','private, no-store');next()})
   const discovering = new Set()
   // Keep model discovery from monopolizing the small shared backend. Local
   // registry edits (including removing a key) must remain available.
@@ -132,7 +145,14 @@ export function providerRouter(sql, load = discover) {
   }
   router.get('/usage', async (req,res) => {
     if (!req.accountId) return res.sendStatus(401)
-    try { res.json({connections: await usageForAccount(sql, req.accountId)}) }
+    const days = req.query.days
+    if (days !== undefined && !['7','30','90'].includes(days)) return res.sendStatus(400)
+    try {
+      const connections = await usageForAccount(sql, req.accountId)
+      if (!days) return res.json({connections})
+      const activity = await activityForAccount(sql,req.accountId,Number(days))
+      res.json({connections,activity})
+    }
     catch { res.status(503).json({error:'Provider usage is unavailable. Try again later.'}) }
   })
   router.route('/').get(handle).post(handle)
@@ -140,23 +160,27 @@ export function providerRouter(sql, load = discover) {
     const user = req.accountId
     if (!user) return res.sendStatus(401)
     try {
-      const [row] = await sql`SELECT revision, registry FROM fathom_app.provider_accounts WHERE user_id = ${user}`
+      const [row] = await sql`SELECT p.revision, p.registry, u.preferences->'imageGeneration' AS images
+        FROM (SELECT ${user}::uuid AS id) a LEFT JOIN fathom_app.provider_accounts p ON p.user_id=a.id
+        LEFT JOIN fathom_app.user_preferences u ON u.user_id=a.id`
+      const images = row?.images !== false
+      const blocked = await unavailableModels(sql,user,images)
       const registry = row?.registry ?? { connections: [], favoriteModels: [], defaultModel: '' }
       if (req.method === 'POST') {
         const parsed = command.safeParse(req.body)
         if (!parsed.success) throw new ProviderError('Select a provider and check your input.')
-        await apply(user, registry, parsed.data, (...args) => boundedLoad(user, ...args))
+        await apply(user, registry, parsed.data, images, blocked, (...args) => boundedLoad(user, ...args))
         const data = JSON.stringify(registry)
         if (Buffer.byteLength(data) > 3_000_000) throw new ProviderError('Combined catalog exceeds the account size limit.')
         // Compare-and-swap also prevents a slow reconnect from reviving a deleted key.
-        const written = row
+        const written = row?.revision
           ? await sql`UPDATE fathom_app.provider_accounts SET registry = ${data}::jsonb, revision = ${randomUUID()}, updated_at = now()
               WHERE user_id = ${user} AND revision = ${row.revision} RETURNING revision`
           : await sql`INSERT INTO fathom_app.provider_accounts(user_id, revision, registry)
               VALUES (${user}, ${randomUUID()}, ${data}::jsonb) ON CONFLICT DO NOTHING RETURNING revision`
         if (!written.length) return res.status(409).json({ error: 'Connections changed elsewhere. Reload and retry.' })
       }
-      return res.json(present(user,registry))
+      return res.json(present(user,registry,blocked))
     } catch (error) {
       if (error instanceof DiscoveryBusy) return res.status(429).json({ error: 'Model discovery is busy. Wait for the current check and try again.' })
       if (error instanceof ProviderError) return res.status(422).json({ error: error.message })

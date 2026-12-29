@@ -38,7 +38,8 @@ export default function ModelCatalogDropdown({models,query,setQuery,activeModel,
           <strong>{m.name}</strong>
           <small title={m.provider+' · '+m.category}>{m.providerLabel}</small>
           {m.group && <small>Automatic selection · {m.group.members.length} connected {m.group.members.length === 1 ? 'model' : 'models'}</small>}
-          {m.providerId === 'fathom_image_pilot' && <small>Private pilot · free daily allowance · generation only</small>}
+          {m.providerId === 'fathom_image_pilot' && <small>Shared daily limit · generation only</small>}
+          {m.providerId === 'fathom_apollo' && <small>Shared monthly limit · text only</small>}
           {m.providerId === 'clod' && <small>{m.billing === 'free_allowance' ? 'Free allowance · limits apply; excess may bill' : m.billing === 'metered' ? 'Metered · charges may apply' : 'Pricing unknown · check CLōD'}</small>}
           <small>{m.focus.length ? m.focus.join(' · ') : 'Use cases not reported'}{m.focus.length>0 && !m.specialtiesReported && ' · Specialties not reported'}</small>
           <small>Image input: {supportText(m.vision)} · Image generation: {supportText(m.imageGeneration)}</small>

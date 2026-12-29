@@ -103,6 +103,35 @@ generated media and prompt data according to its project settings:
 
 ### API keys and usage settings
 
-The General keys toggle is saved atomically in an account's provider registry (`sharedKeysEnabled`, default true). It does not enable shared credentials on the server: the current deployment has no platform-owned models (`modelGroups: false`). The existing personal BYOK catalog/selection stays unchanged. A future platform catalog and resolver must both check `sharedKeysEnabled !== false` before exposing or resolving platform models. The saved toggle never affects users' own keys. No general key or model is fabricated by this release.
+The dashboard is at `/app/settings/providers`. General model preferences live in the existing account registry with revision checks. Each defaults to on unless the account previously opted out of shared models. The older shared-keys command still sets all preferences. New entries in `server/general-models.mjs` need their own validated route and quota check. Clients receive display metadata only.
 
-Apply `migrations/012-provider-usage.sql` as schema owner; grant the backend runtime `SELECT, INSERT, UPDATE` on `fathom_app.provider_usage`. `GET /api/providers/usage` returns per-current-key counts of HTTP 200 upstream chat rounds, image and speech requests, with provider-reported token totals when available. It never reports provider balances or billing, never estimates tokens, and never polls/spends through providers. Calls using browser-native voice are not provider requests and are excluded. Counter data is aggregate metadata only, including the temporary chat route, without chat/request IDs or content. Historical requests and calls outside Fathom are not included; missing provider token reports, transport errors, and accounting write failures can undercount actual consumption. Reconnecting preserves counters; replacing a key starts a separate counter identity; old key counters are not exposed. User deletion cascades aggregate rows. A missing/unavailable usage table displays an unavailable state; usage-accounting failures do not replay inference or disrupt already-requested outputs.
+New chats use the selected eligible default. A disabled or removed choice falls back only to an available built-in text assistant. When none is available the user chooses explicitly. This includes BYOK plans with potentially billable overages. Image-only defaults enter image mode. Temporary text chat requires a text model. Existing chats retain their saved model and cannot send to a disabled route. Reload to pick up changes from another device.
+
+#### Database and counting
+
+Apply migrations as the schema owner before deploying the API. Check existing tables first, especially if using the Apollo pilot from PR #104. No backfill, key replacement or credential rotation is required. Grant the runtime role SELECT, INSERT and UPDATE on these tables.
+
+| Migration | Table in fathom_app | Purpose |
+| --- | --- | --- |
+| Existing 012 | provider_usage | Lifetime totals for current personal keys |
+| 015 | apollo_monthly_usage | Shared monthly text reservations, identical to PR #104 |
+| Existing 016 | flux_pilot_daily | Shared daily image reservations across both access modes |
+| 017 | model_activity | Daily UTC aggregates by account, source, provider and model |
+
+`GET /api/providers/usage` retains lifetime counts of accepted upstream chat, image and speech requests, plus reported total tokens. Reconnecting preserves the counter identity. Replacement starts a new key counter. Removed keys cannot be inspected. Browser speech and external requests are excluded.
+
+`GET /api/providers/usage?days=7` adds daily and per-model summaries. The other supported windows are 30 and 90 days, including today in UTC. Counts cover HTTP 200 chat rounds (including tool continuations) and validated images, including edits, before storage. Blocked public images are excluded. Activity begins with the upgrade and survives key changes. Old totals lack dates and cannot populate the chart. Input and output are independently nullable, including when the provider only reports a combined total. A zero report counts as reported. Missing reports and failed accounting writes can understate totals. No balances, costs or token estimates are calculated. Failed accounting never triggers another inference.
+
+The daily table contains aggregate metadata only, including for temporary chat. It has no credentials, keys, message content or conversation IDs. Account deletion cascades. The API limits visibility to 90 days. Older rows stay until account deletion unless the operator applies a separate retention policy.
+
+#### Public release gates
+
+**Hold public activation for verification and approval.** All public switches default off. Verification flags record an operator decision. They cannot verify live credentials, moderation quality, external spending controls or consent on their own.
+
+1. In an isolated staging environment, check migration grants, signed accounts, opt-out, direct route denial, quotas and token reporting. Test restricted credentials, timeouts, policy rejections, cancellation, private R2 and provider responses with authorized benign requests. Confirm zero paid overage and no downstream fallback. Never use a personal key for these routes.
+2. Disclose the processors and confirm privacy approval. Public Apollo text uses a fixed Modal route and checks bounded context and buffered responses through OpenAI moderation. Public Vision uses Cloudflare FLUX.1 Schnell and checks the prompt and generated image before storage. Both require a separate, restricted server-only `APOLLO_MODERATION_KEY`. Missing or invalid checks block delivery.
+3. Text requires a dedicated `APOLLO_MODAL_KEY` proxy credential, a verified endpoint matching `server/apollo.mjs`, and `APOLLO_MONTHLY_REQUEST_LIMIT` from 1 to 10,000. Confirm the Modal spend cap and single GPU container. The local concurrency lease assumes a single Render instance. Only after review set `APOLLO_PUBLIC_VERIFIED` and, after approval, `APOLLO_ENABLED` to true.
+4. Vision requires the server-only Workers AI account ID and scoped token in [IMAGES.md](IMAGES.md). Verify the free plan, remaining capacity, image safety and storage. Set `FATHOM_IMAGE_PILOT_DAILY_LIMIT` from 1 to 10 globally. Keep the private pilot off outside an approved private test. Only after review set `APOLLO_VISION_PUBLIC_VERIFIED` and, after approval, `APOLLO_VISION_PUBLIC` to true.
+5. The database reserves capacity before public moderation or inference. Failures and cancellations can consume reservations. Quotas are global UTC counters. Exhausted or unreadable quotas hide the route on catalog reload. To stop new shared requests disable both public switches and the private pilot switch on all instances. Keep the additive tables for rollback.
+
+Local evidence uses mocked providers and disposable PGlite. Run `npm test`, `npx tsc -b --force` and `npm run build`. Screenshots in `.github/qa/usage` show synthetic fixture activity and simulated route availability exclusively for visual testing.

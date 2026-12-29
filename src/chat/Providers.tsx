@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { describeModel, chooseDefault } from '../../shared/chat-models.mjs'
+import { describeModel } from '../../shared/chat-models.mjs'
 import { identify, providers } from '../../shared/providers.mjs'
 import { accountRequest, useAccount } from './account'
+import { UsageDashboard, type Activity } from './UsageDashboard'
 import './providers.css'
 
 type Model = { id: string; ref: string; name: string; capabilities: string[]; context: string; focus?: string[]; group?: { members: string[] }; legacy?: boolean; billing?: 'free_allowance' | 'metered' | 'unknown' }
 type Connection = { id: string; provider: string; mask: string; endpoint: string; models: Model[]; checkedAt: string }
-type Catalog = { sharedModels?: Model[]; sharedKeysEnabled?: boolean; legacyModels?: {provider: string; model: Model; mask: string}[]; connections: Connection[]; favoriteModels: string[]; defaultModel: string }
+type GeneralModel = {id:string; name:string; description:string; enabled:boolean; available:boolean}
+type Catalog = { generalModels?: GeneralModel[]; sharedModels?: (Model & {provider?:string})[]; sharedKeysEnabled?: boolean; legacyModels?: {provider: string; model: Model; mask: string}[]; connections: Connection[]; favoriteModels: string[]; defaultModel: string }
 const empty: Catalog = { connections: [], favoriteModels: [], defaultModel: '' }
 
-export function useProviders() {
+export function useProviders(images=true) {
   const { client, user } = useAccount()
   const [catalog, setCatalog] = useState(empty)
   const [busy, setBusy] = useState(false)
@@ -41,20 +43,24 @@ export function useProviders() {
   }, [run])
   const { catalogModels, legacyModels } = useMemo(() => {
     const option = (m: Model, providerId: string, mask: string) => ({
-      id: m.ref, name: m.name, provider: providerId==='fathom_image_pilot' ? 'Fathom' : (providers[providerId] || providerId) + ' ' + mask,
-      providerLabel: ({gemini:'Google',evomap:'EvoMap',evomap_gateway:'EvoMap',freeai:'FreeAI',custom:'Custom API',fathom_image_pilot:'Fathom · Cloudflare'} as Record<string,string>)[providerId] || providers[providerId] || providerId,
+      id: m.ref, name: m.name, provider: providerId.startsWith('fathom_') ? 'Fathom' : (providers[providerId] || providerId) + ' ' + mask,
+      providerLabel: ({gemini:'Google',evomap:'EvoMap',evomap_gateway:'EvoMap',freeai:'FreeAI',custom:'Custom API',fathom_image_pilot:'Fathom · Cloudflare',fathom_apollo:'Fathom · Modal'} as Record<string,string>)[providerId] || providers[providerId] || providerId,
       category: m.id, group: m.group, legacy: m.legacy, billing: m.billing, providerId, capabilities: m.capabilities, context: m.context,
       ...describeModel(m, providerId),
     })
     return {
-      catalogModels: [...(catalog.sharedModels || []).map(m=>option(m,'fathom_image_pilot','')), ...catalog.connections.flatMap(c => c.models.filter(m => !m.group && !m.legacy && !m.id.startsWith('fathom-group/')).map(m => option(m, c.provider, c.mask)))],
+      catalogModels: [...(catalog.sharedModels || []).map(m=>option(m,m.provider||'fathom_image_pilot','')), ...catalog.connections.flatMap(c => c.models.filter(m => !m.group && !m.legacy && !m.id.startsWith('fathom-group/')).map(m => option(m, c.provider, c.mask)))],
       legacyModels: (catalog.legacyModels || []).map(c => option(c.model, c.provider, c.mask)),
     }
   }, [catalog])
   const models = useMemo(() => catalogModels.filter(m => m.available), [catalogModels])
-  // A retired or unavailable saved model stays selected until an explicit
-  // replacement. Do not silently switch a user's provider or incur charges.
-  return { ...catalog, savedDefaultModel: catalog.defaultModel, sharedKeysEnabled: catalog.sharedKeysEnabled !== false, defaultModel: catalog.defaultModel || chooseDefault(models.filter(m => m.providerId !== 'clod' || m.billing === 'free_allowance'), '', catalog.favoriteModels), models, catalogModels, legacyModels, run, error, busy, signedIn: !!user }
+  const eligible = useMemo(()=>catalogModels.filter(m=>m.available || (images && m.operations.generate)),[catalogModels,images])
+  // Only a verified platform text route is a safe automatic choice. A BYOK
+  // allowance can still bill overages. Never infer consent from a favorite.
+  const automatic = models.find(m=>m.providerId==='fathom_apollo')?.id || ''
+  const saved = eligible.find(m=>m.id===catalog.defaultModel)?.id || ''
+  return { ...catalog, defaultModel:saved || automatic, savedDefaultModel:saved, automatic,
+    eligible, models, catalogModels, legacyModels, run, error, busy, signedIn:!!user }
 }
 
 type Engine = ReturnType<typeof useProviders>
@@ -80,9 +86,9 @@ export function ProviderSettings({ engine, usage }: { engine: Engine; usage?: Co
     setHasKey(false)
   }
   return <div className="fc-settings-group fc-providers" id="providers">
-    <h2>Your API keys</h2>
+    <h2>Personal API keys</h2>
     {!signedIn ? <p>Sign in to connect a provider and discover models.</p> : <>
-      <p>Paste your API key to discover models. Keys are encrypted on the server.</p>
+      <p>Paste a key to discover models. Keys are encrypted on the server.</p>
       <form autoComplete="off" onSubmit={async event => {
         event.preventDefault()
         const key = input.current?.value.trim()
@@ -148,7 +154,9 @@ export function ProviderSettings({ engine, usage }: { engine: Engine; usage?: Co
         {c.provider === 'venice' && c.models.some(m => m.capabilities.includes('No inference access')) && <small>Key verified. Venice reports no inference access. Check balance or key limit, then reconnect.</small>}
         {c.provider === 'clod' && <small>CLōD catalog prices are indicative only; a sandbox key enforces no billed requests. Check quota and key permissions at CLōD.</small>}
         {c.provider === 'kitani' && <small>Public catalog loaded. The API key is checked only when you send a chat.</small>}
-        {usage && <ConnectionUsageDetails usage={usage.find(row=>row.id===c.id)} />}
+        {usage && <details className="fu-key"><summary>Lifetime usage for this key</summary>
+          <ConnectionUsageDetails usage={usage.find(row=>row.id===c.id)} />
+        </details>}
         <small>{c.models.length} models · {c.provider === 'kitani' ? 'Catalog refreshed' : 'Last verified'} {new Date(c.checkedAt).toLocaleString()}</small>
         <div className="fc-inline-actions">
           {remove === c.id ? <>
@@ -189,42 +197,54 @@ function ConnectionUsageDetails({usage}: { usage?: ConnectionUsage }) {
   </dl>
 }
 
-// One section for the actual connections, their measured usage, default
-// model and the account-level preference for future platform-provided keys.
+type Usage = {connections:ConnectionUsage[]; activity:Activity}
 export function ApiKeysUsageSettings({engine}: {engine: Engine}) {
   const {client,user}=useAccount()
-  const [usage,setUsage]=useState<ConnectionUsage[]>()
-  const [usageError,setUsageError]=useState(false)
+  const {eligible,signedIn,busy,run,generalModels,connections}=engine
+  const [days,setDays]=useState(7)
+  const [result,setResult]=useState<{owner:string;days:number;data?:Usage;error?:boolean}>()
   const [refresh,setRefresh]=useState(0)
-  const {models,savedDefaultModel:defaultModel,legacyModels,signedIn,busy,connections,sharedKeysEnabled,run}=engine
+  // A preference-only save must not collapse the dashboard or move focus.
+  const usageRevision = connections.map(c=>c.id+':'+c.checkedAt).join(',')
+  const current = result?.owner===user?.id && result?.days===days ? result : undefined
   useEffect(()=>{
-    let mounted=true
-    setUsage(undefined);setUsageError(false)
-    if (!client || !user || busy) return
-    accountRequest(client,'/api/providers/usage').then((result:{connections:ConnectionUsage[]})=>{
-      if(mounted) {
-        if(Array.isArray(result.connections))setUsage(result.connections)
-        else setUsageError(true)
-      }
-    }).catch(()=>{if(mounted)setUsageError(true)})
-    return ()=>{mounted=false}
-  },[client,user,busy,connections,refresh])
+    if (!client || !user) return
+    const controller=new AbortController()
+    const owner=user.id
+    setResult(undefined)
+    accountRequest(client,'/api/providers/usage?days='+days,{signal:controller.signal,cache:'no-store'}).then((data:Usage)=>{
+      if (!Array.isArray(data.connections) || !Array.isArray(data.activity?.daily) || !Array.isArray(data.activity?.models))
+        throw new Error('Missing activity')
+      if (!controller.signal.aborted) setResult({owner,days,data})
+    }).catch(()=>{if (!controller.signal.aborted) setResult({owner,days,error:true})})
+    return ()=>controller.abort()
+  },[client,user,days,usageRevision,refresh])
+  const unavailable=generalModels?.filter(item=>item.enabled&&!item.available).map(item=>item.name) || []
   return <>
-    <div className="fc-settings-group fc-providers">
-      <h2>General keys</h2>
-      <label className="fc-general-keys"><span><strong>Use Fathom’s free general keys</strong><small>Show shared models alongside your personal API keys when available.</small></span><input type="checkbox" checked={sharedKeysEnabled} disabled={busy||!signedIn} onChange={e=>void run({action:'shared-keys',enabled:e.target.checked})}/></label>
-      <p>{engine.sharedModels?.length ? 'Private Fathom Image pilot · daily allowance applies.' : 'No platform-provided keys are currently available. This preference will be used when they are offered; your own connected keys are unaffected.'}</p>
-      <label>Default model<select disabled={busy || !models.length} value={defaultModel} onChange={e=>void run({action:'default',model:e.target.value})}>
-        <option value="">{models.length ? 'Choose automatically' : 'Connect a provider first'}</option>
-        {defaultModel&&!models.some(m=>m.id===defaultModel)&&<option value={defaultModel} disabled>{legacyModels.find(m=>m.id===defaultModel)?.name||'Saved model unavailable'}</option>}
-        {models.map(m=><option value={m.id} key={m.id}>{m.name} · {m.provider} · {m.category}</option>)}
-      </select></label>
-    </div>
-    <div className="fc-settings-group fc-providers">
-      <h2>Usage</h2>
-      <p>Requests accepted by connected providers through Fathom since tracking began or the key was replaced. Tokens are counted only when providers report them; totals do not include past usage, direct usage elsewhere, or provider billing. Tracking may be incomplete. No cost or balance is estimated.</p>
-      {signedIn&&<div className="fc-inline-actions"><button disabled={busy} onClick={()=>setRefresh(n=>n+1)}>Refresh usage</button>{usageError ? <small role="status">Usage unavailable. Try refreshing.</small> : !usage ? <small role="status">Loading usage…</small> : <small>Usage is shown with each connected key.</small>}</div>}
-    </div>
-    <ProviderSettings engine={engine} usage={usage}/>
+    <UsageDashboard activity={current?.data?.activity} days={days} onDays={setDays}
+      signedIn={signedIn} error={!!current?.error} reload={()=>setRefresh(n=>n+1)}/>
+    {signedIn && <section className="fc-settings-group fc-providers fu-models">
+        <h2>General models</h2>
+        {!generalModels && <p role="status">{busy?'Loading models…':'Model preferences unavailable.'}</p>}
+        {generalModels?.map(item=><label key={item.id} className="fu-model">
+          <span><strong>{item.name}</strong><small>{item.description}</small></span>
+          <input type="checkbox" role="switch" aria-label={item.name} checked={item.enabled} disabled={busy}
+            onChange={e=>void run({action:'general-model',id:item.id,enabled:e.target.checked})}/>
+        </label>)}
+        {unavailable.length>0 && <p className="fu-note">Currently unavailable · {unavailable.join(' and ')}. Your preferences remain saved.</p>}
+        {engine.sharedModels?.length ? <p className="fu-note">Shared limits apply. Public Apollo requests and results are checked by OpenAI for safety.</p> : null}
+        {engine.error && <p role="status">Could not update models. Check the connection details below.</p>}
+      </section>}
+      <section className="fc-settings-group fc-providers fu-default">
+        <h2><label htmlFor="fc-default-model">Default model</label></h2>
+        <select id="fc-default-model" disabled={busy || !eligible.length} value={engine.savedDefaultModel}
+          onChange={e=>void run({action:'default',model:e.target.value})}>
+          <option value="">{!signedIn ? 'Sign in to select a model' : !eligible.length ? (busy?'Loading models…':'No available models') :
+            engine.automatic?'Automatic · '+eligible.find(m=>m.id===engine.automatic)?.name:'Choose a model for new chats'}</option>
+          {eligible.map(m=><option value={m.id} key={m.id}>{m.name} · {m.provider}{m.providerId.startsWith('fathom_')?'':' · '+m.category}</option>)}
+        </select>
+        {signedIn && <p className="fu-note">{eligible.length?'Applies to new chats. Personal providers may charge for requests.':'Enable an available general model or connect a personal key.'}</p>}
+      </section>
+    <ProviderSettings engine={engine} usage={current?.data?.connections}/>
   </>
 }

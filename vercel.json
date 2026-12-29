@@ -1,5 +1,5 @@
 {
-  "git": { "deploymentEnabled": { "phase-4/agent-tools": false } },
+  "git": { "deploymentEnabled": { "phase-4/agent-tools": false, "feat/api-keys-usage": false } },
   "headers": [
     {
       "source": "/(.*)",
