@@ -4,6 +4,7 @@ import { ChatError, postBytes } from './completion.mjs'
 import { unseal } from './providers.mjs'
 import { recordProviderUsage, reportedTokens } from './provider-usage.mjs'
 import { baseFor } from './discovery.mjs'
+import { ariesConfig, ariesRef, synthesizeAries } from './aries-pilot.mjs'
 import { speechCapability, voices } from '../shared/speech.mjs'
 
 const formats = [
@@ -26,6 +27,10 @@ export function speechRouter(sql, send = postBytes) {
   const router = express.Router()
   const active = new Set()
   router.use((req,res,next) => req.accountId ? next() : res.sendStatus(401))
+  router.get('/aries', async (req,res)=>{
+    const [row]=await sql`SELECT registry FROM fathom_app.provider_accounts WHERE user_id=${req.accountId}`
+    res.set('Cache-Control','no-store').json({available:!!ariesConfig(req.accountId,row?.registry)})
+  })
   router.post('/:operation/:ref', express.raw({type:'application/octet-stream',limit:'4mb',inflate:false}),
     express.json({limit:'16kb'}), async (req,res) => {
       const user = req.accountId
@@ -39,6 +44,12 @@ export function speechRouter(sql, send = postBytes) {
       const signal = AbortSignal.any([controller.signal,AbortSignal.timeout(45000)])
       try {
         const [row] = await sql`SELECT registry FROM fathom_app.provider_accounts WHERE user_id=${user}`
+        if(ref===ariesRef){
+          if(operation!=='speak')throw new ChatError('Aries is a spoken-response voice, not transcription.',400)
+          const bytes=await synthesizeAries(sql,ariesConfig(user,row?.registry),req.body,signal,send)
+          if(!res.destroyed)res.set('Cache-Control','no-store').type('audio/mpeg').send(bytes)
+          return
+        }
         const connection = row?.registry.connections.find(c=>c.models.some(m=>m.ref===ref))
         const model = connection?.models.find(m=>m.ref===ref)
         if (!model || speechCapability(connection.provider,model.id,model.capabilities)!==operation)
