@@ -5,7 +5,7 @@ import './settings.css'
 
 export const settingsSections = [
   { id: 'profile', title: 'Profile & account', description: 'Profile, account details, theme and sign-in', icon: UserRound },
-  { id: 'providers', title: 'API keys & usage', description: 'Connected keys, model selection and usage', icon: KeyRound },
+  { id: 'providers', title: 'API keys & usage', description: 'Track activity and manage your models and keys.', icon: KeyRound },
   { id: 'personalization', title: 'Personalization', description: 'Custom instructions and memory', icon: SlidersHorizontal },
   { id: 'web', title: 'Tools & resources', description: 'Control which tools and resources Fathom can use', icon: Globe2 },
   { id: 'voice', title: 'Voice & audio', description: 'Microphone, speech and playback', icon: AudioLines },

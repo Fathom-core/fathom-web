@@ -80,7 +80,7 @@ beforeAll(async () => {
   vi.stubEnv('PROVIDER_ENCRYPTION_KEY', randomBytes(32).toString('base64'))
   await db.exec('create schema neon_auth; create table neon_auth."user" (id uuid primary key)')
   await db.query('insert into neon_auth."user" values ($1), ($2)', [alice, bob])
-  for (const name of ['001-account-preferences', '002-provider-engine', '003-text-chat', '004-web-tools', '005-images', '006-documents', '007-memory','008-projects','009-account-skills','012-provider-usage','013-artifacts','016-flux-pilot'])
+  for (const name of ['001-account-preferences', '002-provider-engine', '003-text-chat', '004-web-tools', '005-images', '006-documents', '007-memory','008-projects','009-account-skills','012-provider-usage','013-artifacts','015-apollo-shared','016-flux-pilot','017-model-activity'] )
     await db.exec(await readFile('migrations/' + name + '.sql', 'utf8'))
   await db.query('insert into fathom_app.user_preferences(user_id,preferences) values ($1,$2)', [alice, '{"instructions":"Concise"}'])
   const sql = database = async (strings, ...args) => {
@@ -963,7 +963,7 @@ it('stops a generation during preflight, memory recall or reservation without co
     const count = send.mock.calls.length
     const entered = Promise.withResolvers(), release = Promise.withResolvers()
     sqlBarrier = {
-      match: query => query.includes({reservation:'INSERT INTO fathom_app.conversations',memory:'FROM fathom_app.account_memory',provider:'FROM fathom_app.provider_accounts'}[stage]),
+      match: query => query.includes({reservation:'INSERT INTO fathom_app.conversations',memory:'FROM fathom_app.account_memory',provider:'JOIN fathom_app.provider_accounts p'}[stage]),
       entered, release,
     }
     const pending = call(authA, '/chats/' + id + '/turn', turn)
@@ -1229,12 +1229,14 @@ it('records accepted chat requests and only provider-reported tokens through the
   const selected=connection.models.find(m=>m.id==='gpt-4o').ref
   const before=(await (await call(authA,'/providers/usage')).json()).connections
   const baseline=before.find(c=>c.id===connection.id)
-  send.mockImplementationOnce(async()=>response([Buffer.from(delta('Metered')+'data: '+JSON.stringify({choices:[],usage:{total_tokens:19}})+'\n\ndata: [DONE]\n\n')]))
+  send.mockImplementationOnce(async()=>response([Buffer.from(delta('Metered')+'data: '+JSON.stringify({choices:[],usage:{total_tokens:19,prompt_tokens:11,completion_tokens:8}})+'\n\ndata: [DONE]\n\n')]))
   const result=await events(authA,randomUUID(),{...input(),model:selected})
   expect(result.at(-1).reply.text).toBe('Metered')
   const measured=(await (await call(authA,'/providers/usage')).json()).connections.find(c=>c.id===connection.id)
   expect(BigInt(measured.chatRequests)).toBe(BigInt(baseline.chatRequests)+1n)
   expect(BigInt(measured.reportedTokens)).toBe(BigInt(baseline.reportedTokens)+19n)
+  const {activity}=await (await call(secondDevice,'/providers/usage?days=7')).json()
+  expect(activity.models.find(m=>m.provider==='openai'&&m.model==='gpt-4o')).toMatchObject({source:'personal',input:'11',output:'8'})
   expect(BigInt(measured.tokenReports)).toBe(BigInt(baseline.tokenReports)+1n)
 })
 
@@ -1350,7 +1352,7 @@ it('offers the server-owned image pilot only to allowlisted users who opt in, ca
   try {
     Object.assign(process.env,conf)
     const catalog=await (await call(authA,'/providers')).json()
-    expect(catalog.sharedModels).toEqual([expect.objectContaining({ref:fluxRef,name:'Fathom Image (Pilot)'})])
+    expect(catalog.sharedModels).toEqual([expect.objectContaining({ref:fluxRef,name:'Apollo Vision'})])
     expect(catalog.connections).toEqual(initial.connections)
     expect(JSON.stringify(catalog)).not.toContain(conf.CF_WORKERS_AI_TOKEN)
     expect((await (await call(authB,'/providers')).json()).sharedModels).toBeUndefined()
@@ -1369,13 +1371,55 @@ it('offers the server-owned image pilot only to allowlisted users who opt in, ca
     expect(first.at(-1).reply.imageId).toBeTruthy()
     expect(render.mock.calls).toHaveLength(count+1)
     const second=await events(authA,randomUUID(),job())
-    expect(second.at(-1).reply.error).toContain('daily pilot limit')
+    expect(second.at(-1).reply.error).toContain('shared daily limit')
     expect(render.mock.calls).toHaveLength(count+1)
     const result=await db.query('SELECT reserved FROM fathom_app.flux_pilot_daily')
     expect(result.rows).toEqual([{reserved:1}])
+    const {activity}=await (await call(secondDevice,'/providers/usage?days=30')).json()
+    expect(activity.models.filter(m=>m.source==='fathom')).toMatchObject([{provider:'cloudflare',model:'Apollo Vision',images:'1',input:null,output:null}])
   } finally {
     for(const [key,val] of Object.entries(old)){if(val===undefined)delete process.env[key];else process.env[key]=val}
     await db.query('UPDATE fathom_app.user_preferences SET preferences=$1 WHERE user_id=$2',[oldPrefs,alice])
     await call(authA,'/providers',{action:'shared-keys',enabled:initial.sharedKeysEnabled!==false})
+  }
+})
+
+it('checks public image input and output before storage, counts only delivered generations and never falls back',async()=>{
+  const config={APOLLO_VISION_PUBLIC:'true',APOLLO_VISION_PUBLIC_VERIFIED:'true',
+    APOLLO_MODERATION_KEY:'sk-moderation-fixture',CF_WORKERS_AI_ACCOUNT_ID:'a'.repeat(32),
+    CF_WORKERS_AI_TOKEN:randomUUID(),FATHOM_IMAGE_PILOT_DAILY_LIMIT:'4'}
+  const old=Object.fromEntries(Object.keys(config).map(k=>[k,process.env[k]]))
+  const original=globalThis.fetch
+  const decisions=[true,false,true,false,false]
+  const checks=[]
+  const mock=vi.spyOn(globalThis,'fetch').mockImplementation(async(url,init)=>{
+    if(String(url).startsWith('http://127.0.0.1:'))return original(url,init)
+    expect(String(url)).toBe('https://api.openai.com/v1/moderations')
+    expect(init.headers.Authorization).toBe('Bearer '+config.APOLLO_MODERATION_KEY)
+    expect(init.body).not.toContain(config.CF_WORKERS_AI_TOKEN)
+    checks.push(JSON.parse(init.body).input)
+    return Response.json({results:[{flagged:decisions.shift()}]})
+  })
+  try {
+    Object.assign(process.env,config)
+    await db.exec('DELETE FROM fathom_app.flux_pilot_daily')
+    const job=()=>events(authA,randomUUID(),{...input(),model:fluxRef,action:{type:'image',text:'A test tile'}})
+    const count=render.mock.calls.length
+    const images=async()=>Number((await db.query("SELECT sum(images) FROM fathom_app.model_activity WHERE source='fathom'")).rows[0].sum)
+    const baseline=await images()
+    expect((await job()).at(-1).reply.error).toContain('accept this prompt')
+    expect(render.mock.calls.length).toBe(count)
+    expect((await job()).at(-1).reply.error).toContain('deliver this image')
+    expect(await images()).toBe(baseline)
+    expect((await job()).at(-1).reply.imageId).toBeTruthy()
+    expect(await images()).toBe(baseline+1)
+    expect(checks[2][0].image_url.url).toMatch(/^data:image\/png;base64,/)
+    expect((await job()).at(-1).reply.state).toBe('error')
+    expect(render.mock.calls.length).toBe(count+2)
+    expect((await job()).at(-1).reply.error).toContain('shared daily limit')
+    expect(checks).toHaveLength(6)
+  } finally {
+    mock.mockRestore()
+    for(const [key,val] of Object.entries(old)){if(val===undefined)delete process.env[key];else process.env[key]=val}
   }
 })

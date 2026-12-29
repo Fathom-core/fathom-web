@@ -83,6 +83,7 @@ app.get('/api/health', async (_req, res) => {
     await sql`SELECT revision FROM fathom_app.account_skills LIMIT 1`;
     await sql`SELECT image FROM fathom_app.account_profiles LIMIT 0`;
     await sql`SELECT key_usage_id FROM fathom_app.provider_usage LIMIT 0`;
+    await sql`SELECT input_reports, output_reports FROM fathom_app.model_activity LIMIT 0`;
     await sql`SELECT fathom_app.account_exists('00000000-0000-0000-0000-000000000000'::uuid)`;
     await sql`SELECT id FROM fathom_app.image_deletions LIMIT 0`;
     await sql`SELECT id FROM fathom_app.artifacts LIMIT 0`
