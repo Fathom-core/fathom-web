@@ -99,3 +99,10 @@
 /* Preserve the exact line breaks typed into user messages. */
 .fc-message.user .fc-message-content p{white-space:pre-wrap;overflow-wrap:anywhere}
 .fc-library-info small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fc-library-info .fc-library-remove{flex:none;min-width:32px;min-height:32px}.fc-library-remove:disabled{opacity:.4;cursor:not-allowed}
+
+/* Keep the settings affordance at the trailing edge of the profile button. */
+.fc-profile-copy{flex:1}
+.fc-profile-settings{margin-left:auto;flex-shrink:0;color:var(--fc-muted)}
+.fc-profile:hover .fc-profile-settings,.fc-profile:focus-visible .fc-profile-settings{color:var(--fc-accent)}
+.fc-sidebar.collapsed .fc-profile-settings{display:none}
+@media(max-width:800px){.fc-sidebar.collapsed .fc-profile-settings{display:block}}

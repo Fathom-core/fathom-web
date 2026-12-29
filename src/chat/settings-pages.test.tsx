@@ -52,3 +52,12 @@ it('supports direct settings URLs and browser history', () => {
   expect(screen.queryByLabelText('Volume')).toBeNull()
   expect(screen.queryByText('This page is unavailable')).toBeNull()
 })
+
+it('shows the settings gear within the existing profile navigation button', () => {
+  history.replaceState(null, '', '/app')
+  render(<ChatApp />)
+  const profile=screen.getByRole('button',{name:'Open profile and settings'})
+  expect(profile.querySelector('svg.fc-profile-settings[aria-hidden="true"]')).toBeTruthy()
+  fireEvent.click(profile)
+  expect(location.pathname).toBe('/app/settings')
+})
