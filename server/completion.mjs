@@ -1,3 +1,4 @@
+import { fluxRef, fluxModel, fluxProvider, fluxConfig, claimFlux } from './flux-pilot.mjs'
 import { resourcePermissions } from '../shared/tool-permissions.mjs'
 import { automaticPublicRead } from '../shared/explicit-search.mjs'
 import { readFileSync } from 'node:fs'
@@ -41,6 +42,19 @@ export async function routeModel(sql, user, ref, operation, options) {
   const [row] = await sql`SELECT p.registry, u.preferences->>'instructions' AS instructions, u.preferences->'webSearch' AS web_search, u.preferences->'webRead' AS web_read, u.preferences AS tool_preferences
     FROM fathom_app.provider_accounts p LEFT JOIN fathom_app.user_preferences u ON u.user_id = p.user_id
     WHERE p.user_id = ${user}`
+  if (ref === fluxRef) {
+    const config = fluxConfig(user, row?.registry)
+    if (!config) throw new ChatError('The private Fathom image pilot is unavailable.')
+    const [preferences] = row ? [row] : await sql`SELECT preferences AS tool_preferences FROM fathom_app.user_preferences WHERE user_id=${user}`
+    const resources = resourcePermissions(preferences?.tool_preferences)
+    if (!resources.imageGeneration) throw new ChatError('Image generation is disabled in Tools & resources.')
+    if (operation !== 'generate' && !options?.selection)
+      throw new ChatError('Fathom Image supports text-to-image generation only.')
+    if (operation && operation !== 'generate') throw new ChatError('Fathom Image does not support reference editing yet.')
+    return {provider:fluxProvider,model:fluxModel(),base:'https://api.cloudflare.com/client/v4/accounts/'+config.account+'/ai/run',
+      resources,webPermissions:{search:false,read:false},credential:()=>config.token,
+      claimImage:()=>claimFlux(sql,config)}
+  }
   for (const connection of row?.registry.connections ?? []) {
     if (legacyModelGroup(connection)?.ref === ref)
       throw new ChatError('Personal model groups are retired. Choose an individual model from your provider before sending.')

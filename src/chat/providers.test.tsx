@@ -111,3 +111,19 @@ it('selects a CLōD free allowance model by default but never auto-selects a met
   await screen.findByRole('button',{name:/Paid model, CLōD/})
   expect(screen.getByTestId('default').textContent).toBe('')
 })
+
+it('shows the private Fathom image pilot independently of personal keys without auto-selecting it', async()=>{
+  const client=fixtureClient('tester')
+  vi.spyOn(account,'useAccount').mockReturnValue({user:{id:'tester',name:'Tester',email:'qa@example.test'},client:client as unknown as ReturnType<typeof account.useAccount>['client'],preferences:null})
+  const catalog={connections:[],sharedModels:[{id:'@cf/black-forest-labs/flux-1-schnell',ref:'pilot-ref',name:'Fathom Image (Pilot)',capabilities:['Input: text','Output: image'],billing:'free_allowance'}],favoriteModels:[],defaultModel:''}
+  vi.stubGlobal('fetch',vi.fn(async()=>Response.json(catalog)))
+  function Picker(){
+    const engine=useProviders()
+    return <><p data-testid="default">{engine.defaultModel}</p><p data-testid="connections">{engine.connections.length}</p><ModelCatalogDropdown models={engine.catalogModels} query="" setQuery={vi.fn()} activeModel={engine.defaultModel} favorites={[]} busy={engine.busy} working={false} hasImages={false} allowImages onSelect={vi.fn()} onConnect={vi.fn()}/></>
+  }
+  render(<Picker/>)
+  const image=await screen.findByRole('button',{name:/Fathom Image \(Pilot\), Fathom/}) as HTMLButtonElement
+  expect(image.disabled).toBe(false)
+  expect(screen.getByTestId('default').textContent).toBe('')
+  expect(screen.getByTestId('connections').textContent).toBe('0')
+})

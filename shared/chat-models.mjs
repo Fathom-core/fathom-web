@@ -100,7 +100,9 @@ export function evomapImageChat(model, provider) {
 export function imageOperations(model, provider) {
   const caps = capsOf(model)
   const id = model.category || model.id
-  const native = provider === 'gemini'
+  const native = provider === 'fathom_image_pilot'
+    ? id === '@cf/black-forest-labs/flux-1-schnell'
+    : provider === 'gemini'
     ? caps.includes('generatecontent') && /^gemini-(?:[\w.-]+-image(?:-[\w.-]+)?|nano-banana-[\w.-]+)$/.test(id)
     : provider === 'openai' && /^gpt-image-\d[\w.-]*$/.test(id)
   const compatible = !['openai', 'gemini'].includes(provider)
@@ -108,7 +110,7 @@ export function imageOperations(model, provider) {
   const output = !caps.includes('no image generation') && !caps.includes('no inference access') && imageGenerationSupport(model) !== 'no'
   const generate = output && (native || endpoint('generations') || evomapImageChat(model, provider)) &&
     (!caps.some(c => c.startsWith('input: ')) || caps.includes('input: text'))
-  const edit = output && (native || endpoint('edits')) && !caps.includes('no image editing') &&
+  const edit = output && provider !== 'fathom_image_pilot' && (native || endpoint('edits')) && !caps.includes('no image editing') &&
     !caps.includes('no image input') && visionSupport(model, provider) !== 'no'
   return { generate, edit }
 }

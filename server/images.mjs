@@ -2,6 +2,7 @@ import { AwsClient } from 'aws4fetch'
 import sharp from 'sharp'
 import { ChatError, postBytes, clodResponseIdentity } from './completion.mjs'
 import { reportedTokens } from './provider-usage.mjs'
+import { fluxProvider, fluxModelId } from './flux-pilot.mjs'
 import { evomapImageChat } from '../shared/chat-models.mjs'
 
 const limit = 16 * 1024 * 1024
@@ -104,6 +105,24 @@ async function evomapImageError(response, status) {
 }
 
 export async function requestImage(route, prompt, source, signal, send = postBytes) {
+  if (route.provider === fluxProvider) {
+    if (source || route.model.id !== fluxModelId) throw new ChatError('Fathom Image only supports text-to-image generation.')
+    if (!/^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[0-9a-f]{32}\/ai\/run$/i.test(route.base)) throw new ChatError('Fathom Image is not configured.')
+    if (!prompt.trim() || prompt.length>2048) throw new ChatError('Fathom Image supports prompts up to 2,048 characters.')
+    signal.throwIfAborted()
+    const response = await send(new URL(route.base+'/'+fluxModelId), {Authorization:'Bearer '+route.credential(),'Content-Type':'application/json'}, JSON.stringify({prompt,steps:4}), signal)
+    if (response.statusCode!==200) {
+      const status=response.statusCode
+      response.destroy()
+      throw new ChatError([401,403].includes(status) ? 'Fathom Image provider refused access.' : [402,429].includes(status) ? 'Fathom Image free allowance or rate limit reached.' : 'Fathom Image provider returned HTTP '+status+'. No retry was made.')
+    }
+    const raw=await bounded(response,24*1024*1024)
+    let result
+    try { result=JSON.parse(raw.toString()) } catch { throw new ChatError('Fathom Image provider returned invalid JSON.') }
+    const encoded=result?.result?.image
+    if(result?.success!==true || typeof encoded!=='string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) throw new ChatError('Fathom Image returned no inline image.')
+    return validate(Buffer.from(encoded,'base64'))
+  }
   const google = route.provider === 'gemini'
   const evoCatalog = evomapImageChat(route.model, route.provider)
   const endpoints = route.model.capabilities || []
