@@ -56,8 +56,6 @@ export default function ChatApp() {
   const settingsSection = getSettingsSection(route)
   const isSettings = route === '/app/settings' || route === '/app/settings/notifications' || !!settingsSection
   const account = useAccount()
-  const engine = useProviders()
-  const { models, catalogModels, legacyModels, defaultModel, favoriteModels } = engine
   const scope = account.user ? 'fathom-chat-v1:account:' + account.user.id : 'fathom-chat-v1'
   const [accountNotice, setAccountNotice] = useState('')
   const [savingAccount, setSavingAccount] = useState(false)
@@ -68,6 +66,8 @@ export default function ChatApp() {
     if (!account.user) return persisted
     return { ...persisted, projects: [], conversations: [], settings: { ...defaults, name: account.user.name, ...(account.preferences ?? {}) } }
   })
+  const engine = useProviders(state.settings.imageGeneration !== false)
+  const { models, catalogModels, legacyModels, defaultModel, favoriteModels } = engine
   const [sidebar, setSidebar] = useState(false)
   const [mobileNavigation, setMobileNavigation] = useState(() => matchMedia('(max-width:800px)').matches)
   const mobileKeyboard = phoneKeyboard(mobileNavigation)
@@ -153,7 +153,7 @@ export default function ChatApp() {
   const cameraPicker = useRef<HTMLInputElement>(null)
   const videoPicker = useRef<HTMLInputElement>(null)
   const voiceChat = useRef<string | undefined>(undefined)
-  const ariesAvailable=useAries(account,engine.sharedKeysEnabled)
+  const ariesAvailable=useAries(account,engine.sharedKeysEnabled!==false)
   const voiceSettings=effectiveVoice(state.settings,ariesAvailable)
   const speechConfig = {client:account.client, settings:voiceSettings}
   const reader = useReader(speechConfig, route, setNotice)
@@ -282,7 +282,7 @@ export default function ChatApp() {
     go('/app/create-image')
   }
   const explicitSelection = selection?.route === route && selection.scope === scope ? selection.model : null
-  const activeModel = explicitSelection ?? (conversation?.model || (route === '/app/create-image' ? '' : defaultModel))
+  const activeModel = explicitSelection ?? (conversation?.model || (route === '/app/create-image' && !catalogModels.find(m=>m.id===defaultModel)?.operations.generate ? '' : defaultModel))
   const activeOption = catalogModels.find(m => m.id === activeModel) || legacyModels.find(m => m.id === activeModel)
   const selectedImage = activeOption && (activeOption.operations.generate || activeOption.operations.edit) ? activeOption : undefined
   const imageOnly = !!selectedImage && !activeOption?.available
@@ -594,7 +594,7 @@ export default function ChatApp() {
         {!canvas.current && canvas.alert}
         {historyApi.problem && <div role="alert" className="fc-banner">{historyApi.problem} <button onClick={() => void historyApi.reload()}>Reload history</button></div>}
         {historyApi.loading && <div role="status" className="fc-banner">Loading conversations…</div>}
-        {temporary && <TemporaryChat key={scope} models={models} defaultModel={defaultModel} busy={engine.busy} settings={state.settings} mobile={mobileKeyboard} favorites={favoriteModels} onConnect={() => go('/app/settings/providers')}/>}
+        {temporary && <TemporaryChat key={scope} models={models} defaultModel={models.some(m=>m.id===defaultModel)?defaultModel:''} busy={engine.busy} settings={state.settings} mobile={mobileKeyboard} favorites={favoriteModels} onConnect={() => go('/app/settings/providers')}/>}
         {(route === '/app' || route === '/app/create-image' || newProjectId || conversation) && <div className="fc-chat-layout">
         {account.user && (newProjectId || conversation?.projectId) && state.projects.filter(p=>p.id===(newProjectId||conversation?.projectId)).map(p=><button className="fc-banner" key={p.id} onClick={()=>go('/app/projects/'+p.id)}>Project · {p.name}{p.archived?' · Archived':''}</button>)}
         <div className="fc-chat-scroll" ref={scroller} onScroll={e => { const el = e.currentTarget; setFollowing(el.scrollHeight - el.scrollTop - el.clientHeight < 100) }}>

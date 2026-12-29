@@ -20,7 +20,7 @@ beforeAll(async () => {
   vi.stubEnv('PROVIDER_ENCRYPTION_KEY', randomBytes(32).toString('base64'))
   await db.exec('create schema neon_auth; create table neon_auth."user" (id uuid primary key)')
   await db.query('insert into neon_auth."user" values ($1), ($2)', [alice, bob])
-  for (const file of ['001-account-preferences', '002-provider-engine', '012-provider-usage'])
+  for (const file of ['001-account-preferences', '002-provider-engine', '012-provider-usage','017-model-activity','016-flux-pilot','015-apollo-shared'])
     await db.exec(await readFile('migrations/' + file + '.sql', 'utf8'))
   const sql = async (strings, ...args) => (await db.query(
     strings.reduce((s, v, i) => s + '$' + i + v), args)).rows
@@ -81,7 +81,7 @@ it('authenticates, encrypts, reloads and isolates catalogs, preferences and key 
   const calls = upstream.mock.calls.length
   for (const cmd of [favorite, select, replace, reconnect, remove]) await api(bob, cmd, 422)
   expect(upstream).toHaveBeenCalledTimes(calls)
-  expect(await api(bob)).toEqual({ connections: [], favoriteModels: [], defaultModel: '' })
+  expect(await api(bob)).toEqual({ generalModels:expect.any(Array), connections: [], favoriteModels: [], defaultModel: '' })
   await api(alice, { ...replace, key: invalid }, 422)
   await api(alice, reconnect)
   expect(upstream.mock.lastCall[1].Authorization).toBe('Bearer ' + first)
@@ -89,7 +89,7 @@ it('authenticates, encrypts, reloads and isolates catalogs, preferences and key 
   await api(alice, reconnect)
   expect(upstream.mock.lastCall[1].Authorization).toBe('Bearer ' + second)
   expect((await api(alice)).defaultModel).toBe(model)
-  expect(await api(alice, remove)).toEqual({ connections: [other], defaultModel: '', favoriteModels: [] })
+  expect(await api(alice, remove)).toEqual({ generalModels:expect.any(Array), connections: [other], defaultModel: '', favoriteModels: [] })
   await api(alice, reconnect, 422)
   expect(await stored()).not.toContain(c.id)
 })
@@ -372,8 +372,8 @@ it('persists the free general-key preference account-locally without changing pe
   const original=await api(alice)
   const other=await api(bob)
   const calls=upstream.mock.calls.length
-  expect(await api(alice,{action:'shared-keys',enabled:false})).toEqual({...original,sharedKeysEnabled:false})
-  expect(await api(alice)).toEqual({...original,sharedKeysEnabled:false})
+  expect(await api(alice,{action:'shared-keys',enabled:false})).toEqual({...original,generalModels:original.generalModels.map(item=>({...item,enabled:false})),sharedKeysEnabled:false})
+  expect(await api(alice)).toEqual({...original,generalModels:original.generalModels.map(item=>({...item,enabled:false})),sharedKeysEnabled:false})
   expect(await api(bob)).toEqual(other)
   await api(alice,{action:'shared-keys',enabled:'true'},422)
   expect(await api(alice,{action:'shared-keys',enabled:true})).toEqual({...original,sharedKeysEnabled:true})
@@ -412,4 +412,73 @@ it('isolates measured usage to current account-owned keys and resets on replacem
   expect(reportedTokens({usage:{total_tokens:-1}})).toBeUndefined()
   expect(reportedTokens({usage:{total_tokens:'42'}})).toBeUndefined()
   expect(reportedTokens({usage:{prompt_tokens:4}})).toBeUndefined()
+})
+
+it('keeps general preferences separate from release gates and enforces them on direct routes',async()=>{
+  const {routeModel}=await import('./completion.mjs')
+  const sql=async(s,...values)=>(await db.query(s.reduce((q,v,i)=>q+'$'+i+v),values)).rows
+  const before=await api(alice)
+  expect(before.generalModels.map(m=>[m.name,m.enabled,m.available])).toEqual([
+    ['Apollo 1.0',true,false],['Apollo Vision',true,false]])
+  const settings={APOLLO_ENABLED:'true', APOLLO_MODAL_KEY:'wk-test.ws-test', APOLLO_MONTHLY_REQUEST_LIMIT:'1',
+    APOLLO_MODERATION_KEY:'sk-restricted-fixture',APOLLO_VISION_PUBLIC:'true',
+    CF_WORKERS_AI_ACCOUNT_ID:'a'.repeat(32), CF_WORKERS_AI_TOKEN:randomUUID(), FATHOM_IMAGE_PILOT_DAILY_LIMIT:'1'}
+  for (const [name,value] of Object.entries(settings)) vi.stubEnv(name,value)
+  expect((await api(alice)).sharedModels).toBeUndefined()
+  vi.stubEnv('APOLLO_PUBLIC_VERIFIED','true')
+  vi.stubEnv('APOLLO_VISION_PUBLIC_VERIFIED','true')
+  const catalog=await api(alice)
+  for(const credential of [settings.APOLLO_MODAL_KEY,settings.APOLLO_MODERATION_KEY,settings.CF_WORKERS_AI_TOKEN])
+    expect(JSON.stringify(catalog)).not.toContain(credential)
+  const [text,image]=catalog.sharedModels
+  await api(alice,{action:'default',model:image.ref})
+  expect((await api(alice)).defaultModel).toBe(image.ref)
+  const toggle=(id,enabled)=>api(alice,{action:'general-model',id,enabled})
+  await toggle('vision',false)
+  expect((await api(alice)).defaultModel).toBe('')
+  expect((await api(alice)).sharedModels).toEqual([text])
+  await api(alice,{action:'default',model:image.ref},422)
+  await expect(routeModel(sql,alice,image.ref,'generate')).rejects.toThrow('disabled')
+  expect((await api(bob)).sharedModels).toEqual([text,image])
+  await api(alice,{action:'default',model:text.ref})
+  await toggle('apollo',false)
+  await expect(routeModel(sql,alice,text.ref)).rejects.toThrow('disabled')
+  expect((await api(alice)).sharedModels).toBeUndefined()
+  await toggle('vision',true)
+  expect((await api(alice)).sharedModels).toEqual([image])
+  expect((await api(alice)).connections).toEqual(before.connections)
+  const a=await routeModel(sql,alice,image.ref,'generate'), b=await routeModel(sql,bob,image.ref,'generate')
+  expect((await Promise.all([a.claimImage(),b.claimImage()])).sort()).toEqual([false,true])
+  await toggle('apollo',true)
+  const lease=await (await routeModel(sql,bob,text.ref)).acquire()
+  expect(lease.status).toBe('ok')
+  lease.release()
+  expect((await (await routeModel(sql,alice,text.ref)).acquire()).status).toBe('quota')
+  expect((await api(bob)).sharedModels).toBeUndefined()
+  expect((await api(alice)).generalModels.every(m=>m.enabled&&!m.available)).toBe(true)
+  await api(alice,{action:'default',model:text.ref},422)
+  await api(alice,{action:'general-model',id:'unknown',enabled:true},422)
+})
+
+it('aggregates UTC days per account, model and source with partial, zero and missing reports',async()=>{
+  const {recordProviderUsage,tokenParts}=await import('./provider-usage.mjs')
+  const sql=async(s,...values)=>(await db.query(s.reduce((q,v,i)=>q+'$'+i+v),values)).rows
+  const detail={source:'fathom',provider:'modal',model:'Apollo 1.0'}
+  const parts=tokenParts({usageMetadata:{promptTokenCount:0,candidatesTokenCount:12}})
+  await recordProviderUsage(sql,alice,null,'chat',12,{...detail,...parts})
+  await recordProviderUsage(sql,alice,null,'chat',undefined,detail)
+  await recordProviderUsage(sql,bob,null,'chat',999,{...detail,input:999})
+  for(const age of [6,7,29,30,89,90]) await sql`INSERT INTO fathom_app.model_activity
+    (user_id,day,source,provider,model,images) VALUES
+    (${alice},(now() AT TIME ZONE 'UTC')::date - ${age}::int,'personal','openai','test-image',1)`
+  const get=days=>fetch('http://127.0.0.1:'+server.address().port+'/usage?days='+days,{headers:{user:alice}})
+  expect((await get('8')).status).toBe(400)
+  for(const [days,images] of [[7,'1'],[30,'3'],[90,'5']]) {
+    const res=await get(days)
+    expect(res.headers.get('Cache-Control')).toContain('no-store')
+    const {activity}=await res.json()
+    expect(activity.totals).toMatchObject({chats:'2',images,input:'0',output:'12',inputReports:'1'})
+    expect(activity.daily).toHaveLength(Number(images)+1)
+    expect(activity.models).toMatchObject([{...detail,chats:'2'},{model:'test-image',images,input:null,output:null}])
+  }
 })

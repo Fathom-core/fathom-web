@@ -54,7 +54,8 @@ async function signedInChat(pause = false, beforeAck?: Promise<void>, reject = f
     }
     if (url === '/api/account/web-settings' || url === '/api/account/resource-settings') return Response.json(JSON.parse(String(options.body)))
     if (url === '/api/providers') return Response.json(customCatalog ?? { defaultModel: noDefault ? '' : model.ref, favoriteModels: [],
-      connections: [{ id: 'provider', provider: 'groq', mask: '••••test', models: [model] }] })
+      ...(noDefault ? {connections:[],sharedModels:[{...model,provider:'fathom_apollo',capabilities:['Input: text','Output: text']}]} :
+      {connections: [{ id: 'provider', provider: 'groq', mask: '••••test', models: [model] }]}) })
     if (url === '/api/projects/new-project') {
       const body=JSON.parse(String(options.body))
       projects[0]={...projects[0],...body,revision:'r2'}
@@ -257,7 +258,7 @@ describe('local chat workspace', () => {
   })
 
   it('sends image-only messages with an empty caption and keeps a persisted preview', async () => {
-    const {fetcher} = await signedInChat(false, undefined, false, {noDefault:true})
+    const {fetcher} = await signedInChat()
     const url = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAACAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDzqiiivjj+kT//2Q=='
     vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 2, height: 2, close: vi.fn() })))
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ fillStyle: '', fillRect: vi.fn(), drawImage: vi.fn() } as never)
