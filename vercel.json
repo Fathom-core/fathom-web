@@ -1,13 +1,30 @@
 {
-  "git": { "deploymentEnabled": { "phase-4/agent-tools": false, "feat/api-keys-usage": false } },
+  "git": {
+    "deploymentEnabled": {
+      "phase-4/agent-tools": false,
+      "feat/api-keys-usage": false
+    }
+  },
   "headers": [
     {
       "source": "/(.*)",
       "headers": [
-        { "key": "Content-Security-Policy", "value": "frame-ancestors 'self'" },
-        { "key": "X-Frame-Options", "value": "SAMEORIGIN" },
-        { "key": "X-Content-Type-Options", "value": "nosniff" },
-        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
+        {
+          "key": "Content-Security-Policy",
+          "value": "frame-ancestors 'self'"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "SAMEORIGIN"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        }
       ]
     }
   ],
@@ -25,11 +42,31 @@
       "destination": "/index.html"
     },
     {
-      "source": "/cloud/:path*",
+      "source": "/cloud",
       "destination": "/index.html"
     },
     {
-      "source": "/app/:path*",
+      "source": "/cloud/workspaces/:id",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/app",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/app/:section(history|library|temporary|create-image|projects|new|explore|settings)",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/app/:section(chat|projects|new)/:id",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/app/explore/:section(images|skills|memory)",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/app/settings/:section(profile|providers|personalization|web|voice|privacy|appearance|chat|notifications)",
       "destination": "/index.html"
     }
   ]

@@ -2,6 +2,7 @@ import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { extname, resolve, sep } from 'node:path'
+import { webRoute } from '../shared/web-routes.mjs'
 
 // A dependency-free preview stays available while development tools are updated.
 const root = fileURLToPath(new URL('../dist/', import.meta.url))
@@ -28,7 +29,7 @@ const server = createServer(async (request, response) => {
       return
     }
     const path = decodeURIComponent(new URL(request.url, 'http://localhost').pathname)
-    const target = resolve(root, '.' + (path === '/' ? '/index.html' : path))
+    const target = resolve(root, '.' + (webRoute.test(path) ? '/index.html' : path))
     if (!target.startsWith(resolve(root) + sep)) {
       response.writeHead(403).end()
       return
@@ -37,7 +38,8 @@ const server = createServer(async (request, response) => {
     response.writeHead(200, { 'Content-Type': mime[extname(target)] || 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' })
     response.end(request.method === 'HEAD' ? undefined : body)
   } catch {
-    response.writeHead(404, { 'Content-Type': 'text/plain' }).end('Not found')
+    const body = await readFile(resolve(root, '404.html')).catch(() => null)
+    response.writeHead(404, { 'Content-Type': body ? 'text/html; charset=utf-8' : 'text/plain', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }).end(request.method === 'HEAD' ? undefined : body || 'Not found')
   }
 })
 server.listen(port, '127.0.0.1', () => console.log(`Fathom preview: http://127.0.0.1:${port}`))

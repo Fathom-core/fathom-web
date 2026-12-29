@@ -1,0 +1,1 @@
+export const webRoute = /^(?:\/|\/(?:login|signup|cloud)\/?|\/cloud\/workspaces\/[^/]+\/?|\/app(?:\/(?:history|library|temporary|create-image|projects|new|explore|settings)|\/(?:chat|projects|new)\/[^/]+|\/explore\/(?:images|skills|memory)|\/settings\/(?:profile|providers|personalization|web|voice|privacy|appearance|chat|notifications))?\/?)$/
