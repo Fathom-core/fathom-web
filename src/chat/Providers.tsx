@@ -44,7 +44,7 @@ export function useProviders(images=true) {
   const { catalogModels, legacyModels } = useMemo(() => {
     const option = (m: Model, providerId: string, mask: string) => ({
       id: m.ref, name: m.name, provider: providerId.startsWith('fathom_') ? 'Fathom' : (providers[providerId] || providerId) + ' ' + mask,
-      providerLabel: ({gemini:'Google',evomap:'EvoMap',evomap_gateway:'EvoMap',freeai:'FreeAI',custom:'Custom API',fathom_image_pilot:'Fathom · Cloudflare',fathom_apollo:'Fathom · Modal'} as Record<string,string>)[providerId] || providers[providerId] || providerId,
+      providerLabel: ({gemini:'Google',evomap:'EvoMap',evomap_gateway:'EvoMap',freeai:'FreeAI',custom:'Custom API',fathom_image_pilot:'Fathom · Cloudflare',fathom_apollo:'Fathom · Modal',fathom_apollo_x:'Fathom · EvoMap'} as Record<string,string>)[providerId] || providers[providerId] || providerId,
       category: m.id, group: m.group, legacy: m.legacy, billing: m.billing, providerId, capabilities: m.capabilities, context: m.context,
       ...describeModel(m, providerId),
     })
