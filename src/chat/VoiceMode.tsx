@@ -83,13 +83,13 @@ export default function VoiceMode({ models, close, context, selectModel, favorit
   useEffect(()=>{ voice.working.current?.speechActivity?.(mic.speaking) },[mic.speaking])
   useEffect(()=>{
     if (!transport || voice.phase!=='listening' || !mic.speaking) return
-    // The meter holds speech for 350ms. Wait another 1250ms after it drops.
+    // The meter holds speech for 350ms. Wait another 650ms after it drops.
     heard.current = true
   },[mic.speaking,voice.phase,transport])
   useEffect(()=>{
     if (voice.phase!=='listening' || micState!=='live') { heard.current=false; return }
     if (!heard.current || mic.speaking) return
-    const timer = window.setTimeout(()=>voice.working.current?.finishInput?.(),1250)
+    const timer = window.setTimeout(()=>voice.working.current?.finishInput?.(),650)
     return ()=>clearTimeout(timer)
   },[mic.speaking,micState,voice.phase])
   useEffect(()=>{

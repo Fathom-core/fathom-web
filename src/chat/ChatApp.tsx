@@ -449,7 +449,7 @@ export default function ChatApp() {
         if (ref && !(ref===ariesRef&&ariesAvailable) && !catalogModels.some(m=>m.id===ref)) throw Error('Speech model disconnected. Check Voice settings.')
       }
     },
-    async ask(text, signal) {
+    async ask(text, signal, voiceDelta) {
       const saved = voiceChat.current
       const chat = saved ? stateRef.current.conversations.find(c=>c.id===saved) : conversation
       if (saved && !chat) throw Error('Reload the conversation before continuing.')
@@ -462,7 +462,7 @@ export default function ChatApp() {
       try {
         const result = await historyApi.submit(chat,activeModel,{type:'send',text},newProjectId,{
           reasoning:chat?.reasoning || state.settings.reasoning, web:explicitWeb, webAuto,
-          begin(){}, accepted(id){voiceChat.current=id}, rejected(){},
+          voiceDelta, begin(){}, accepted(id){voiceChat.current=id}, rejected(){},
         })
         if (!result || result.state || !result.text) throw Error(result?.error || 'Voice turn interrupted. Check chat history before trying again.')
         return { text: result.text, privateReply: !!result.memoryRefs?.length || !!result.skillRef, sensitiveReply: !!result.documentSources?.length || !!chat?.projectId || !!newProjectId }

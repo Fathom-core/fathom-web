@@ -49,9 +49,9 @@ export async function accountCredential(client:Client) {
   }
   return {token:data.token,assertCurrent}
 }
-export async function accountFetch(client: Client, path: string, options?: RequestInit) {
+export async function accountFetch(client: Client, path: string, options?: RequestInit, session?:Awaited<ReturnType<typeof accountCredential>>) {
   if(!path.startsWith('/api/')||path.includes('\\'))throw Error('Invalid account request.')
-  const credential=await accountCredential(client)
+  const credential=session ?? await accountCredential(client)
   credential.assertCurrent()
   const response = await fetch(path, { ...options, headers: { 'Content-Type': options?.body instanceof Blob ? 'application/octet-stream' : 'application/json', Authorization: 'Bearer ' + credential.token }, cache: 'no-store',redirect:'error' })
   try{credential.assertCurrent()}catch(err){void response.body?.cancel().catch(()=>{});throw err}

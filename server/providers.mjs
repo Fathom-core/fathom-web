@@ -60,7 +60,9 @@ function present(user, registry, blocked) {
   })
   const {sharedModels,settings} = generalCatalog(user,registry,blocked)
   return {
-    generalModels:settings, defaultModel, favoriteModels, ...(sharedModels.length ? {sharedModels} : {}),
+    generalModels:settings,
+    defaultModel:defaultModel || sharedModels.find(m=>m.provider==='fathom_apollo')?.ref || '',
+    favoriteModels, ...(sharedModels.length ? {sharedModels} : {}),
     ...(sharedKeysEnabled === undefined ? {} : {sharedKeysEnabled}),
     ...(legacyModels.length ? { legacyModels } : {}),
     connections: connections.map(c => ({ id: c.id, provider: c.provider, endpoint: c.endpoint,

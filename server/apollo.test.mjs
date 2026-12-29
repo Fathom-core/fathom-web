@@ -13,8 +13,7 @@ const sharedModels = registry => generalCatalog(randomUUID(), registry).sharedMo
 const fake = 'wk-testFixture.ws-notARealCredential'
 const ref = apolloModel.ref
 beforeEach(() => {
-  vi.stubEnv('APOLLO_ENABLED', 'true')
-  vi.stubEnv('APOLLO_PUBLIC_VERIFIED', 'true')
+  vi.stubEnv('APOLLO_ENABLED', undefined)
   vi.stubEnv('APOLLO_MODAL_KEY', fake)
   vi.stubEnv('APOLLO_MODERATION_KEY','sk-testFixtureNotARealCredential')
   vi.stubEnv('APOLLO_MONTHLY_REQUEST_LIMIT', '2')
@@ -101,4 +100,22 @@ it('validates the independent moderation response and uses only its dedicated cr
   expect(await moderateApollo(key,'Policy test fixture.',undefined,request)).toBe(false)
   request.mockResolvedValueOnce({ok:true,json:async()=>({results:[]})})
   await expect(moderateApollo(key,'Policy test fixture.',undefined,request)).rejects.toThrow('invalid')
+})
+
+it('reviews voice prefixes before speaking, withholding a rejected continuation',async()=>{
+  const route=await routeModel(async()=>[{registry:null}],randomUUID(),ref)
+  route.voice=true
+  route.acquire=async()=>({status:'ok',release(){}})
+  const reviews=[]
+  route.moderate=async text=>{reviews.push(text);return !text.includes('Rejected')}
+  const chunk=content=>Buffer.from('data: '+JSON.stringify({choices:[{delta:{content}}]})+'\n\n')
+  const send=async()=>Object.assign(Readable.from([chunk('Hello. '),chunk('Rejected.'),Buffer.from('data: [DONE]\n\n')]),{statusCode:200})
+  const output=[]
+  const read=async()=>{
+    for await(const piece of complete(route,contextFor(route,[{role:'user',text:'Hi'}]),new AbortController().signal,send))
+      output.push(piece)
+  }
+  await expect(read()).rejects.toThrow('could not complete')
+  expect(output.join('')).toBe('Hello. ')
+  expect(reviews.slice(1)).toEqual(['Hello. ','Hello. Rejected.'])
 })

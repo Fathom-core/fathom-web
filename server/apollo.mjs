@@ -20,7 +20,7 @@ export const apolloProtocol = [
 ].join('\n\n')
 
 export function apolloConfig(env = process.env) {
-  if (env.APOLLO_ENABLED !== 'true' || env.APOLLO_PUBLIC_VERIFIED !== 'true') return null
+  if (env.APOLLO_ENABLED !== undefined && env.APOLLO_ENABLED !== 'true') return null
   const key = env.APOLLO_MODAL_KEY
   const moderationKey = env.APOLLO_MODERATION_KEY
   const limit = Number(env.APOLLO_MONTHLY_REQUEST_LIMIT)
