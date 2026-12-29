@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, ChevronDown, File, Mic, Paperclip, Sparkles, X } from 'lucide-react'
+import { ArrowUp, Camera, ChevronDown, File, Image as ImageIcon, Mic, Paperclip, Sparkles, X } from 'lucide-react'
 import { useAccount } from '../chat/account'
 import { useProviders } from '../chat/Providers'
 import ModelCatalogDropdown from '../chat/ModelCatalogDropdown'
+import Dialog from '../chat/WorkspaceDialog'
 import { Dictation } from '../chat/SpeechControls'
 import { defaults } from '../chat/domain'
 import { enterSends } from '../chat/compose-keys'
@@ -24,11 +25,14 @@ export default function CloudComposer({prompt,setPrompt,attachments,setAttachmen
   const providers = useProviders(false)
   const [selected, setSelected] = useState('')
   const [modelOpen, setModelOpen] = useState(false)
+  const [attachOpen, setAttachOpen] = useState(false)
   const [modelQuery, setModelQuery] = useState('')
   const [dictating, setDictating] = useState(false)
   const [notice, setNotice] = useState('')
   const input = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
+  const photoPicker = useRef<HTMLInputElement>(null)
+  const cameraPicker = useRef<HTMLInputElement>(null)
   const anchor = useRef<HTMLDivElement>(null)
   const models = providers.models
   const model = models.find(m => m.id === selected) || models.find(m=>m.id === providers.defaultModel)
@@ -56,6 +60,10 @@ export default function CloudComposer({prompt,setPrompt,attachments,setAttachmen
     }
     setAttachments(next)
     setNotice(rejected ? 'Attach up to six files, 4 MB each.' : '')
+  }
+  function chooseAttachment(ref: React.RefObject<HTMLInputElement | null>) {
+    setAttachOpen(false)
+    ref.current?.click()
   }
   function send(text=prompt) {
     if (!text.trim() && !attachments.length) return
@@ -86,7 +94,9 @@ export default function CloudComposer({prompt,setPrompt,attachments,setAttachmen
           }} onPaste={e=>{if(e.clipboardData.files.length){e.preventDefault();addFiles(e.clipboardData.files)}}}/>
         <div className="cw-compose-toolbar">
           <div className="cw-compose-left"><input ref={picker} type="file" aria-label="Attach files" multiple hidden onChange={e=>{if(e.target.files)addFiles(e.target.files);e.target.value=''}}/>
-            <button type="button" className="cw-compose-tool" title="Add files" aria-label="Add files" onClick={()=>picker.current?.click()}><Paperclip size={18}/></button>
+            <input ref={photoPicker} type="file" aria-label="Select photos" accept="image/*" multiple hidden onChange={e=>{if(e.target.files)addFiles(e.target.files);e.target.value=''}}/>
+            <input ref={cameraPicker} type="file" aria-label="Take photo" accept="image/*" capture="environment" hidden onChange={e=>{if(e.target.files)addFiles(e.target.files);e.target.value=''}}/>
+            <button type="button" className="cw-compose-tool" title="Add files" aria-label="Add files" aria-haspopup="dialog" aria-expanded={attachOpen} onClick={()=>{setModelOpen(false);setAttachOpen(true)}}><Paperclip size={18}/></button>
             <button type="button" className="cw-compose-tool" title="Dictate message" aria-label="Dictate message" onClick={()=>{setNotice('');setDictating(true)}}><Mic size={18}/></button>
           </div>
           <div className="cw-compose-right"><div className="cw-model-anchor" ref={anchor}>
@@ -96,6 +106,13 @@ export default function CloudComposer({prompt,setPrompt,attachments,setAttachmen
           </div><button className="cw-compose-send" type="submit" aria-label="Send task" disabled={!prompt.trim()&&!attachments.length}><ArrowUp size={18}/></button></div>
         </div>
       </form>}
+    {attachOpen&&<Dialog title="Add to workspace" variant="attach" close={()=>setAttachOpen(false)}>
+      <div className="fc-attach-sheet"><div className="fc-attach-grid">
+        <button type="button" onClick={()=>chooseAttachment(cameraPicker)}><Camera size={22}/><span>Camera</span></button>
+        <button type="button" onClick={()=>chooseAttachment(photoPicker)}><ImageIcon size={22}/><span>Photos</span></button>
+        <button type="button" onClick={()=>chooseAttachment(picker)}><File size={22}/><span>Files</span></button>
+      </div><p>Attach up to six files, 4 MB each. Files stay in this session.</p></div>
+    </Dialog>}
     <p className="cw-compose-footnote">Local preview · Agent execution not connected{attachments.length>0?' · Files stay in this session':''}</p>
     {notice&&<p role="status" className="cw-compose-notice">{notice}</p>}
   </div>
