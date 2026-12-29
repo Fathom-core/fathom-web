@@ -48,5 +48,5 @@ Before enabling:
 - Verify the Cloudflare Workers Free plan and available quota. Use a dedicated account-scoped Workers AI Read/Edit token, separate from R2.
 - Apply migration 016-flux-pilot.sql and grant the runtime only SELECT/INSERT/UPDATE on the daily counter.
 - Supply server-only CF_WORKERS_AI_ACCOUNT_ID and CF_WORKERS_AI_TOKEN; never put these in the client bundle.
-- Set FATHOM_IMAGE_PILOT_USER_IDS to explicitly approved account UUIDs (1–5), FATHOM_IMAGE_PILOT_DAILY_LIMIT to 1–10 globally (default 1), and FATHOM_IMAGE_PILOT_ENABLED=true only for that private pilot. The user’s Apollo Vision preference and image generation permission still apply.
+- Set FATHOM_IMAGE_PILOT_USER_IDS to explicitly approved account UUIDs (1–5), FATHOM_IMAGE_PILOT_DAILY_LIMIT to 1–173 globally (default 1; private pilot only, based on the published four-step 1024×1024 pricing estimate). Apply migration 019 before raising the cap above 10, and FATHOM_IMAGE_PILOT_ENABLED=true only for that private pilot. The user’s Apollo Vision preference and image generation permission still apply.
 - Verify one benign request, latency, actual neuron usage, storage privacy, and close the pilot after testing. For public access see the separate [release gates](PROVIDERS.md#public-release-gates).

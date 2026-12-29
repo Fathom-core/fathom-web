@@ -13,7 +13,7 @@ describe('Aries private voice',()=>{
     expect(config).toEqual({account,token,limit:500})
     expect(ariesConfig(randomUUID(),undefined,env)).toBeNull()
     expect(ariesConfig(user,{sharedKeysEnabled:false},env)).toBeNull()
-    for(const extra of [{FATHOM_ARIES_PILOT_ENABLED:'false'},{CF_VOICE_ACCOUNT_ID:env.CF_WORKERS_AI_ACCOUNT_ID},{CF_VOICE_TOKEN:''},{FATHOM_ARIES_DAILY_BYTES:'1001'}])expect(ariesConfig(user,{}, {...env,...extra})).toBeNull()
+    for(const extra of [{FATHOM_ARIES_PILOT_ENABLED:'false'},{CF_VOICE_ACCOUNT_ID:env.CF_WORKERS_AI_ACCOUNT_ID},{CF_VOICE_TOKEN:''},{FATHOM_ARIES_DAILY_BYTES:'3667'}])expect(ariesConfig(user,{}, {...env,...extra})).toBeNull()
   })
   it('reserves before sending, fixes provider and voice, returns real MP3 bytes',async()=>{
     const sql=vi.fn(async()=>[{reserved_bytes:6}]), send=vi.fn(async()=>response(audio))

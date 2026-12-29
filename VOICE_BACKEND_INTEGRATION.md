@@ -37,7 +37,7 @@ Aries is a built-in *spoken response* option, not a chat model or transcription 
 Deployment (private trial only, disabled by default):
 - Apply `migrations/018-aries-voice-pilot.sql` in the Fathom database; grant runtime SELECT/INSERT/UPDATE only on the new table. Revoke any extra default privileges; keep existing data unchanged.
 - Configure `CF_VOICE_ACCOUNT_ID` and `CF_VOICE_TOKEN` on Render with an independently authorized Workers AI Free account. **Do not reuse the image account/credential.** Confirm the account's billing plan and allowance first.
-- Configure `FATHOM_ARIES_USER_ID` with the single verified Fathom user UUID; `FATHOM_ARIES_DAILY_BYTES=500` (conservative UTF-8 byte allowance, hard maximum 1000); `FATHOM_ARIES_PILOT_ENABLED=true` only after approval.
+- Configure `FATHOM_ARIES_USER_ID` with the single verified Fathom user UUID; `FATHOM_ARIES_DAILY_BYTES=3666` (conservative UTF-8 byte allowance matching the published free allocation; default 500; apply migration 019 before raising the cap above 1000); `FATHOM_ARIES_PILOT_ENABLED=true` only after approval.
 - The API pins `@cf/deepgram/aura-2-en`, `speaker: aries`, MP3 output. At most 240 characters in one request. It reserves usage globally before every call, including failed attempts, resets at midnight UTC, never retries or falls back to another provider, and does not store audio or the voice text. No public rollout mode.
 - Verify Settings → Voice & audio, Aries selection and one benign read-aloud response. Confirm another account cannot access the route and the usage table records only the reserved bytes. No out-of-pocket spend, no public release until separately reviewed. Disable flag to roll back; personal models remain unchanged.
 

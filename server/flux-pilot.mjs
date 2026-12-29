@@ -15,9 +15,12 @@ export function fluxConfig(user, env = process.env) {
   const account = env.CF_WORKERS_AI_ACCOUNT_ID || ''
   const token = env.CF_WORKERS_AI_TOKEN || ''
   const rawLimit = env.FATHOM_IMAGE_PILOT_DAILY_LIMIT || '1'
+  // 10,000 free neurons / (4 * 4.8 tiles + 4 * 9.6 steps) ~= 173.6.
+  // The provider is authoritative; keep the separate public release ceiling.
+  const maxLimit = published ? 10 : 173
   if ((!published && (!allowed.length || allowed.length>5 || allowed.some(id=>!uuid.test(id)) || !allowed.includes(user)))
       || !/^[0-9a-f]{32}$/i.test(account) || !/^[!-~]{20,200}$/.test(token)
-      || !/^(?:[1-9]|10)$/.test(rawLimit)) return null
+      || !/^\d{1,3}$/.test(rawLimit) || Number(rawLimit)<1 || Number(rawLimit)>maxLimit) return null
   return {account,token,dailyLimit:Number(rawLimit), moderationKey:published ? env.APOLLO_MODERATION_KEY : null}
 }
 export const fluxModel = () => ({id:fluxModelId,ref:fluxRef,name:'Apollo Vision',capabilities:['Input: text','Output: image'],context:'',billing:'free_allowance'})
