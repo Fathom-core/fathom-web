@@ -221,3 +221,14 @@ it('shows the chat-style composer with file attachments, microphone and model pi
   expect(screen.getByText(/Review this file/).textContent).toBe('Review this file\nSecond line')
   expect(screen.getByRole('button',{name:/brief.txt/i})).toBeTruthy()
 })
+
+it('uses the same menu from the workbar and preserves the active workspace', () => {
+  render(<CloudApp />)
+  fireEvent.click(screen.getByRole('button', {name:'First light',exact:true}))
+  fireEvent.click(screen.getByRole('button', {name:'Current workspace actions'}))
+  expect(screen.getByRole('menuitem', {name:'Pin workspace'})).toBeTruthy()
+  fireEvent.click(screen.getByRole('menuitem',{name:'Workspace details'}))
+  expect(screen.getByRole('dialog').textContent).toContain('First light')
+  fireEvent.click(screen.getByRole('button',{name:'Done'}))
+  expect(location.pathname).toBe('/cloud/workspaces/welcome')
+})
