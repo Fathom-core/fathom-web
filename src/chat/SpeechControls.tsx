@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUp, Pause, Play, Square, Volume2, X } from 'lucide-react'
-import { athenaRef } from './athena'
+import { ariesRef } from './aries'
 import { speechCapability, voices } from '../../shared/speech.mjs'
 import type { CatalogModel } from './Providers'
 import type { Preferences } from './domain'
 import { useVoiceMicrophone } from './useVoiceMicrophone'
 import { capture, continuousDictation, playback, problem, recognitionAPI, type SpeechConfig } from './speech'
 
-export function SpeechSettings({settings,models,change,athenaAvailable=false,client=null}:{settings:Preferences;models:CatalogModel[];change:(values:Partial<Preferences>)=>void;athenaAvailable?:boolean;client?:SpeechConfig['client']}) {
+export function SpeechSettings({settings,models,change,ariesAvailable=false,client=null}:{settings:Preferences;models:CatalogModel[];change:(values:Partial<Preferences>)=>void;ariesAvailable?:boolean;client?:SpeechConfig['client']}) {
   const [testStatus,setTestStatus] = useState('')
   const test = useRef<ReturnType<typeof playback>|null>(null)
   useEffect(()=>()=>test.current?.stop(),[])
@@ -26,23 +26,23 @@ export function SpeechSettings({settings,models,change,athenaAvailable=false,cli
       const native = input ? !!recognitionAPI() : !!window.speechSynthesis
       return <label className="fv-setting" key={key}>{input?'Speech recognition':'Spoken responses'}
         <select value={settings[key] || ''} onChange={e=>change(input ? {recognition:e.target.value} :
-          {synthesis:e.target.value,voice:e.target.value===athenaRef?'athena':e.target.value?'alloy':'Browser default'})}>
+          {synthesis:e.target.value,voice:e.target.value===ariesRef?'aries':e.target.value?'alloy':'Browser default'})}>
           <option value="">Browser{native?'':' · unavailable'}</option>
-          {!input&&athenaAvailable&&<option value={athenaRef}>Athena · Fathom (private pilot)</option>}
-          {settings[key] && !(settings[key]===athenaRef&&athenaAvailable) && !available.some(m=>m.id===settings[key]) && <option value={settings[key]} disabled>Disconnected model</option>}
+          {!input&&ariesAvailable&&<option value={ariesRef}>Aries · Fathom (private pilot)</option>}
+          {settings[key] && !(settings[key]===ariesRef&&ariesAvailable) && !available.some(m=>m.id===settings[key]) && <option value={settings[key]} disabled>Disconnected model</option>}
           {available.map(m=><option key={m.id} value={m.id}>{m.name} · {m.provider}</option>)}
         </select>
       </label>
     })}
     <label className="fv-setting">Preferred voice<select value={settings.voice} onChange={e=>change({voice:e.target.value})}>
-      {settings.synthesis===athenaRef?<option value="athena">Athena</option>:settings.synthesis ? voices.map(v=><option key={v}>{v}</option>) : <>
+      {settings.synthesis===ariesRef?<option value="aries">Aries</option>:settings.synthesis ? voices.map(v=><option key={v}>{v}</option>) : <>
         <option>Browser default</option>
         {installed.map((v,i)=><option key={i} value={v.voiceURI}>{v.name} · {v.lang}</option>)}
       </>}
     </select></label>
     {!settings.synthesis && <><button type="button" onClick={()=>{test.current?.stop();const job=playback('This is a Fathom voice test.',{client:null,settings});test.current=job;setTestStatus('Testing device speech…');void job.done.then(()=>{if(test.current===job)setTestStatus('Playback finished. If you heard nothing, check device media volume and text-to-speech settings.')},e=>{if(test.current===job)setTestStatus(problem(e))})}}>Test device speaker</button><p role="status">{testStatus}</p></>}
-    {settings.synthesis===athenaRef&&athenaAvailable&&client&&<><button type="button" onClick={()=>{test.current?.stop();const job=playback('Hi, I’m Athena, your voice in Fathom.',{client,settings});test.current=job;setTestStatus('Testing Athena…');void job.done.then(()=>{if(test.current===job)setTestStatus('Playback finished.')},e=>{if(test.current===job)setTestStatus(problem(e))})}}>Test Athena voice</button><p role="status">{testStatus}</p></>}
-    {settings.synthesis===athenaRef&&<p>Athena speaks ordinary responses using Cloudflare's Aura-2. Text is sent to Cloudflare; the private daily allowance applies. Private context uses an installed local voice.</p>}
+    {settings.synthesis===ariesRef&&ariesAvailable&&client&&<><button type="button" onClick={()=>{test.current?.stop();const job=playback('Hi, I’m Aries, your voice in Fathom.',{client,settings});test.current=job;setTestStatus('Testing Aries…');void job.done.then(()=>{if(test.current===job)setTestStatus('Playback finished.')},e=>{if(test.current===job)setTestStatus(problem(e))})}}>Test Aries voice</button><p role="status">{testStatus}</p></>}
+    {settings.synthesis===ariesRef&&<p>Aries speaks ordinary responses using Cloudflare's Aura-2. Text is sent to Cloudflare; the private daily allowance applies. Private context uses an installed local voice.</p>}
     <p>Browser speech may use your browser’s online services. Connected providers receive your recording or spoken text and may charge per request. Voices are synthesized. Save account settings to sync these choices.</p>
   </>
 }

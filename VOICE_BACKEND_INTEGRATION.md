@@ -30,15 +30,15 @@ Connected speech providers and chat models may charge separately. There are no p
 
 Provider references include [OpenAI transcription](https://developers.openai.com/api/docs/guides/speech-to-text), [OpenAI synthesis](https://developers.openai.com/api/docs/guides/text-to-speech) and [Groq transcription](https://console.groq.com/docs/speech-to-text).
 
-## Athena private voice trial (Aura-2 English)
+## Aries private voice trial (Aura-2 English)
 
-Athena is a built-in *spoken response* option, not a chat model or transcription engine. When available for the one approved account, it defaults on only if that account has not explicitly chosen a speech provider. Existing Browser and BYOK choices are preserved. Voice mode and read-aloud use the same authenticated speech route; ordinary text is sent to Cloudflare. Memory, skill, document and project context uses a local installed voice instead of Athena. The existing microphone capture and interruption controls are unchanged; continuous speech streaming and physical-device verification are separate work.
+Aries is a built-in *spoken response* option, not a chat model or transcription engine. When available for the one approved account, it defaults on only if that account has not explicitly chosen a speech provider. Existing Browser and BYOK choices are preserved. Voice mode and read-aloud use the same authenticated speech route; ordinary text is sent to Cloudflare. Memory, skill, document and project context uses a local installed voice instead of Aries. The existing microphone capture and interruption controls are unchanged; continuous speech streaming and physical-device verification are separate work.
 
 Deployment (private trial only, disabled by default):
-- Apply `migrations/018-athena-voice-pilot.sql` in the Fathom database; grant runtime SELECT/INSERT/UPDATE only on the new table. Revoke any extra default privileges; keep existing data unchanged.
+- Apply `migrations/018-aries-voice-pilot.sql` in the Fathom database; grant runtime SELECT/INSERT/UPDATE only on the new table. Revoke any extra default privileges; keep existing data unchanged.
 - Configure `CF_VOICE_ACCOUNT_ID` and `CF_VOICE_TOKEN` on Render with an independently authorized Workers AI Free account. **Do not reuse the image account/credential.** Confirm the account's billing plan and allowance first.
-- Configure `FATHOM_ATHENA_USER_ID` with the single verified Fathom user UUID; `FATHOM_ATHENA_DAILY_BYTES=500` (conservative UTF-8 byte allowance, hard maximum 1000); `FATHOM_ATHENA_PILOT_ENABLED=true` only after approval.
-- The API pins `@cf/deepgram/aura-2-en`, `speaker: athena`, MP3 output. At most 240 characters in one request. It reserves usage globally before every call, including failed attempts, resets at midnight UTC, never retries or falls back to another provider, and does not store audio or the voice text. No public rollout mode.
-- Verify Settings → Voice & audio, Athena selection and one benign read-aloud response. Confirm another account cannot access the route and the usage table records only the reserved bytes. No out-of-pocket spend, no public release until separately reviewed. Disable flag to roll back; personal models remain unchanged.
+- Configure `FATHOM_ARIES_USER_ID` with the single verified Fathom user UUID; `FATHOM_ARIES_DAILY_BYTES=500` (conservative UTF-8 byte allowance, hard maximum 1000); `FATHOM_ARIES_PILOT_ENABLED=true` only after approval.
+- The API pins `@cf/deepgram/aura-2-en`, `speaker: aries`, MP3 output. At most 240 characters in one request. It reserves usage globally before every call, including failed attempts, resets at midnight UTC, never retries or falls back to another provider, and does not store audio or the voice text. No public rollout mode.
+- Verify Settings → Voice & audio, Aries selection and one benign read-aloud response. Confirm another account cannot access the route and the usage table records only the reserved bytes. No out-of-pocket spend, no public release until separately reviewed. Disable flag to roll back; personal models remain unchanged.
 
 Provider model: https://developers.cloudflare.com/workers-ai/models/aura-2-en/ and pricing: https://developers.cloudflare.com/workers-ai/platform/pricing/.

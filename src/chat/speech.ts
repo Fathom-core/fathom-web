@@ -1,4 +1,4 @@
-import { athenaRef } from './athena'
+import { ariesRef } from './aries'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import { accountFetch, type useAccount } from './account'
 import type { Preferences } from './domain'
@@ -163,13 +163,13 @@ export function playback(text:string, config:SpeechConfig, privateReply=false, o
   const { voice, volume } = config.settings
   const synthesis = !privateReply && config.settings.synthesis
   async function run() {
-    const parts = speechParts(text,synthesis===athenaRef?220:synthesis?1400:210)
+    const parts = speechParts(text,synthesis===ariesRef?220:synthesis?1400:210)
     if (!parts.length) throw Error('No readable text.')
     for (const part of parts) {
       signal.throwIfAborted()
       let blob:Blob|undefined
       if (synthesis) {
-        const res = await request(config,'speak/'+synthesis,JSON.stringify({text:part,voice:synthesis===athenaRef?'athena':voice}),signal)
+        const res = await request(config,'speak/'+synthesis,JSON.stringify({text:part,voice:synthesis===ariesRef?'aries':voice}),signal)
         blob = await res.blob()
       }
       signal.throwIfAborted()
@@ -355,7 +355,7 @@ export function pipeline(get:()=>ConversationSpeech):VoiceTransport {
           if(!muted){
             phase('speaking');interrupted=false
             playing={config,text:speechParts(reply.text,1400).join(' '),sensitive:reply.privateReply||!!reply.sensitiveReply}
-            player=playback(reply.text,config,reply.privateReply||(config.settings.synthesis===athenaRef&&!!reply.sensitiveReply),blocked=>{if(!closed&&!interrupted)phase(blocked?'playback-blocked':'speaking')})
+            player=playback(reply.text,config,reply.privateReply||(config.settings.synthesis===ariesRef&&!!reply.sensitiveReply),blocked=>{if(!closed&&!interrupted)phase(blocked?'playback-blocked':'speaking')})
             // While ordinary audio plays, listen for a non-echo transcript.
             // Never open an online recognizer over sensitive local speech.
             armNative()
