@@ -79,6 +79,30 @@ function inlineCompletionImage(result) {
   return undefined
 }
 
+// Read only bounded error data and return fixed diagnostics rather than raw
+// provider content, which may contain prompts, tokens or private URLs.
+async function evomapImageError(response, status) {
+  let detail = ''
+  try {
+    const raw = await bounded(response, 16384)
+    const parsed = JSON.parse(raw.toString())
+    const e = parsed?.error ?? parsed
+    detail = [e?.code, e?.type, e?.param, e?.message, typeof e === 'string' ? e : '']
+      .filter(v => typeof v === 'string').join(' ').slice(0, 4096)
+  } catch {}
+  finally { response.destroy() }
+  const convert = message => new ChatError('EvoMap image request failed (HTTP ' + status + '): ' + message)
+  if (/max[_ -]?(?:output[_ -]?)?tokens|output[_ -]?limit/i.test(detail)) return convert('provider rejected the output-token limit.')
+  if (/modalit(?:y|ies)|response[_ -]?format|image[_ -]?output|unsupported[_ -]?parameter|unknown[_ -]?parameter/i.test(detail)) return convert('provider rejected the image request format or output modality.')
+  if (/insufficient[_ -]?quota|quota[_ -]?exceeded|credit|billing|balance|budget/i.test(detail) || status === 402) return convert('provider quota or credits unavailable.')
+  if (/model[_ -]?not[_ -]?found|unsupported[_ -]?model|no[_ -]?available[_ -]?channel|no[_ -]?available[_ -]?provider|channel[_ -]?unavailable|upstream[_ -]?unavailable/i.test(detail)) return convert('the selected model or upstream channel is unavailable.')
+  if (/permission|unauthori[sz]|model[_ -]?not[_ -]?allowed|forbidden/i.test(detail) || [401,403].includes(status)) return convert('provider denied access. Check model permissions and key.')
+  if (status === 429) return convert('provider rate limit reached.')
+  if (/safety|content[_ -]?filter|blocked[_ -]?prompt/i.test(detail)) return convert('provider content safety restriction.')
+  if ([404,405].includes(status)) return convert('the provider endpoint is unavailable.')
+  return convert(status >= 500 ? 'the provider returned an upstream server error. No automatic retry was made.' : 'the provider rejected this request.')
+}
+
 export async function requestImage(route, prompt, source, signal, send = postBytes) {
   const google = route.provider === 'gemini'
   const evoCatalog = evomapImageChat(route.model, route.provider)
@@ -97,7 +121,7 @@ export async function requestImage(route, prompt, source, signal, send = postByt
     if (source) parts.push({ inlineData: { mimeType: source.mime, data: source.bytes.toString('base64') } })
     body = JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { responseModalities: ['TEXT', 'IMAGE'] } })
   } else if (evo) {
-    body = JSON.stringify({ model, messages: [{ role: 'system', content: 'You are a precise, helpful image generation assistant.' }, { role: 'user', content: prompt }], temperature: 0.7, max_tokens: 2048 })
+    body = JSON.stringify({ model, messages: [{ role: 'system', content: 'You are a precise, helpful assistant. Keep the answer concise.' }, { role: 'user', content: prompt }], temperature: 0.7, max_tokens: 2048 })
   } else if (source) {
     const form = new FormData()
     form.set('model', model)
@@ -117,6 +141,7 @@ export async function requestImage(route, prompt, source, signal, send = postByt
   const response = await send(new URL(route.base + path), headers, body, signal)
   const status = response.statusCode
   if (status !== 200) {
+    if (evo) throw await evomapImageError(response, status)
     response.destroy()
     throw new ChatError([401, 403].includes(status) ? 'Image provider denied access. Check model permissions and key.'
       : [402, 429].includes(status) ? 'Image provider quota or rate limit reached.'
