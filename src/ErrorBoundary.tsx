@@ -7,7 +7,7 @@ export function ErrorPage({ missing = false }: { missing?: boolean }) {
     <main className="error-layout">
       <div className="error-content">
         <p className="error-code">{missing ? '404 / Page not found' : 'Something went wrong'}</p>
-        <h1 className="error-title">{missing ? <>Out of<br/><em>range.</em></> : <>Signal<br/><em>lost.</em></>}</h1>
+        <h1 className="error-title" aria-label={missing ? "Out of range." : "Signal lost."}>{missing ? <>Out of<br/><em>range.</em></> : <>Signal<br/><em>lost.</em></>}</h1>
         <p className="error-description">{missing ? "This page may have moved or no longer exists. There's plenty more to explore in Fathom." : "Fathom couldn't load this page. Try again, or return to your workspace."}</p>
         <div className="error-actions">{missing ? <a className="error-action error-primary" href="/app">Open Fathom <span aria-hidden="true">↗</span></a> : <button type="button" className="error-action error-primary" onClick={() => window.location.reload()}>Try again <span aria-hidden="true">↻</span></button>}<a className="error-action error-secondary" href={missing ? '/' : '/app'}>{missing ? 'Back to home' : 'Back to chat'}</a></div>
       </div>
