@@ -1,3 +1,4 @@
+import { apolloConfig } from './apollo.mjs'
 import { artifactRouter, sweepArtifacts } from './artifacts.mjs'
 import { resourceKeys } from '../shared/tool-permissions.mjs'
 import { profileRouter, sweepImages } from './account-profile.mjs'
@@ -91,7 +92,7 @@ app.get('/api/health', async (_req, res) => {
     await sql`SELECT object_key FROM fathom_app.artifact_cleanup LIMIT 0`
     const documentsReady = await documentReadiness();
     const ready = process.env.DOCUMENT_RUNTIME_REQUIRED !== '1' || documentsReady;
-    res.status(ready ? 200 : 503).json({ status: ready ? 'ok' : 'unavailable', database: true, documentsReady, skills: true, profileSettings: true, resourceSettings: true, providerUsage: true, phase: 10, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, clodProvider: true, malibuLatencyTuning: true, modelGroups: false, personalModelGroups: false }); }
+    res.status(ready ? 200 : 503).json({ status: ready ? 'ok' : 'unavailable', commit: process.env.RENDER_GIT_COMMIT?.slice(0, 40), apolloConfigured: !!apolloConfig(), database: true, documentsReady, skills: true, profileSettings: true, resourceSettings: true, providerUsage: true, phase: 10, webAvailable: !!searchEndpoint(), explicitWebSearch: true, newsSearch: true, sourceIcons: true, chatImages: true, imageOnlyTurns: true, modelCatalogProfiles: true, veniceProvider: true, malibuProvider: true, kitaniProvider: true, clodProvider: true, malibuLatencyTuning: true, modelGroups: false, personalModelGroups: false }); }
   catch { res.status(503).json({ status: 'unavailable', database: false }); }
 });
 app.use('/api/account/profile', requireAccount, profileRouter(sql));

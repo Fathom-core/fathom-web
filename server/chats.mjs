@@ -34,6 +34,7 @@ const images = z.array(image).max(3).optional()
 const reasoning = z.enum(['Fast', 'Balanced', 'Deep'])
 const documents = z.array(uuid).max(6).optional()
 const turn = z.strictObject({
+  voice: z.boolean().optional(),
   artifact: artifactRequest.optional(),
   reasoning: reasoning.optional(), web: z.boolean().optional(), webAuto:z.boolean().optional(), requestId: uuid, revision: uuid.nullable(), model: ref, projectId: uuid.optional(),
   action: z.discriminatedUnion('type', [
@@ -267,6 +268,7 @@ export function chatRouter(sql, generate = complete, webFactory = createWeb, ico
         images: !!(action.images ?? target?.attachments)?.length, web: input.web, requestId: input.requestId,
       })
       route.reasoning = chat.reasoning
+      route.voice = input.voice
       const last=chat.messages.at(-1)
       if(action.type==='regenerate' && last?.artifactRequest) {
         input.artifact=last.artifactId ? {id:last.artifactId,version:last.artifactVersion} : last.artifactRequest

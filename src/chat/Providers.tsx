@@ -240,7 +240,7 @@ export function ApiKeysUsageSettings({engine}: {engine: Engine}) {
         <select id="fc-default-model" disabled={busy || !eligible.length} value={engine.savedDefaultModel}
           onChange={e=>void run({action:'default',model:e.target.value})}>
           <option value="">{!signedIn ? 'Sign in to select a model' : !eligible.length ? (busy?'Loading models…':'No available models') :
-            engine.automatic?'Automatic · '+eligible.find(m=>m.id===engine.automatic)?.name:'Choose a model for new chats'}</option>
+            engine.automatic?'Use Fathom default':'Choose a model for new chats'}</option>
           {eligible.map(m=><option value={m.id} key={m.id}>{m.name} · {m.provider}{m.providerId.startsWith('fathom_')?'':' · '+m.category}</option>)}
         </select>
         {signedIn && <p className="fu-note">{eligible.length?'Applies to new chats. Personal providers may charge for requests.':'Enable an available general model or connect a personal key.'}</p>}

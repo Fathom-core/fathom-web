@@ -424,18 +424,18 @@ it('keeps general preferences separate from release gates and enforces them on d
     APOLLO_MODERATION_KEY:'sk-restricted-fixture',APOLLO_VISION_PUBLIC:'true',
     CF_WORKERS_AI_ACCOUNT_ID:'a'.repeat(32), CF_WORKERS_AI_TOKEN:randomUUID(), FATHOM_IMAGE_PILOT_DAILY_LIMIT:'1'}
   for (const [name,value] of Object.entries(settings)) vi.stubEnv(name,value)
-  expect((await api(alice)).sharedModels).toBeUndefined()
-  vi.stubEnv('APOLLO_PUBLIC_VERIFIED','true')
+  expect((await api(alice)).sharedModels.map(m=>m.name)).toEqual(['Apollo 1.0'])
   vi.stubEnv('APOLLO_VISION_PUBLIC_VERIFIED','true')
   const catalog=await api(alice)
   for(const credential of [settings.APOLLO_MODAL_KEY,settings.APOLLO_MODERATION_KEY,settings.CF_WORKERS_AI_TOKEN])
     expect(JSON.stringify(catalog)).not.toContain(credential)
   const [text,image]=catalog.sharedModels
+  expect((await api(bob)).defaultModel).toBe(text.ref)
   await api(alice,{action:'default',model:image.ref})
   expect((await api(alice)).defaultModel).toBe(image.ref)
   const toggle=(id,enabled)=>api(alice,{action:'general-model',id,enabled})
   await toggle('vision',false)
-  expect((await api(alice)).defaultModel).toBe('')
+  expect((await api(alice)).defaultModel).toBe(text.ref)
   expect((await api(alice)).sharedModels).toEqual([text])
   await api(alice,{action:'default',model:image.ref},422)
   await expect(routeModel(sql,alice,image.ref,'generate')).rejects.toThrow('disabled')

@@ -129,7 +129,7 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
     })
   }
 
-  async function submit(chat: Conversation | undefined, model: string, action: Action, projectId: string | undefined, callbacks: { artifact?:Message['artifactRequest']; web?: boolean; webAuto?: boolean; reasoning?: Conversation['reasoning']; begin: (cid: string, requestId: string) => void; accepted: (cid: string) => void; rejected: () => void }) {
+  async function submit(chat: Conversation | undefined, model: string, action: Action, projectId: string | undefined, callbacks: { voiceDelta?:(text:string,local:boolean,sensitive:boolean)=>void; artifact?:Message['artifactRequest']; web?: boolean; webAuto?: boolean; reasoning?: Conversation['reasoning']; begin: (cid: string, requestId: string) => void; accepted: (cid: string) => void; rejected: () => void }) {
     if (task.current) return
     if (uncertain.current) { setProblem(interrupted); return }
     if (saving.current || loading) { setProblem('Wait for history to finish syncing.'); return }
@@ -147,13 +147,19 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
         messages: c.messages.map(m => m.id === requestId ? fn(m) : m),
       }),
     }))
+    let local=true, sensitive=true
     let started = false
     try {
       const response = await api('/' + chatId + '/turn', 'POST',
-        { requestId, model, artifact:callbacks.artifact, reasoning: callbacks.reasoning, web: callbacks.web || undefined, webAuto:callbacks.webAuto || undefined, revision: chat?.revision ?? null, action, projectId }, controller.signal)
+        { requestId, model, voice:callbacks.voiceDelta?true:undefined, artifact:callbacks.artifact, reasoning: callbacks.reasoning, web: callbacks.web || undefined, webAuto:callbacks.webAuto || undefined, revision: chat?.revision ?? null, action, projectId }, controller.signal)
       for await (const event of stream(response)) {
         if (event.chat && !started) {
           started = true
+          const reply=event.chat.messages.at(-1)
+          if(reply?.id===requestId && reply.role==='assistant'){
+            local=!!reply.memoryRefs?.length || !!reply.skillRef
+            sensitive=!!reply.documentSources?.length || !!event.chat.projectId || !!projectId
+          }
           replace(event.chat)
           callbacks.accepted(chatId)
         } else if(started && (event.artifactBytes || event.savingArtifact)){
@@ -163,6 +169,7 @@ export function useChatHistory(setState: Dispatch<SetStateAction<State>>) {
         } else if (started && event.web) {
           updateReply(m => ({ ...m, activity: event.web!.activity, citations: event.web!.citations }))
         } else if (started && event.delta) {
+          if(!controller.signal.aborted)callbacks.voiceDelta?.(event.delta,local,sensitive)
           updateReply(m => ({ ...m, text: m.text + event.delta }))
         } else if (started && event.done && event.reply?.id === requestId) {
           updateReply(() => event.reply!)

@@ -1,6 +1,6 @@
 import { ariesRef } from './aries'
 import { fromMarkdown } from 'mdast-util-from-markdown'
-import { accountFetch, type useAccount } from './account'
+import { accountCredential, accountFetch, type useAccount } from './account'
 import type { Preferences } from './domain'
 import type { VoiceTransport } from './voice-transport'
 
@@ -18,14 +18,14 @@ export function recognitionAPI() {
 }
 export const problem = (e:unknown) => e instanceof Error && e.name === 'Error' ? e.message : 'Audio interrupted. Check your device and try again.'
 
-async function request(config:SpeechConfig, path:string, body:Blob|string, signal:AbortSignal) {
+async function request(config:SpeechConfig, path:string, body:Blob|string, signal:AbortSignal, credential?:Awaited<ReturnType<typeof accountCredential>>) {
   if (!config.client) throw Error('Sign in to use your connected speech provider.')
   signal.throwIfAborted()
   const timeout = AbortSignal.timeout(50000)
   try {
     const result = await accountFetch(config.client, '/api/speech/'+path, {
       method:'POST',body,signal:AbortSignal.any([signal,timeout]),redirect:'error',
-    })
+    },credential)
     if (!result.ok) {
       const data = await result.json().catch(()=>null)
       throw Error(data?.error || 'Speech request failed. Check your credentials or file size.')
@@ -155,24 +155,66 @@ export function speechParts(markdown:string, max:number) {
   return grouped
 }
 
-export function playback(text:string, config:SpeechConfig, privateReply=false, onBlocked?:(blocked:boolean)=>void) {
+export function playback(text:string, config:SpeechConfig, privateReply=false, onBlocked?:(blocked:boolean)=>void, streaming=false) {
   const controller = new AbortController()
   const {signal} = controller
   let paused = false
   let toggle = (_pause:boolean)=>{}
   const { voice, volume } = config.settings
   const synthesis = !privateReply && config.settings.synthesis
-  async function run() {
-    const parts = speechParts(text,synthesis===ariesRef?220:synthesis?1400:210)
-    if (!parts.length) throw Error('No readable text.')
-    for (const part of parts) {
-      signal.throwIfAborted()
-      let blob:Blob|undefined
-      if (synthesis) {
-        const res = await request(config,'speak/'+synthesis,JSON.stringify({text:part,voice:synthesis===ariesRef?'aries':voice}),signal)
-        blob = await res.blob()
+  let audioElement:HTMLAudioElement|undefined
+  const max = synthesis===ariesRef?220:synthesis?1400:210
+  const queue:string[]=[]
+  let pending='', finished=false, wake=()=>{}
+  const push=(delta:string,last=false)=>{
+    if(signal.aborted||finished)return
+    pending+=delta
+    finished=last
+    // Keep incomplete words and decimals in the tail. Bound long, unpunctuated speech.
+    while(pending){
+      const boundary=/(?<!\b(?:Mr|Mrs|Dr|Ms|Prof|St|e\.g|i\.e))[.!?。！？](?:["”’)]?)(?=\s|$)|[,;:]\s(?=\S)/iu.exec(pending)
+      const end=boundary && boundary.index+boundary[0].length
+      let cut=end || (last?pending.length:0)
+      if(!last && (!cut||cut>180) && pending.length>180){
+        const space=pending.lastIndexOf(' ',180)
+        cut=space>0?space:180
       }
+      if(!cut)break
+      if(/[\uD800-\uDBFF]/.test(pending[cut-1]))cut--
+      if(!cut)break
+      queue.push(...speechParts(pending.slice(0,cut),max))
+      pending=pending.slice(cut)
+    }
+    wake()
+  }
+  if(!streaming){queue.push(...speechParts(text,max));finished=true}
+  signal.addEventListener('abort',()=>wake(),{once:true})
+  let session:Awaited<ReturnType<typeof accountCredential>>|undefined
+  async function next(){
+    while(!finished&&!queue.length&&!signal.aborted)await new Promise<void>(resolve=>{wake=resolve})
+    signal.throwIfAborted()
+    const part=queue.shift()
+    if(!part)return
+    let blob:Blob|undefined
+    if(synthesis){
+      if(!config.client)throw Error('Sign in to use speech.')
+      session ??= await accountCredential(config.client)
+      const res=await request(config,'speak/'+synthesis,JSON.stringify({text:part,voice:synthesis===ariesRef?'aries':voice}),signal,session)
+      blob=await res.blob()
+    }
+    return {part,blob}
+  }
+  async function run(){
+    // One request ahead at most. Observe rejections even if playback is cancelled.
+    // Browser read-aloud must begin inside the user gesture on mobile.
+    let ready=!streaming && !synthesis && queue.length ? {part:queue.shift()!,blob:undefined} : await next()
+    if(!ready)throw Error('No readable text.')
+    while(ready){
+      session?.assertCurrent()
+      const {part,blob}=ready
       signal.throwIfAborted()
+      const ahead=streaming?next():undefined
+      void ahead?.catch(()=>{})
       await new Promise<void>((resolve,reject)=>{
         let clean = ()=>{}
         let ended = false, elapsed = 0, blocked=false
@@ -193,9 +235,9 @@ export function playback(text:string, config:SpeechConfig, privateReply=false, o
         signal.addEventListener('abort',cancel,{once:true})
         try {
           if (blob) {
-            const audio = new Audio()
+            const audio = audioElement ??= new Audio()
             const url = URL.createObjectURL(blob)
-            clean = ()=>{ audio.pause(); audio.removeAttribute('src'); URL.revokeObjectURL(url) }
+            clean = ()=>{ audio.onended=null; audio.onerror=null; audio.pause(); audio.removeAttribute('src'); URL.revokeObjectURL(url) }
             audio.onended = ()=>finish()
             audio.onerror = ()=>finish('Could not decode provider audio.')
             audio.volume = volume/100
@@ -242,13 +284,14 @@ export function playback(text:string, config:SpeechConfig, privateReply=false, o
           toggle(paused)
         } catch { finish('Unable to play audio on this device.') }
       })
+      ready=await (ahead??next())
     }
   }
-  return {done:run(),stop:()=>controller.abort(),pause:(value:boolean)=>{ paused=value; toggle(value) }}
+  return {push,done:run().finally(()=>controller.abort()),stop:()=>controller.abort(),pause:(value:boolean)=>{ paused=value; toggle(value) }}
 }
 
 export type ConversationSpeech = SpeechConfig & {
-  ask(text:string,signal:AbortSignal):Promise<{text:string;privateReply:boolean;sensitiveReply?:boolean}>
+  ask(text:string,signal:AbortSignal,delta:(text:string,local:boolean,sensitive:boolean)=>void):Promise<{text:string;privateReply:boolean;sensitiveReply?:boolean}>
   validate():void
 }
 
@@ -294,7 +337,7 @@ export function pipeline(get:()=>ConversationSpeech):VoiceTransport {
     const phase=(value:'connecting'|'listening'|'transcribing'|'processing'|'speaking'|'playback-blocked')=>{if(!closed)onEvent({type:'phase',phase:value})}
     const transcript=(final='',interim='')=>{if(!closed)onEvent({type:'transcript',final,interim})}
     const stopInput=()=>{const old=input;input=undefined;old?.controller.abort()}
-    const interrupt=()=>{interrupted=true;player?.stop()}
+    const interrupt=()=>{interrupted=true;turn?.abort();player?.stop()}
     const startInput=(config:ConversationSpeech, echo?:string)=>{
       const entry:Input={controller:new AbortController(),monitoring:echo!==undefined,heard:false}
       input=entry
@@ -317,7 +360,7 @@ export function pipeline(get:()=>ConversationSpeech):VoiceTransport {
       entry.job=config.settings.recognition
         ? capture(microphone,config,entry.controller.signal,busy,true)
         : continuousDictation(entry.controller.signal,show,true,busy,()=>{if(current()&&!entry.monitoring)phase('listening')},
-          echo===undefined?undefined:text=>discardPlaybackEcho(text,echo),echo===undefined?5:60)
+          echo===undefined?undefined:text=>discardPlaybackEcho(text,playing?.text??echo),echo===undefined?5:60)
       entry.result=entry.job.text.then(text=>entry.settled={text},error=>entry.settled={error})
       return entry
     }
@@ -348,25 +391,39 @@ export function pipeline(get:()=>ConversationSpeech):VoiceTransport {
           const text=result.text.trim()
           if(!text)throw Error('No speech detected. Try again.')
           transcript(text);phase('processing')
-          turn=new AbortController()
-          const reply=await config.ask(text,turn.signal)
-          turn.signal.throwIfAborted();turn=undefined
-          if(closed)break
-          if(!muted){
-            phase('speaking');interrupted=false
-            playing={config,text:speechParts(reply.text,1400).join(' '),sensitive:reply.privateReply||!!reply.sensitiveReply}
-            player=playback(reply.text,config,reply.privateReply||(config.settings.synthesis===ariesRef&&!!reply.sensitiveReply),blocked=>{if(!closed&&!interrupted)phase(blocked?'playback-blocked':'speaking')})
-            // While ordinary audio plays, listen for a non-echo transcript.
-            // Never open an online recognizer over sensitive local speech.
-            armNative()
-            try{await player.done}catch(error){if(!interrupted&&!closed)throw error}
-            finally{
-              player=undefined;playing=undefined
-              // If nothing interrupted the response, discard the monitor's
-              // partial/echo state. A fresh engine hears the next question.
-              if((input as Input|undefined)?.monitoring)stopInput()
+          const current=turn=new AbortController()
+          interrupted=false
+          let received=''
+          const append=(chunk:string,local:boolean,sensitive:boolean)=>{
+            if(closed||interrupted||current.signal.aborted||!chunk)return
+            received+=chunk
+            transcript(received)
+            if(muted)return
+            if(!player){
+              phase('speaking')
+              playing={config,text:'',sensitive:local||sensitive}
+              player=playback('',config,local||(config.settings.synthesis===ariesRef&&sensitive),
+                blocked=>{if(!closed&&!interrupted)phase(blocked?'playback-blocked':'speaking')},true)
+              void player.done.catch(()=>{}) // observed below when the text stream completes
+              armNative()
             }
+            if(playing)playing.text+=chunk
+            player.push(chunk)
+          }
+          try{
+            const reply=await config.ask(text,current.signal,append)
+            if(closed||interrupted)continue
+            turn=undefined
+            if(!received)append(reply.text,reply.privateReply,!!reply.sensitiveReply)
+            player?.push('',true)
+            await player?.done
             if(reply.privateReply && active && !input && !closed)await new Promise(resolve=>window.setTimeout(resolve,200))
+          }catch(error){
+            if(!closed&&!interrupted)throw error
+          }finally{
+            player?.stop()
+            player=undefined;playing=undefined;turn=undefined
+            if((input as Input|undefined)?.monitoring)stopInput()
           }
           if(!active&&!closed){transcript();phase('listening')}
         }
@@ -389,7 +446,7 @@ export function pipeline(get:()=>ConversationSpeech):VoiceTransport {
       },
       finishInput:()=>input?.job?.stop(),speechActivity,
       resumeOutput:()=>player?.pause(false),
-      setSpeakerMuted(value){muted=value;if(value)interrupt()},
+      setSpeakerMuted(value){muted=value;if(value&&player)interrupt()},
       interrupt,close,
     }
   }}
@@ -408,7 +465,7 @@ export function continuousDictation(signal:AbortSignal, show:(final:string,inter
     let committed='', final='', interim='', closed=false, finishing=false, emptyCycles=0, restart=0, deadline=0, stopTimer=0, silence=0, startup=0, announced=false
     const join=(...parts:string[])=>parts.map(x=>x.trim()).filter(Boolean).join(' ').slice(0,32000)
     const publish=()=>show(join(committed,final),interim)
-    const quiet=(reset=true)=>{if(reset){clearTimeout(silence);silence=0}if(automatic&&!silence&&join(committed,final)&&!interim)silence=window.setTimeout(()=>stop(),1600)}
+    const quiet=(reset=true)=>{if(reset){clearTimeout(silence);silence=0}if(automatic&&!silence&&join(committed,final)&&!interim)silence=window.setTimeout(()=>stop(), /(?:[,;:]|\b(?:and|but|because|so|or|then|um|uh))\s*$/i.test(join(committed,final))?1500:850)}
     const close=(error?:Error)=>{
       if(closed)return
       closed=true
