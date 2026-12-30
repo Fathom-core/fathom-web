@@ -52,7 +52,7 @@ it('does not infer image support from a model name and rechecks an unavailable c
 
 it('sends an uploaded image in the same Apollo X inference call and honors the image-analysis setting', async () => {
   const selected={...env,APOLLO_X_EVOMAP_MODEL:'evomap-glm-5.4'}
-  const load=createApolloXLoader(async()=>[{id:selected.APOLLO_X_EVOMAP_MODEL,capabilities:['Input: image','Output: text'],context:''}])
+  const load=createApolloXLoader(async()=>[{id:selected.APOLLO_X_EVOMAP_MODEL,capabilities:['Input: text','Input: image','Output: text'],context:''}])
   const {model,provider}=await load(selected)
   const route={apollo:true,model,provider,base:'https://api.evomap.ai/v1',credential:()=>key,resources:{imageAnalysis:true}}
   // Base64 transport may exceed the text budget even though one image fits.
@@ -61,7 +61,7 @@ it('sends an uploaded image in the same Apollo X inference call and honors the i
   const send=vi.fn(async()=>Object.assign(Readable.from([
     'data: {"choices":[{"delta":{"content":"An image."},"finish_reason":"stop"}]}\n\n',
     'data: [DONE]\n\n',
-  ]),{statusCode:200}))
+  ].map(chunk=>Buffer.from(chunk))),{statusCode:200}))
   let text=''
   for await(const part of complete(route,contextFor(route,messages),new AbortController().signal,send)) text+=part
   expect(text).toBe('An image.')
