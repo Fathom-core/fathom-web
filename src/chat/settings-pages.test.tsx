@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import ChatApp from './ChatApp'
+import * as account from './account'
+import { fixtureClient } from './account-fixture'
+import { defaults } from './domain'
 
 beforeEach(() => {
   localStorage.clear()
@@ -74,4 +77,39 @@ it('uses one conversation scroll surface and preserves other settings page scrol
   act(() => { history.pushState(null,'','/app/temporary'); dispatchEvent(new PopStateEvent('popstate')) })
   expect(main.classList.contains('fc-main-conversation')).toBe(true)
   expect(main.querySelectorAll('.fc-chat-scroll')).toHaveLength(1)
+})
+
+it('restores a local theme after refresh and uses the account theme once synced', async () => {
+  const client = fixtureClient('theme-account') as unknown as ReturnType<typeof account.useAccount>['client']
+  const user = { id:'theme-account', name:'Tester', email:'qa@example.test' }
+  const session = vi.spyOn(account, 'useAccount').mockReturnValue({ client, user, preferences:defaults })
+  const fetcher = vi.fn(async (path:string, options?:RequestInit) => {
+    if (path === '/api/account/settings' && options?.method === 'PUT')
+      return Response.json({ preferences:JSON.parse(String(options.body)) })
+    if (path === '/api/chats') return Response.json({ chats:[] })
+    if (path === '/api/projects') return Response.json({ projects:[] })
+    return Response.json({ connections:[], favoriteModels:[], defaultModel:'' })
+  })
+  vi.stubGlobal('fetch', fetcher)
+  history.replaceState(null, '', '/app/settings/profile')
+  const theme = () => screen.getByLabelText<HTMLSelectElement>('Theme')
+  const first = render(<ChatApp />)
+  fireEvent.change(theme(), { target:{ value:'light' } })
+  expect(document.documentElement.dataset.chatTheme).toBe('light')
+  first.unmount()
+
+  const refreshed = render(<ChatApp />)
+  expect(theme().value).toBe('light')
+  expect(document.documentElement.dataset.chatTheme).toBe('light')
+  expect(fetcher.mock.calls.some(([path]) => path === '/api/account/settings')).toBe(false)
+
+  fireEvent.click(screen.getByRole('button', { name:'Save account settings' }))
+  await waitFor(() => expect(screen.getByText('Account settings saved.')).toBeTruthy())
+  const save = fetcher.mock.calls.find(([path]) => path === '/api/account/settings')
+  expect(JSON.parse(String(save?.[1]?.body)).appearance).toBe('light')
+  refreshed.unmount()
+
+  session.mockReturnValue({ client, user, preferences:{ ...defaults, appearance:'system' } })
+  render(<ChatApp />)
+  expect(theme().value).toBe('system')
 })
