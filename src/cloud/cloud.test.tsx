@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react'
 import CloudApp from './CloudApp'
 
 beforeEach(() => {
@@ -319,4 +319,59 @@ it('opens Cloud settings, saves startup preferences, and applies them to a works
   expect(screen.getByRole('complementary',{name:'code panel'})).toBeTruthy()
   expect(screen.getByRole('button',{name:'Show file explorer'})).toBeTruthy()
   expect(screen.getByRole('textbox',{name:'Ask Fathom agent'})).toBeTruthy()
+})
+
+it('imports a chosen project folder with its relative paths, opens it and keeps it after refresh',async()=>{
+  const app=render(<CloudApp/>)
+  fireEvent.click(screen.getByRole('button',{name:/create workspace/i}))
+  const folder=screen.getByLabelText('Select project folder')
+  expect(folder.hasAttribute('webkitdirectory')).toBe(true)
+  const file=(name:string,path:string,content:string)=>{
+    const f=new File([content],name,{type:'text/plain'})
+    Object.defineProperty(f,'webkitRelativePath',{value:path})
+    return f
+  }
+  fireEvent.change(folder,{target:{files:[file('main.ts','My project/src/main.ts','export const greeting = "hello";'),file('README.md','My project/README.md','# Imported'),file('.env','My project/.env','PRIVATE=not-stored')]}})
+  await screen.findByText('Local project selected')
+  expect(screen.getByPlaceholderText('My next idea')).toHaveProperty('value','My project')
+  expect(screen.getByText(/1 item skipped or not scanned/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'Import workspace'}))
+  expect(screen.getByRole('heading',{name:'My project'})).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'Toggle Code panel'}))
+  expect(screen.getByRole('button',{name:'src/main.ts'})).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'src/main.ts'}))
+  expect(screen.getByRole('textbox',{name:'Edit src/main.ts'})).toHaveProperty('value','export const greeting = "hello";')
+  const stored=JSON.parse(localStorage.getItem('fathom-cloud-preview-v1')!)
+  const imported=stored.find((w:any)=>w.name==='My project')
+  expect(imported.source).toBe('local')
+  expect(imported.files).toEqual({'README.md':'# Imported','src/main.ts':'export const greeting = "hello";'})
+  expect(imported.savedFiles).toEqual(imported.files)
+  expect(JSON.stringify(stored)).not.toContain('not-stored')
+  const projectUrl=location.pathname
+  app.unmount();history.replaceState({},'',projectUrl)
+  render(<CloudApp/>)
+  expect(screen.getByRole('heading',{name:'My project'})).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'Toggle Code panel'}))
+  expect(screen.getByRole('textbox',{name:'Edit README.md'})).toHaveProperty('value','# Imported')
+})
+it('counts real workspace creation and saved tasks, not viewing panels or refreshes',async()=>{
+  const app=render(<CloudApp/>)
+  const historyCounts=()=>Object.values(JSON.parse(localStorage.getItem('fathom-cloud-activity-v1')||'{}') as Record<string,number>).reduce((sum,n)=>sum+n,0)
+  expect(historyCounts()).toBe(0)
+  fireEvent.click(screen.getByRole('button',{name:/create workspace/i}))
+  fireEvent.change(screen.getByPlaceholderText('My next idea'),{target:{value:'Activity test'}})
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button',{name:'Create workspace'}))
+  expect(historyCounts()).toBe(1)
+  fireEvent.click(screen.getByRole('button',{name:'Toggle Browser panel'}))
+  fireEvent.click(screen.getByRole('button',{name:'Refresh preview'}))
+  expect(historyCounts()).toBe(1)
+  fireEvent.change(screen.getByRole('textbox',{name:'Ask Fathom agent'}),{target:{value:'Save a task locally'}})
+  fireEvent.click(screen.getByRole('button',{name:'Send task'}))
+  await waitFor(()=>expect(historyCounts()).toBe(2))
+  fireEvent.click(screen.getByRole('button',{name:'Overview'}))
+  expect(within(screen.getByRole('region',{name:'Workspace activity'})).getByText('2')).toBeTruthy()
+  app.unmount()
+  render(<CloudApp/>)
+  expect(within(screen.getByRole('region',{name:'Workspace activity'})).getByText('2')).toBeTruthy()
+  expect(historyCounts()).toBe(2)
 })
