@@ -208,3 +208,15 @@
 .cw-account-gear{flex:none;color:var(--cw-muted)}
 .cw-account:hover .cw-account-gear,.cw-account.selected .cw-account-gear{color:var(--cw-accent)}
 .cw-overview>.cwa-calendar{margin:24px 0 0}
+
+.cw-plugins-section{border:1px solid var(--cw-line);border-radius:12px;background:var(--cw-panel);overflow:hidden}
+.cw-plugins-section>header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:18px 20px;border-bottom:1px solid var(--cw-line)}
+.cw-plugins-section h2{font-size:17px;font-weight:650;margin:0}
+.cw-plugins-status{display:inline-flex;align-items:center;gap:6px;color:var(--cw-muted);font-size:11px;padding:4px 8px;border:1px solid var(--cw-line);border-radius:6px}
+.cw-plugins-empty{display:flex;flex-direction:column;align-items:center;text-align:center;padding:clamp(32px,6vw,78px) 18px;gap:10px}
+.cw-plugins-icon{display:grid;place-items:center;width:54px;height:54px;background:#bf94f30e;border:1px solid #bf94f335;border-radius:12px;color:var(--cw-accent)}
+.cw-plugins-empty h3{font-size:19px;font-weight:600;margin:4px 0 0}
+.cw-plugins-empty p{max-width:390px;margin:0;color:var(--cw-muted);line-height:1.7}
+.cw-plugins-settings{display:flex;gap:7px;align-items:center;padding:8px 12px;margin-top:9px;border:1px solid var(--cw-line);border-radius:7px}
+.cw-plugins-settings:hover{background:#bf94f315;color:var(--cw-accent)}
+@media(max-width:760px){.cw-plugins-section>header{padding:14px}.cw-plugins-empty{padding:36px 16px}}

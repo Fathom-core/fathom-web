@@ -50,6 +50,10 @@
       "destination": "/index.html"
     },
     {
+      "source": "/cloud/plugins",
+      "destination": "/index.html"
+    },
+    {
       "source": "/cloud/workspaces/:id",
       "destination": "/index.html"
     },
