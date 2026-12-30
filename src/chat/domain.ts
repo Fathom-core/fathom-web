@@ -11,7 +11,7 @@ export type Artifact = { id: string; title: string; kind: 'markdown' | 'code' | 
 export type MemoryEntry = { id: string; content: string; created: number }
 export type GeneratedImage = { id: string; prompt: string; url: string; created: number }
 export type Preferences = { appearance: 'dark' | 'light' | 'system'; reducedMotion: boolean; sendKey: 'enter' | 'ctrl'; defaultModel: string; reasoning: Conversation['reasoning']; instructions: string; name: string; recognition?: string; synthesis?: string; voice: string; volume: number; notifications: boolean; webSearch?: boolean; webRead?: boolean; favoriteModels: string[] } & Partial<Record<ResourceKey, boolean>>
-export type State = { version: 1; conversations: Conversation[]; projects: Project[]; artifacts: Artifact[]; memories: MemoryEntry[]; generatedImages: GeneratedImage[]; settings: Preferences }
+export type State = { version: 1; conversations: Conversation[]; projects: Project[]; artifacts: Artifact[]; memories: MemoryEntry[]; generatedImages: GeneratedImage[]; settings: Preferences; pendingAppearance?: Preferences['appearance'] }
 export const capabilities = [
   ['Deep research', 'Plan and review a longer investigation.'],
   ['Data analysis', 'Explore uploaded tables and documents.'],

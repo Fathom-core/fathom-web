@@ -33,11 +33,12 @@ export async function verifyAccountSession(client:NonNullable<ReturnType<typeof 
   return credential.assertCurrent
 }
 
-export default function ProfileSettings({name,theme,onName,onTheme,saving=false,clearDrafts}:{name:string;theme:Preferences['appearance'];onName:(value:string)=>void;onTheme:(value:Preferences['appearance'])=>void;saving?:boolean;clearDrafts?:()=>void}) {
+export default function ProfileSettings({name,theme,onName,onTheme,retryTheme,saving=false,clearDrafts}:{name:string;theme:Preferences['appearance'];onName:(value:string)=>void;onTheme:(value:Preferences['appearance'])=>void;retryTheme?:()=>void;saving?:boolean;clearDrafts?:()=>void}) {
   const account=useAccount(),{client,user}=account
   const photo=useRef<HTMLInputElement>(null)
   const pending=useRef(false)
   const [busy,setBusy]=useState<'photo'|'logout'|'delete'|null>(null)
+  const [photoResult, setPhotoResult] = useState<{ message:string; failed?:boolean }>()
   const [status,setStatus]=useState('')
   const [error,setError]=useState(false)
   const [confirming,setConfirming]=useState(false)
@@ -47,17 +48,35 @@ export default function ProfileSettings({name,theme,onName,onTheme,saving=false,
   const report=(message:string,failed=false)=>{setStatus(message);setError(failed)}
   const updatePhoto=async(file?:File)=>{
     if(!client||!user||disabled||pending.current)return
-    if(file&&(!['image/png','image/jpeg','image/webp'].includes(file.type)||!file.size||file.size>4*1024*1024)){report('Choose a PNG, JPEG or WebP up to 4 MiB.',true);return}
-    pending.current=true;setBusy('photo');report('')
-    try{
-      const response=await accountFetch(client,'/api/account/profile/image',file?{method:'PUT',body:file}:{method:'DELETE'})
-      const data=await response.json().catch(()=>null)
-      if(!response.ok)throw Error(response.status===400?'Choose a valid, still PNG, JPEG or WebP.':response.status===429?'Image processing busy. Try again shortly.':'Could not update your picture. Please retry.')
-      if(!data||(data.image!==null&&!validProfileImage(data.image)))throw Error('Invalid profile response.')
+    if (file) {
+      // Some mobile file pickers omit the MIME type. The server validates the bytes.
+      const supported = file.type && file.type !== 'application/octet-stream' ? ['image/png','image/jpeg','image/webp'].includes(file.type)
+        : /\.(png|jpe?g|webp)$/i.test(file.name)
+      if (!supported || !file.size || file.size > 4 * 1024 * 1024) {
+        setPhotoResult({ message:'Choose a PNG, JPEG or WebP up to 4 MiB.', failed:true })
+        return
+      }
+    }
+    pending.current = true
+    setBusy('photo')
+    setPhotoResult(undefined)
+    try {
+      const response = await accountFetch(client, '/api/account/profile/image', file ? { method:'PUT', body:file } : { method:'DELETE' })
+      const data = await response.json().catch(() => null)
+      if (!response.ok) throw Error(response.status === 400 ? 'Choose a valid, still PNG, JPEG or WebP (up to 16 megapixels).'
+        : response.status === 413 ? 'Choose a picture up to 4 MiB.'
+        : response.status === 429 ? 'Image processing busy. Try again shortly.'
+        : response.status === 401 ? 'Sign in again to update your picture.'
+        : 'Could not update your picture. Please retry.')
+      if (file ? !validProfileImage(data?.image) : data?.image !== null) throw Error('Could not confirm the picture update. Please retry.')
       account.setProfileImage?.(data.image)
-      report(file?'Profile picture updated.':'Profile picture removed.')
-    }catch(e){report(e instanceof Error?e.message:'Could not update the picture.',true)}
-    finally{pending.current=false;setBusy(null)}
+      setPhotoResult({ message:file ? 'Profile picture updated.' : 'Profile picture removed.' })
+    } catch (error) {
+      setPhotoResult({ message:error instanceof Error ? error.message : 'Could not update the picture.', failed:true })
+    } finally {
+      pending.current = false
+      setBusy(null)
+    }
   }
   const signOut=async()=>{
     if(!client||!user||pending.current)return
@@ -98,10 +117,11 @@ export default function ProfileSettings({name,theme,onName,onTheme,saving=false,
         <ProfileAvatar name={name||user.name} image={account.profileImage} large/>
         <div><strong>Profile picture</strong><small>PNG, JPEG or WebP · up to 4 MiB</small>
           <div className="fc-inline-actions">
-            <input ref={photo} aria-label="Upload profile picture" type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void updatePhoto(file)}}/>
+            <input ref={photo} aria-label="Upload profile picture" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" hidden onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void updatePhoto(file)}}/>
             <button disabled={disabled} onClick={()=>photo.current?.click()}><Camera size={15}/> {busy==='photo'?'Updating…':'Change picture'}</button>
             {account.profileImage&&<button disabled={disabled} onClick={()=>void updatePhoto()}>Remove</button>}
           </div>
+          {photoResult && <p role={photoResult.failed ? 'alert' : 'status'} className="fc-profile-status">{photoResult.message}</p>}
         </div></div>
         <dl className="fc-profile-details"><div><dt>Email</dt><dd>{user.email}</dd></div><div><dt>Member since</dt><dd>{joinDate(user.createdAt)}</dd></div></dl>
       </>:<p>You are exploring Fathom on this device. Sign in to manage your account and picture.</p>}
@@ -110,6 +130,7 @@ export default function ProfileSettings({name,theme,onName,onTheme,saving=false,
     <div className="fc-settings-group">
       <h2>Appearance</h2>
       <label className="fc-setting-line"><span>Theme</span><select value={theme} onChange={e=>onTheme(e.target.value as Preferences['appearance'])}><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option></select></label>
+      {retryTheme && <div className="fc-inline-actions"><p role="status">Theme saved on this device. Account sync failed.</p><button type="button" onClick={retryTheme}>Retry sync</button></div>}
     </div>
     <div className="fc-settings-group fc-account-settings">
       <h2>Account</h2>

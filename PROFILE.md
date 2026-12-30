@@ -13,8 +13,9 @@ GRANT EXECUTE ON FUNCTION fathom_app.account_exists(uuid) TO fathom_runtime;
 
 The profile image is a 256×256 re-encoded WebP capped at 128 KiB of base64/text;
 no original file, remote URL, metadata, or new R2 configuration is stored.
-Display name and theme use synchronized account preferences. Member-since is
-the actual Neon Auth user creation date.
+Theme changes apply immediately on the device and sync automatically for signed-in
+accounts. Display name uses Save account settings. Member-since is the actual Neon
+Auth user creation date.
 
 Account deletion uses the managed Neon Auth SDK's `deleteUser` endpoint and a
 fresh session checked against the mounted account, after typing DELETE. Neon
