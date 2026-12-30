@@ -308,7 +308,7 @@ it('opens Cloud settings, saves startup preferences, and applies them to a works
   const app=render(<CloudApp/>)
   fireEvent.click(screen.getByRole('button',{name:'Cloud settings'}))
   expect(location.pathname).toBe('/cloud/settings')
-  expect(screen.getByRole('heading',{name:'Cloud settings',exact:true})).toBeTruthy()
+  expect(screen.getByRole('heading',{name:'Cloud settings'})).toBeTruthy()
   fireEvent.change(screen.getByLabelText(/Default workspace panel/),{target:{value:'code'}})
   fireEvent.click(screen.getByRole('switch',{name:/Show file explorer/}))
   expect(JSON.parse(localStorage.getItem('fathom-cloud-settings-v1')!).initialPanel).toBe('code')
