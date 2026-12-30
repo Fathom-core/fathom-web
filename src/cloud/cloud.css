@@ -184,3 +184,26 @@
 .cw-composer-wrap .fc-attach-dialog header h2{margin:0;line-height:1.3}
 .cw-composer-wrap .fc-attach-dialog header button{display:grid;place-items:center;min-width:34px;min-height:34px;border-radius:7px}
 .cw-composer-wrap .fc-attach-dialog header button:hover{background:var(--cw-raised)}
+
+/* A full-height, easy-to-grab separator. The small hit area looks like one line. */
+.cw-splitter{display:none}
+@media(min-width:761px){
+ .cw-splitter{display:block;position:relative;flex:0 0 8px;align-self:stretch;min-height:0;z-index:12;cursor:col-resize;touch-action:none;outline:none}
+ .cw-splitter::before{content:"";position:absolute;left:3px;top:0;bottom:0;width:1px;background:var(--cw-line);transition:background .12s,width .12s}
+ .cw-splitter:hover::before,.cw-splitter:focus-visible::before,.cw-splitter[data-dragging=true]::before{width:3px;left:2px;background:var(--cw-accent)}
+ .cw-splitter+.cw-detail{border-left:0;container-type:inline-size}
+ .cw-detail.cw-detail-custom{flex-basis:clamp(min(290px,calc((100% - 8px) * .45)),calc((100% - 8px) * var(--cw-inspector-percent)),calc(100% - 8px - min(240px,calc((100% - 8px) * .42))));max-width:none}
+ .cw-workspace-body:has(.cw-splitter[data-dragging=true]){cursor:col-resize;user-select:none}
+ .cw-workspace-body:has(.cw-splitter[data-dragging=true]) *{cursor:col-resize!important;user-select:none}
+ .cw-workspace-body:has(.cw-splitter[data-dragging=true]) iframe{pointer-events:none}
+ @container (max-width:440px){
+   .cw-code-inspector .cw-explorer{width:clamp(110px,40%,195px)}
+   .cw-detail-head{padding:0 9px}
+   .cw-detail-head>div{gap:4px}
+   .cw-browser-bar{min-width:0}
+   .cw-browser-bar>div{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ }
+}
+.cw-global-bottom>button{display:flex;align-items:center;gap:11px;text-align:left;min-height:38px;width:100%;padding:8px 10px;border-radius:7px;color:#aea5ba}
+.cw-global-bottom>button:hover,.cw-global-bottom>button.selected{color:#eeeaf4;background:#bf94f317}
+.cw-global-bottom>button.selected svg{color:var(--cw-accent)}

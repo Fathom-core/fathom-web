@@ -46,6 +46,10 @@
       "destination": "/index.html"
     },
     {
+      "source": "/cloud/settings",
+      "destination": "/index.html"
+    },
+    {
       "source": "/cloud/workspaces/:id",
       "destination": "/index.html"
     },
