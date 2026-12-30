@@ -1,4 +1,4 @@
-import { apolloXConfig, apolloXModel } from './apollo-x.mjs'
+import { apolloXModel } from './apollo-x.mjs'
 import { apolloModel, apolloCatalogModel, apolloConfig } from './apollo.mjs'
 import { fluxModel, fluxConfig } from './flux-pilot.mjs'
 
@@ -7,8 +7,8 @@ import { fluxModel, fluxConfig } from './flux-pilot.mjs'
 export const generalModels = [
   { id:'apollo', provider:'fathom_apollo', model:apolloModel, description:'General-purpose text assistant.',
     configured: () => !!apolloConfig() },
-  { id:'apollo-x', provider:'fathom_apollo_x', model:apolloXModel, description:'GLM 5.3 for chat and web research.',
-    configured: () => !!apolloXConfig(), catalog: () => apolloXConfig()?.model },
+  { id:'apollo-x', provider:'fathom_apollo_x', model:apolloXModel, description:'EvoMap model for chat and web research.',
+    configured: (_user, model) => !!model, catalog: model => model },
   { id:'vision', provider:'fathom_image_pilot', model:fluxModel(), description:'AI image generation with FLUX.1 Schnell.',
     configured: user => !!fluxConfig(user),
     remaining: async (sql,user) => {
@@ -34,13 +34,13 @@ export async function unavailableModels(sql,user,images) {
   return blocked
 }
 
-export function generalCatalog(user, registry, blocked = new Set()) {
+export function generalCatalog(user, registry, blocked = new Set(), apolloX) {
   const settings = [], sharedModels = []
   for (const {id, description, provider, model, configured, catalog} of generalModels) {
     const enabled = generalEnabled(registry, id)
-    const available = !blocked.has(id) && configured(user)
+    const available = !blocked.has(id) && configured(user, apolloX)
     settings.push({id, name:model.name, description, enabled, available})
-    if (enabled && available) sharedModels.push({...(catalog?.() ?? (id==='apollo' ? apolloCatalogModel() : model)), provider})
+    if (enabled && available) sharedModels.push({...(catalog?.(apolloX) ?? (id==='apollo' ? apolloCatalogModel() : model)), provider})
   }
   return {settings, sharedModels}
 }

@@ -1,3 +1,4 @@
+import { loadApolloX } from './apollo-x.mjs'
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID, createHash } from 'node:crypto'
 import { Router } from 'express'
 import { z } from 'zod'
@@ -52,13 +53,13 @@ export function unseal(user, c) {
 }
 
 // Explicit output projection. Never spread stored connection objects into a response.
-function present(user, registry, blocked) {
+function present(user, registry, blocked, apolloX) {
   const { connections, defaultModel, favoriteModels, sharedKeysEnabled } = registry
   const legacyModels = connections.flatMap(c => {
     const model = legacyModelGroup(c)
     return model ? [{provider: c.provider, model, mask: c.mask}] : []
   })
-  const {sharedModels,settings} = generalCatalog(user,registry,blocked)
+  const {sharedModels,settings} = generalCatalog(user,registry,blocked,apolloX)
   return {
     generalModels:settings,
     defaultModel:defaultModel || sharedModels.find(m=>m.provider==='fathom_apollo')?.ref || '',
@@ -70,7 +71,7 @@ function present(user, registry, blocked) {
   }
 }
 
-async function apply(user, registry, input, images, blocked, load) {
+async function apply(user, registry, input, images, blocked, apolloX, load) {
   const { connections } = registry
   const { action } = input
   if (action === 'general-model' || action === 'shared-keys') {
@@ -84,7 +85,7 @@ async function apply(user, registry, input, images, blocked, load) {
         (action === 'shared-keys' || item.id === input.id))) registry.defaultModel = ''
     return
   }
-  const { sharedModels } = generalCatalog(user,registry,blocked)
+  const { sharedModels } = generalCatalog(user,registry,blocked,apolloX)
   if (action === 'default' || action === 'favorite') {
     const removeOldFavorite = action === 'favorite' && !input.enabled && registry.favoriteModels.includes(input.model)
     const connected = connections.some(c => c.models.some(m => m.ref === input.model &&
@@ -166,12 +167,12 @@ export function providerRouter(sql, load = discover) {
         FROM (SELECT ${user}::uuid AS id) a LEFT JOIN fathom_app.provider_accounts p ON p.user_id=a.id
         LEFT JOIN fathom_app.user_preferences u ON u.user_id=a.id`
       const images = row?.images !== false
-      const blocked = await unavailableModels(sql,user,images)
+      const [blocked, apolloX] = await Promise.all([unavailableModels(sql,user,images), loadApolloX()])
       const registry = row?.registry ?? { connections: [], favoriteModels: [], defaultModel: '' }
       if (req.method === 'POST') {
         const parsed = command.safeParse(req.body)
         if (!parsed.success) throw new ProviderError('Select a provider and check your input.')
-        await apply(user, registry, parsed.data, images, blocked, (...args) => boundedLoad(user, ...args))
+        await apply(user, registry, parsed.data, images, blocked, apolloX?.model, (...args) => boundedLoad(user, ...args))
         const data = JSON.stringify(registry)
         if (Buffer.byteLength(data) > 3_000_000) throw new ProviderError('Combined catalog exceeds the account size limit.')
         // Compare-and-swap also prevents a slow reconnect from reviving a deleted key.
@@ -182,7 +183,7 @@ export function providerRouter(sql, load = discover) {
               VALUES (${user}, ${randomUUID()}, ${data}::jsonb) ON CONFLICT DO NOTHING RETURNING revision`
         if (!written.length) return res.status(409).json({ error: 'Connections changed elsewhere. Reload and retry.' })
       }
-      return res.json(present(user,registry,blocked))
+      return res.json(present(user,registry,blocked,apolloX?.model))
     } catch (error) {
       if (error instanceof DiscoveryBusy) return res.status(429).json({ error: 'Model discovery is busy. Wait for the current check and try again.' })
       if (error instanceof ProviderError) return res.status(422).json({ error: error.message })
