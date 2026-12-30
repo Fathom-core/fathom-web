@@ -6,7 +6,7 @@ export default defineConfig({
   worker: { format: 'es' },
   server: {
     port: 5173, strictPort: true,
-    fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/system_protocol.txt'] },
+    fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/system_protocol.txt', '**/censored_protocol.txt'] },
   },
   build: { target: 'es2022', sourcemap: true },
 })

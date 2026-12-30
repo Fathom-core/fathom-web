@@ -1,6 +1,6 @@
 import { loadApolloX, apolloXModel } from './apollo-x.mjs'
 import { apolloEvidence, apolloNativeSearchAllowed, apolloWebInstructions } from './apollo-web.mjs'
-import { apolloModel, apolloCatalogModel, apolloConfig, apolloProtocol, acquireApollo, moderateApollo } from './apollo.mjs'
+import { apolloModel, apolloCatalogModel, apolloConfig, acquireApollo, moderateApollo } from './apollo.mjs'
 import { generalEnabled } from './general-models.mjs'
 import { fluxRef, fluxModel, fluxProvider, fluxConfig, claimFlux } from './flux-pilot.mjs'
 import { resourcePermissions } from '../shared/tool-permissions.mjs'
@@ -9,24 +9,22 @@ import { readFileSync } from 'node:fs'
 import { collectCalls, explicitSearch, nativeResults, nativeTools, webInstructions } from './native-tools.mjs'
 import { Agent, request } from 'node:https'
 import { baseFor, resolvePublicWithSignal } from './discovery.mjs'
-import { unseal } from './providers.mjs'
+import { connectionPromptMode, unseal } from './providers.mjs'
 import { recordProviderUsage, reportedTokens, tokenParts } from './provider-usage.mjs'
 import { legacyModelGroup } from './model-groups.mjs'
 import { imageOperations, canChat, toolSupport, visionSupport } from '../shared/chat-models.mjs'
 
 // Load once from the backend deployment. Never derive this from a chat or summary.
-const protocol = readFileSync(new URL('./system_protocol.txt', import.meta.url), 'utf8')
-if (!protocol.trim()) throw new Error('Fathom system protocol is empty.')
+function readProtocol(filename) {
+  const value = readFileSync(new URL(filename, import.meta.url), 'utf8')
+  if (!value.trim()) throw new Error(filename + ' must contain a system prompt.')
+  return value
+}
+const protocol = readProtocol('./system_protocol.txt')
+const censoredProtocol = readProtocol('./censored_protocol.txt')
 
 function instructionLayers(route) {
-  const platformProtocol = route.model.ref === apolloXModel.ref
-    ? apolloProtocol.replace('You are Apollo 1.0', 'You are Apollo X')
-        .replace('You cannot see or generate images.',
-          visionSupport(route.model, route.provider) === 'yes'
-            ? 'You can analyze attached images. You cannot generate images.'
-            : 'You cannot see or generate images.')
-    : apolloProtocol
-  const layers = [route.apollo ? platformProtocol : protocol]
+  const layers = [route.promptMode === 'censored' && !route.apollo ? censoredProtocol : protocol]
   // Only backend-defined instructions may join the core. User-supplied
   // preferences are serialized as data and always come last.
   if (route.voice) layers.push('Answer conversationally for spoken delivery. Start with a short direct sentence. Keep responses concise unless more detail is requested.')
@@ -117,6 +115,7 @@ export async function routeModel(sql, user, ref, operation, options) {
     }
     return { provider, base: baseFor(provider, endpoint), model, instructions: row.instructions || '', webPermissions:{search:row.web_search!==false,read:row.web_read!==false}, resources,
       recordUsage: meter('personal',provider,model.id,connection.usageId??connection.id),
+      promptMode: connectionPromptMode(connection),
       credential: () => unseal(user, connection) }
   }
   throw new ChatError('Model unavailable. Check your provider connection and select a model.')
@@ -166,7 +165,7 @@ export function contextFor(route, history) {
   // Keep room for declarations, native call records and transient evidence.
   const apolloNative = route.apollo && toolSupport(model, route.provider) === 'yes'
   const webLimit = route.apollo ? (apolloNative ? 3400 : 2400) : route.webAuto ? 16000 : 40000
-  const webShare = route.webAuto ? (apolloNative ? .55 : .35) : .75
+  const webShare = route.apollo ? .95 : route.webAuto ? .35 : .75
   const webBudget = route.web ? Math.min(webLimit, Math.floor(remaining * webShare)) : 0
   const minimumWebBudget = route.apollo ? 768 : 4096
   if(route.web && route.webAuto && webBudget < minimumWebBudget){route.web=undefined;return contextFor(route,history)}
@@ -270,6 +269,20 @@ async function* events(response) {
   if (pending.trim()) throw failure()
 }
 
+const apolloToolResultBudget = 768
+const apolloToolOverhead = 128
+
+function apolloToolsFor(route) {
+  if (toolSupport(route.model, route.provider) !== 'yes') return []
+  const permissions = { ...route.webPermissions,
+    search: route.webPermissions.search && route.webLookup.name === 'web_search' }
+  return nativeTools(false, permissions)
+}
+
+function apolloToolCost(tools) {
+  return Buffer.byteLength(JSON.stringify(tools)) + apolloToolOverhead
+}
+
 export async function* complete(route, context, signal, send = post) {
   if (!route.apollo) return yield* completeInternal(route, context, signal, send)
   if (context.messages.some(message => message.images?.length) &&
@@ -278,9 +291,11 @@ export async function* complete(route, context, signal, send = post) {
   if (route.web) {
     const token = route.credential()
     const result = yield* route.web.execute(route.webLookup, signal, token)
-    const native = toolSupport(route.model, route.provider) === 'yes'
-    const evidenceBudget = native && context.webBudget >= 2200 ? 1000 : context.webBudget
-    const evidence = apolloEvidence(result, evidenceBudget)
+    const tools = apolloToolsFor(route)
+    const availableWithTools = context.webBudget - apolloToolCost(tools) - apolloToolResultBudget
+    const nativeEvidence = tools.length && availableWithTools >= 192
+      ? apolloEvidence(result, Math.min(1000, availableWithTools)) : null
+    const evidence = nativeEvidence ?? apolloEvidence(result, context.webBudget)
     if (!evidence) {
       yield route.webLookup.name === 'read_page'
         ? 'I couldn’t retrieve readable content from that page.'
@@ -288,7 +303,7 @@ export async function* complete(route, context, signal, send = post) {
       return
     }
     if (evidence.includes(token)) throw failure()
-    context = { ...context, apolloWebEvidence:evidence }
+    context = { ...context, apolloWebEvidence:evidence, apolloTools:nativeEvidence ? tools : [] }
   }
   const release = acquireApollo(signal, route.model.ref)
   if (!release) throw new ChatError(route.model.name+' is busy. Try again in a moment.', 429)
@@ -338,15 +353,10 @@ async function* completeInternal(route, context, signal, send) {
   let budget = context.webBudget - 2048
   if (context.apolloWebEvidence) {
     body.messages.at(-1).content += context.apolloWebEvidence
-    if (toolSupport(model, provider) === 'yes' && context.webBudget >= 2200) {
-      const permissions = { ...route.webPermissions,
-        search: route.webPermissions.search && route.webLookup.name === 'web_search' }
-      const tools = nativeTools(false, permissions)
-      budget = context.webBudget - Buffer.byteLength(context.apolloWebEvidence) - Buffer.byteLength(JSON.stringify(tools)) - 256
-      if (tools.length && budget >= 768) {
-        body.tools = tools
-        remaining = 1
-      }
+    if (context.apolloTools.length) {
+      body.tools = context.apolloTools
+      budget = context.webBudget - Buffer.byteLength(context.apolloWebEvidence) - apolloToolCost(body.tools)
+      remaining = 1
     }
   }
   if (route.web && !route.apollo) {

@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { expect, it, vi } from 'vitest'
 import { apolloXModel, createApolloXLoader } from './apollo-x.mjs'
@@ -67,6 +68,6 @@ it('sends an uploaded image in the same Apollo X inference call and honors the i
   expect(text).toBe('An image.')
   expect(send).toHaveBeenCalledTimes(1)
   expect(send.mock.calls[0][2].messages.at(-1).content).toContainEqual({type:'image_url',image_url:{url:image}})
-  expect(send.mock.calls[0][2].messages[0].content).toContain('You can analyze attached images.')
+  expect(send.mock.calls[0][2].messages[0]).toEqual({ role:'system', content:await readFile('server/system_protocol.txt','utf8') })
   expect(()=>contextFor({...route,resources:{imageAnalysis:false}},messages)).toThrow('Image analysis is disabled')
 })

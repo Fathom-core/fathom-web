@@ -26,7 +26,7 @@ it('budgets evidence and output within Apollo context, with graceful automatic d
   expect(evidence).toContain('"source":1')
   expect(evidence.isWellFormed()).toBe(true)
   expect(apolloEvidence({untrusted_web_data:{results:[]}},context.webBudget)).toBeNull()
-  const small={...route,instructions:'a'.repeat(4200)}
+  const small={...route,instructions:'a'.repeat(1450)}
   const narrowed=contextFor(small,[{role:'user',text:'s'.repeat(100)}])
   expect(narrowed.webBudget).toBe(0)
   expect(small.web).toBeUndefined()
