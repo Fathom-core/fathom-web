@@ -1,13 +1,13 @@
 import { useRef, useState } from 'react'
 import { Camera, LogOut, Trash2, UserRound } from 'lucide-react'
-import { accountCredential, accountFetch, bindAccountClient, useAccount, validProfileImage } from './account'
+import { accountCredential, bindAccountClient, useAccount, validProfileImage } from './account'
 import type { Preferences } from './domain'
 import './profile-settings.css'
 
-export function ProfileAvatar({image,name,large=false}:{image?:string|null;name:string;large?:boolean}) {
+export function ProfileAvatar({image,preview,name,large=false}:{image?:string|null;preview?:string;name:string;large?:boolean}) {
   const initial=Array.from(name.trim())[0]?.toUpperCase()
   return <span className={'fc-avatar fc-profile-avatar'+(large?' large':'')} aria-hidden="true">
-    {validProfileImage(image)?<img src={image} alt="" referrerPolicy="no-referrer"/>:initial||<UserRound size={large?28:17}/>}
+    {(preview?.startsWith('blob:')||validProfileImage(image))?<img src={preview?.startsWith('blob:')?preview:image??undefined} alt="" referrerPolicy="no-referrer"/>:initial||<UserRound size={large?28:17}/>}
   </span>
 }
 
@@ -37,49 +37,21 @@ export default function ProfileSettings({name,theme,onName,onTheme,retryTheme,sa
   const account=useAccount(),{client,user}=account
   const photo=useRef<HTMLInputElement>(null)
   const pending=useRef(false)
-  const [busy,setBusy]=useState<'photo'|'logout'|'delete'|null>(null)
-  const [photoResult, setPhotoResult] = useState<{ message:string; failed?:boolean }>()
+  const [busy,setBusy]=useState<'logout'|'delete'|null>(null)
   const [status,setStatus]=useState('')
   const [error,setError]=useState(false)
   const [confirming,setConfirming]=useState(false)
   const [confirmation,setConfirmation]=useState('')
   const [password,setPassword]=useState('')
-  const disabled=!!busy||saving
+  const photoResult=account.photoUpdate
+  const disabled=!!busy||saving||!!photoResult?.busy
   const report=(message:string,failed=false)=>{setStatus(message);setError(failed)}
-  const updatePhoto=async(file?:File)=>{
+  const updatePhoto=(file?:File)=>{
     if(!client||!user||disabled||pending.current)return
-    if (file) {
-      // Some mobile file pickers omit the MIME type. The server validates the bytes.
-      const supported = file.type && file.type !== 'application/octet-stream' ? ['image/png','image/jpeg','image/webp'].includes(file.type)
-        : /\.(png|jpe?g|webp)$/i.test(file.name)
-      if (!supported || !file.size || file.size > 4 * 1024 * 1024) {
-        setPhotoResult({ message:'Choose a PNG, JPEG or WebP up to 4 MiB.', failed:true })
-        return
-      }
-    }
-    pending.current = true
-    setBusy('photo')
-    setPhotoResult(undefined)
-    try {
-      const response = await accountFetch(client, '/api/account/profile/image', file ? { method:'PUT', body:file } : { method:'DELETE' })
-      const data = await response.json().catch(() => null)
-      if (!response.ok) throw Error(response.status === 400 ? 'Choose a valid, still PNG, JPEG or WebP (up to 16 megapixels).'
-        : response.status === 413 ? 'Choose a picture up to 4 MiB.'
-        : response.status === 429 ? 'Image processing busy. Try again shortly.'
-        : response.status === 401 ? 'Sign in again to update your picture.'
-        : 'Could not update your picture. Please retry.')
-      if (file ? !validProfileImage(data?.image) : data?.image !== null) throw Error('Could not confirm the picture update. Please retry.')
-      account.setProfileImage?.(data.image)
-      setPhotoResult({ message:file ? 'Profile picture updated.' : 'Profile picture removed.' })
-    } catch (error) {
-      setPhotoResult({ message:error instanceof Error ? error.message : 'Could not update the picture.', failed:true })
-    } finally {
-      pending.current = false
-      setBusy(null)
-    }
+    void account.updateProfileImage?.(file)
   }
   const signOut=async()=>{
-    if(!client||!user||pending.current)return
+    if(!client||!user||disabled||pending.current)return
     pending.current=true;setBusy('logout');report('')
     try{
       const current=await verifyAccountSession(client,user.id);current()
@@ -114,14 +86,14 @@ export default function ProfileSettings({name,theme,onName,onTheme,retryTheme,sa
     <div className="fc-settings-group fc-profile-settings">
       <h2>Profile</h2>
       {user&&client?<><div className="fc-profile-photo">
-        <ProfileAvatar name={name||user.name} image={account.profileImage} large/>
+        <ProfileAvatar name={name||user.name} image={account.profileImage} preview={photoResult?.preview} large/>
         <div><strong>Profile picture</strong><small>PNG, JPEG or WebP · up to 4 MiB</small>
           <div className="fc-inline-actions">
             <input ref={photo} aria-label="Upload profile picture" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" hidden onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void updatePhoto(file)}}/>
-            <button disabled={disabled} onClick={()=>photo.current?.click()}><Camera size={15}/> {busy==='photo'?'Updating…':'Change picture'}</button>
+            <button disabled={disabled} onClick={()=>photo.current?.click()}><Camera size={15}/> {photoResult?.busy?'Updating…':'Change picture'}</button>
             {account.profileImage&&<button disabled={disabled} onClick={()=>void updatePhoto()}>Remove</button>}
           </div>
-          {photoResult && <p role={photoResult.failed ? 'alert' : 'status'} className="fc-profile-status">{photoResult.message}</p>}
+          {photoResult?.message && <p role={photoResult.failed ? 'alert' : 'status'} className="fc-profile-status" aria-live={photoResult.failed?'assertive':'polite'}>{photoResult.busy && <span className="fc-photo-spinner" aria-hidden="true"/>}{photoResult.message}</p>}
         </div></div>
         <dl className="fc-profile-details"><div><dt>Email</dt><dd>{user.email}</dd></div><div><dt>Member since</dt><dd>{joinDate(user.createdAt)}</dd></div></dl>
       </>:<p>You are exploring Fathom on this device. Sign in to manage your account and picture.</p>}

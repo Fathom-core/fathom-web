@@ -13,6 +13,11 @@ GRANT EXECUTE ON FUNCTION fathom_app.account_exists(uuid) TO fathom_runtime;
 
 The profile image is a 256×256 re-encoded WebP capped at 128 KiB of base64/text;
 no original file, remote URL, metadata, or new R2 configuration is stored.
+The chosen photo previews immediately in the profile and sidebar while the server
+saves it; the saved image replaces the preview only after confirmation, and failure
+restores the previous photo. Large conventional JPEGs are cropped and compressed
+locally before upload when supported; the server still validates and re-encodes
+the uploaded bytes. PNG/WebP retain server animation validation.
 Theme changes apply immediately on the device and sync automatically for signed-in
 accounts. Display name uses Save account settings. Member-since is the actual Neon
 Auth user creation date.
