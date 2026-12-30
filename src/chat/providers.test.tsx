@@ -27,6 +27,8 @@ it('requires a destination for ambiguous keys and clears the password input on s
   render(<Settings />)
   const input = screen.getByLabelText('API key') as HTMLInputElement
   await waitFor(() => expect(input.disabled).toBe(false))
+  const prompt = screen.getByRole('switch', { name:'Censored prompt for new key' }) as HTMLInputElement
+  expect(prompt.checked).toBe(false)
   const key = crypto.randomUUID()
   fireEvent.change(input, { target: { value: key } })
   const connect = screen.getByText('Connect provider') as HTMLButtonElement
@@ -39,17 +41,18 @@ it('requires a destination for ambiguous keys and clears the password input on s
   const [path, options] = request.mock.calls[1]
   expect(path).toBe('/api/providers')
   expect(options.redirect).toBe('error')
-  expect(JSON.parse(String(options.body))).toEqual({ action: 'connect', key, provider: 'agentrouter' })
+  expect(JSON.parse(String(options.body))).toEqual({ action: 'connect', key, provider: 'agentrouter', promptMode: 'uncensored' })
   expect(JSON.stringify([localStorage, sessionStorage])).not.toContain(key)
   fireEvent.change(input, { target: { value: 'sk-evomap-' + key } })
   expect(screen.getByText(/Detected · EvoMap/)).toBeTruthy()
   expect(request).toHaveBeenCalledTimes(2)
   expect(connect.disabled).toBe(true)
   fireEvent.change(screen.getByLabelText('Where did you create this key?'), { target: { value: 'evomap_gateway' } })
+  fireEvent.click(prompt)
   fireEvent.click(connect)
   await screen.findByText('Provider connected.')
   expect(JSON.parse(String(request.mock.calls[2][1].body))).toEqual({
-    action: 'connect', provider: 'evomap_gateway', key: 'sk-evomap-' + key,
+    action: 'connect', provider: 'evomap_gateway', key: 'sk-evomap-' + key, promptMode: 'censored',
   })
   expect(input.value).toBe('')
   expect(request).toHaveBeenCalledTimes(3)

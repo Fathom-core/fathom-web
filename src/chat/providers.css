@@ -99,3 +99,17 @@
   .fc-providers form>.fc-inline-actions {grid-row:1;grid-column:2}
   .fc-providers form>.fc-inline-actions button {min-height:48px}
 }
+
+.fc-providers label.fc-provider-prompt {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  min-height:36px;
+  margin:0;
+}
+.fc-providers .fc-provider-prompt input {
+  accent-color:var(--fc-accent);
+  width:18px;
+  height:18px;
+  padding:0;
+}

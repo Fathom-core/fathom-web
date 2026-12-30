@@ -32,7 +32,7 @@ Discovery does not guarantee inference entitlement. Known non-text capabilities 
 
 ## System instructions
 
-Render loads [system_protocol.txt](server/system_protocol.txt) at startup. Include this file in the backend deployment and restart after edits. An empty or missing file prevents startup. No database migration or environment variable is needed for protocol changes.
+Render loads the uncensored [system_protocol.txt](server/system_protocol.txt) and the separate [censored_protocol.txt](server/censored_protocol.txt) at startup. Apollo 1.0 and Apollo X use the shared system protocol. A personal API key uses its saved prompt mode for every model attached to that connection. New keys and existing keys without a saved mode use the uncensored system protocol. The owner can switch any personal key to the censored prompt in API Keys & Usage, including while connecting it. The setting persists across devices and survives reconnecting or replacing the key. Both files are required at startup, and changes take effect on redeployment. No database migration is needed.
 
 The backend reserves space for the full protocol, optional saved preferences and current prompt before selecting older turns. If these cannot fit, the request fails before inference. Gemini receives separate systemInstruction parts. Chat Completions receives a single system message with the protocol first and an optional labeled, JSON-quoted preferences section. The core and any trusted backend tool instructions precede user-supplied preferences. Provider restrictions still apply.
 

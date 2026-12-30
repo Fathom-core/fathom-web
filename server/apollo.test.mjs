@@ -1,7 +1,8 @@
+import { readFile } from 'node:fs/promises'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
-import { apolloModel, apolloConfig, acquireApollo, apolloProtocol, moderateApollo } from './apollo.mjs'
+import { apolloModel, apolloConfig, acquireApollo, moderateApollo } from './apollo.mjs'
 import { complete, contextFor, routeModel } from './completion.mjs'
 import { canChat, imageOperations, visionSupport } from '../shared/chat-models.mjs'
 
@@ -42,7 +43,7 @@ it('allows successive requests without a shared usage ceiling while protecting t
   for(let request=0;request<3;request++) acquireApollo()()
 })
 
-it('routes signed-in general users with independent public instructions and no image or key exposure', async () => {
+it('routes signed-in general users with the shared system protocol and no image or key exposure', async () => {
   const user=randomUUID()
   const sql=vi.fn(async()=>[{registry:null}])
   const route=await routeModel(sql,user,ref)
@@ -61,7 +62,7 @@ it('routes signed-in general users with independent public instructions and no i
   expect(chunks.join('')).toBe('Hello')
   expect(send.mock.calls[0][0].hostname).toContain('fathom-dolphin-api')
   expect(send.mock.calls[0][1].Authorization).toBe('Bearer '+fake)
-  expect(send.mock.calls[0][2].messages[0]).toEqual({role:'system',content:apolloProtocol})
+  expect(send.mock.calls[0][2].messages[0]).toEqual({role:'system',content:await readFile('server/system_protocol.txt','utf8')})
   await expect(routeModel(async()=>[{registry:{sharedKeysEnabled:false}}],user,ref)).rejects.toThrow('disabled')
   vi.stubEnv('APOLLO_ENABLED','false')
   await expect(routeModel(sql,user,ref)).rejects.toThrow('unavailable')

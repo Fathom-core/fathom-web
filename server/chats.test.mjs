@@ -154,6 +154,38 @@ beforeAll(async () => {
 }, 30000)
 afterAll(async () => { server?.close(); await db.close(); vi.unstubAllEnvs() })
 
+it('applies the saved prompt only to the owning personal connection', async () => {
+  const key = randomUUID()
+  const censored = await readFile('server/censored_protocol.txt', 'utf8')
+  const created = await call(authB, '/providers', { action:'connect', provider:'evomap', key })
+  expect(created.status).toBe(200)
+  const { connections } = await created.json()
+  const connection = connections.find(c => c.provider === 'evomap')
+  expect(connection.promptMode).toBe('uncensored')
+  expect(JSON.stringify(connection)).not.toContain(key)
+  const sendTurn = async () => {
+    const reply = await call(authB, '/chats/temporary/turn', { requestId:randomUUID(), model:connection.models[0].ref, reasoning:'Balanced', text:'Hello', history:[] })
+    expect(await reply.text()).toContain('"done":true')
+    return send.mock.lastCall[2].messages[0]
+  }
+  try {
+    expect(await sendTurn()).toEqual({ role:'system', content:protocol })
+    const change = { action:'prompt-mode', id:connection.id, promptMode:'censored' }
+    expect((await call(authA, '/providers', change)).status).toBe(422)
+    expect(await sendTurn()).toEqual({ role:'system', content:protocol })
+    expect((await call(authB, '/providers', change)).status).toBe(200)
+    expect(await sendTurn()).toEqual({ role:'system', content:censored })
+
+    expect((await call(authB, '/providers', { action:'reconnect', id:connection.id })).status).toBe(200)
+    const catalog = await (await call(authB, '/providers')).json()
+    expect(catalog.connections.find(c => c.id === connection.id)).toMatchObject({ promptMode:'censored', models:connection.models })
+    expect((await call(authB, '/providers', { ...change, promptMode:'uncensored' })).status).toBe(200)
+    expect(await sendTurn()).toEqual({ role:'system', content:protocol })
+  } finally {
+    await call(authB, '/providers', { action:'remove', id:connection.id })
+  }
+})
+
 it('streams temporary text using only its supplied history, with no saved conversation, memory, or project context', async () => {
   mode=undefined
   const before=await history(authA)
@@ -1580,7 +1612,7 @@ it('routes Apollo X for signed-in users through EvoMap and Fathom web without BY
     expect(url.href).toBe('https://api.evomap.ai/v1/chat/completions')
     expect(headers.Authorization).toBe('Bearer '+key)
     expect(body.model).toBe('evomap-glm-5.3')
-    expect(body.messages[0].content).toMatch(/^You are Apollo X/)
+    expect(body.messages[0].content.startsWith(protocol)).toBe(true)
     expect(body.tools).toBeUndefined()
     expect(JSON.stringify(frames)).not.toContain(key)
     expect((await call(authB,'/providers',{action:'general-model',id:'apollo-x',enabled:false})).status).toBe(200)

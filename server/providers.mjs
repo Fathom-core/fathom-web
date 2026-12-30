@@ -12,12 +12,17 @@ import { activityForAccount, usageForAccount } from './provider-usage.mjs'
 class DiscoveryBusy extends Error {}
 const key = z.string().trim().min(8).max(2048).regex(/^[!-~]+$/)
 const connection = { id: z.uuid() }
+const promptMode = z.enum(['censored', 'uncensored'])
+export function connectionPromptMode(connection) {
+  return connection.promptMode === 'censored' ? 'censored' : 'uncensored'
+}
 const model = z.string().regex(/^[\w-]{43}$/)
 const command = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('connect'), provider: z.enum(Object.keys(providers)), key, endpoint: z.string().max(300).optional() }),
+  z.strictObject({ action: z.literal('connect'), provider: z.enum(Object.keys(providers)), key, endpoint: z.string().max(300).optional(), promptMode:promptMode.optional() }),
   z.strictObject({ action: z.literal('replace'), ...connection, key }),
   z.strictObject({ action: z.literal('reconnect'), ...connection }),
   z.strictObject({ action: z.literal('remove'), ...connection }),
+  z.strictObject({ action: z.literal('prompt-mode'), ...connection, promptMode }),
   z.strictObject({ action: z.literal('favorite'), model, enabled: z.boolean() }),
   z.strictObject({ action: z.literal('default'), model: z.union([model, z.literal('')]) }),
   z.strictObject({ action:z.literal('general-model'), id:z.enum(generalModels.map(item=>item.id)), enabled:z.boolean() }),
@@ -67,7 +72,7 @@ function present(user, registry, blocked, apolloX) {
     ...(sharedKeysEnabled === undefined ? {} : {sharedKeysEnabled}),
     ...(legacyModels.length ? { legacyModels } : {}),
     connections: connections.map(c => ({ id: c.id, provider: c.provider, endpoint: c.endpoint,
-      mask: c.mask, models: c.models, checkedAt: c.checkedAt })),
+      mask: c.mask, models: c.models, checkedAt: c.checkedAt, promptMode:connectionPromptMode(c) })),
   }
 }
 
@@ -109,11 +114,15 @@ async function apply(user, registry, input, images, blocked, apolloX, load) {
     if (connections.length >= 20) throw new ProviderError('You can save up to 20 connections.')
     const { provider, endpoint } = input
     baseFor(provider, endpoint)
-    c = { id: randomUUID(), provider, endpoint: endpoint || '' }
+    c = { id: randomUUID(), provider, endpoint: endpoint || '', promptMode:input.promptMode ?? 'uncensored' }
     connections.push(c)
   } else {
     c = connections.find(row => row.id === input.id)
     if (!c) throw new ProviderError('Connection unavailable.')
+  }
+  if (action === 'prompt-mode') {
+    c.promptMode = input.promptMode
+    return
   }
   if (action === 'remove') {
     connections.splice(connections.indexOf(c), 1)

@@ -6,7 +6,8 @@ import { UsageDashboard, type Activity } from './UsageDashboard'
 import './providers.css'
 
 type Model = { id: string; ref: string; name: string; capabilities: string[]; context: string; focus?: string[]; group?: { members: string[] }; legacy?: boolean; billing?: 'free_allowance' | 'metered' | 'unknown' }
-type Connection = { id: string; provider: string; mask: string; endpoint: string; models: Model[]; checkedAt: string }
+type PromptMode = 'censored' | 'uncensored'
+type Connection = { promptMode?: PromptMode; id: string; provider: string; mask: string; endpoint: string; models: Model[]; checkedAt: string }
 type GeneralModel = {id:string; name:string; description:string; enabled:boolean; available:boolean}
 type Catalog = { generalModels?: GeneralModel[]; sharedModels?: (Model & {provider?:string})[]; sharedKeysEnabled?: boolean; legacyModels?: {provider: string; model: Model; mask: string}[]; connections: Connection[]; favoriteModels: string[]; defaultModel: string }
 const empty: Catalog = { connections: [], favoriteModels: [], defaultModel: '' }
@@ -74,6 +75,7 @@ export function ProviderSettings({ engine, usage }: { engine: Engine; usage?: Co
   const [chosen, choose] = useState('')
   const [detected, detect] = useState('')
   const [hasKey, setHasKey] = useState(false)
+  const [promptMode, setPromptMode] = useState<PromptMode>('uncensored')
   const [replace, setReplace] = useState<Connection>()
   const [remove, setRemove] = useState('')
   const [notice, setNotice] = useState('')
@@ -98,10 +100,11 @@ export function ProviderSettings({ engine, usage }: { engine: Engine; usage?: Co
         setNotice('')
         setKeyClearedAfterFailure(false)
         const ok = await run(replace ? { action: 'replace', id: replace.id, key }
-          : { action: 'connect', provider, key, ...(endpoint ? { endpoint: String(endpoint).trim() } : {}) })
+          : { action: 'connect', provider, key, promptMode, ...(endpoint ? { endpoint: String(endpoint).trim() } : {}) })
         if (ok) {
           setNotice(provider === 'kitani' ? 'Catalog loaded. Kitani validates the key on your first chat request.' : replace ? 'Key replaced and models refreshed.' : 'Provider connected.')
           setReplace(undefined)
+          setPromptMode('uncensored')
           choose('')
         } else {
           setKeyClearedAfterFailure(true)
@@ -141,6 +144,12 @@ export function ProviderSettings({ engine, usage }: { engine: Engine; usage?: Co
         </label>}
         {provider === 'clod' && <small>Use a CLōD $0 sandbox API key for no-spend testing. Free text allowance is 50 requests and 200,000 tokens/day per team; excess, paid models and media may incur charges. Disable project fallback routing. Video and audio are not connected.</small>}
         {['malibu', 'kitani'].includes(provider) && <small>Free quotas have limits. Provider routes may be billed outside the free allowance and community operators may process prompts. Do not send confidential information. Check your provider's balance and limits.</small>}
+        {!replace && <label className="fc-provider-prompt">
+          <input type="checkbox" role="switch" aria-label="Censored prompt for new key"
+            disabled={busy} checked={promptMode==='censored'}
+            onChange={event => setPromptMode(event.target.checked ? 'censored' : 'uncensored')} />
+          <span>{promptMode==='censored' ? 'Censored prompt' : 'Uncensored prompt'}</span>
+        </label>}
         <div className="fc-inline-actions">
           <button className="fc-button" disabled={busy || !provider || !hasKey}>{busy ? 'Working…' : replace ? 'Save replacement' : 'Connect provider'}</button>
           {replace && <button type="button" disabled={busy} onClick={() => { clearKey(); setReplace(undefined) }}>Cancel</button>}
@@ -157,6 +166,15 @@ export function ProviderSettings({ engine, usage }: { engine: Engine; usage?: Co
         {usage && <details className="fu-key"><summary>Lifetime usage for this key</summary>
           <ConnectionUsageDetails usage={usage.find(row=>row.id===c.id)} />
         </details>}
+        <label className="fc-provider-prompt">
+          <input type="checkbox" role="switch" aria-label={'Censored prompt for ' + providers[c.provider] + ' ' + c.mask}
+            disabled={busy || !!replace || remove===c.id} checked={c.promptMode==='censored'}
+            onChange={event => {
+              setNotice('')
+              void run({ action:'prompt-mode', id:c.id, promptMode:event.target.checked ? 'censored' : 'uncensored' })
+            }} />
+          <span>{c.promptMode==='censored' ? 'Censored prompt' : 'Uncensored prompt'}</span>
+        </label>
         <small>{c.models.length} models · {c.provider === 'kitani' ? 'Catalog refreshed' : 'Last verified'} {new Date(c.checkedAt).toLocaleString()}</small>
         <div className="fc-inline-actions">
           {remove === c.id ? <>
