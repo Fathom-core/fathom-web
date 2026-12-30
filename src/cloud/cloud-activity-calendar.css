@@ -1,0 +1,32 @@
+.cwa-calendar{margin:0 0 24px;padding:20px 22px;border:1px solid var(--cw-line);border-radius:12px;background:var(--cw-panel)}
+.cwa-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:17px}
+.cwa-header h2{font-size:19px;letter-spacing:-.025em;font-weight:650;margin:0 0 3px}
+.cwa-header p{color:var(--cw-muted);margin:0;font-size:12px;line-height:1.5}
+.cwa-total{display:flex;align-items:baseline;gap:8px;color:var(--cw-muted);font-size:12px;white-space:nowrap}
+.cwa-total strong{font-size:20px;color:var(--cw-text);font-weight:650}
+.cwa-scroll{overflow-x:auto;padding:4px 1px 8px;scrollbar-width:thin}
+.cwa-chart{--cwa-cell:12px;--cwa-gap:4px;display:grid;grid-template-columns:30px minmax(0,1fr);grid-template-rows:18px auto;gap:4px;min-width:calc(var(--cwa-weeks)*16px + 38px)}
+.cwa-months,.cwa-grid{display:grid;grid-template-columns:repeat(var(--cwa-weeks),var(--cwa-cell));gap:var(--cwa-gap)}
+.cwa-months{grid-column:2;grid-row:1;color:var(--cw-muted);font-size:10px;white-space:nowrap}
+.cwa-weekdays{display:grid;grid-template-rows:repeat(7,var(--cwa-cell));gap:var(--cwa-gap);grid-column:1;grid-row:2;color:var(--cw-muted);font-size:10px;align-items:center}
+.cwa-grid{grid-row:2;grid-column:2;grid-template-rows:repeat(7,var(--cwa-cell))}
+.cwa-day,.cwa-legend i{display:block;width:12px;height:12px;border-radius:2px;border:1px solid #ffffff08;padding:0}
+.cwa-day{cursor:pointer;position:relative}
+.cwa-day:hover,.cwa-day:focus-visible{outline:2px solid var(--cw-accent);outline-offset:1px}
+.cwa-level-0{background:#ffffff0b!important}
+.cwa-level-1{background:#57416f!important}
+.cwa-level-2{background:#825bab!important}
+.cwa-level-3{background:#a477d6!important}
+.cwa-level-4{background:#c8a4f5!important}
+.cwa-footer{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:9px;color:var(--cw-muted);font-size:11px}
+.cwa-detail{color:var(--cw-text)}
+.cwa-legend{display:flex;align-items:center;gap:4px;white-space:nowrap}
+.cwa-legend span:first-child{margin-right:3px}
+.cwa-legend span:last-child{margin-left:3px}
+@media(max-width:760px){
+ .cwa-calendar{padding:16px;margin-bottom:20px}
+ .cwa-header{gap:8px}
+ .cwa-total{flex-direction:column;gap:0;align-items:flex-end}
+ .cwa-total span{font-size:10px}
+ .cwa-footer{align-items:flex-start;gap:8px;flex-wrap:wrap}
+}
