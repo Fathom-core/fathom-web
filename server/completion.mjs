@@ -1,4 +1,4 @@
-import { apolloXConfig, apolloXModel } from './apollo-x.mjs'
+import { loadApolloX, apolloXModel } from './apollo-x.mjs'
 import { apolloEvidence, apolloNativeSearchAllowed, apolloWebInstructions } from './apollo-web.mjs'
 import { apolloModel, apolloCatalogModel, apolloConfig, apolloProtocol, acquireApollo, moderateApollo } from './apollo.mjs'
 import { generalEnabled } from './general-models.mjs'
@@ -21,6 +21,10 @@ if (!protocol.trim()) throw new Error('Fathom system protocol is empty.')
 function instructionLayers(route) {
   const platformProtocol = route.model.ref === apolloXModel.ref
     ? apolloProtocol.replace('You are Apollo 1.0', 'You are Apollo X')
+        .replace('You cannot see or generate images.',
+          visionSupport(route.model, route.provider) === 'yes'
+            ? 'You can analyze attached images. You cannot generate images.'
+            : 'You cannot see or generate images.')
     : apolloProtocol
   const layers = [route.apollo ? platformProtocol : protocol]
   // Only backend-defined instructions may join the core. User-supplied
@@ -63,9 +67,10 @@ export async function routeModel(sql, user, ref, operation, options) {
       recordUsage:meter('fathom','modal',apolloModel.name) }
   }
   if (ref === apolloXModel.ref) {
-    const config = apolloXConfig()
-    if (!config || !generalEnabled(row?.registry, 'apollo-x')) throw new ChatError('Apollo X is disabled or unavailable.')
-    if (operation) throw new ChatError('Apollo X supports text chat only.')
+    if (!generalEnabled(row?.registry, 'apollo-x')) throw new ChatError('Apollo X is disabled.')
+    if (operation) throw new ChatError('Apollo X does not generate or edit images.')
+    const config = await loadApolloX()
+    if (!config) throw new ChatError('The configured Apollo X model is unavailable from EvoMap.')
     const { key, provider, model } = config
     return { provider, base:baseFor(provider, ''), model, apollo:true,
       instructions:row?.instructions || '', resources:resourcePermissions(row?.tool_preferences),
@@ -267,7 +272,9 @@ async function* events(response) {
 
 export async function* complete(route, context, signal, send = post) {
   if (!route.apollo) return yield* completeInternal(route, context, signal, send)
-  if (context.messages.some(message => message.images?.length)) throw new ChatError('Apollo is text only.')
+  if (context.messages.some(message => message.images?.length) &&
+      (route.resources?.imageAnalysis === false || visionSupport(route.model, route.provider) !== 'yes'))
+    throw new ChatError(route.model.name+' does not accept images for this request.')
   if (route.web) {
     const token = route.credential()
     const result = yield* route.web.execute(route.webLookup, signal, token)
@@ -372,8 +379,13 @@ async function* completeInternal(route, context, signal, send) {
   for (let round = 0; round <= 3; round++) {
     signal?.throwIfAborted()
     const wire = withSystemInstruction(body, gemini, layers)
-    if (route.apollo && Buffer.byteLength(JSON.stringify(wire)) > Number(model.context)-output)
-      throw new ChatError('Apollo context limit reached. Shorten the prompt or start a new chat.')
+    if (route.apollo) {
+      // Count the same image estimate as contextFor. Base64 is a transport
+      // encoding and is decoded before the model tokenizes the image.
+      const estimate = JSON.stringify(wire).replace(/data:image\/jpeg;base64,[A-Za-z0-9+/=]+/g, () => ' '.repeat(2048))
+      if (Buffer.byteLength(estimate) > Number(model.context)-output)
+        throw new ChatError('Apollo context limit reached. Shorten the prompt or start a new chat.')
+    }
     if (clodFree(route)) {
       // Native web tool rounds can grow after initial context selection. Count
       // encoded text/schema plus a conservative image token estimate; refuse

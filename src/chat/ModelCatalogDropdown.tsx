@@ -39,7 +39,7 @@ export default function ModelCatalogDropdown({models,query,setQuery,activeModel,
           <small title={m.provider+' · '+m.category}>{m.providerLabel}</small>
           {m.group && <small>Automatic selection · {m.group.members.length} connected {m.group.members.length === 1 ? 'model' : 'models'}</small>}
           {m.providerId === 'fathom_image_pilot' && <small>Shared daily limit · generation only</small>}
-          {['fathom_apollo','fathom_apollo_x'].includes(m.providerId) && <small>Text only · Fathom web search & page reading</small>}
+          {['fathom_apollo','fathom_apollo_x'].includes(m.providerId) && <small>{m.vision==='yes' ? 'Image analysis · ' : 'Text only · '}Fathom web search & page reading</small>}
           {m.providerId === 'clod' && <small>{m.billing === 'free_allowance' ? 'Free allowance · limits apply; excess may bill' : m.billing === 'metered' ? 'Metered · charges may apply' : 'Pricing unknown · check CLōD'}</small>}
           <small>{m.focus.length ? m.focus.join(' · ') : 'Use cases not reported'}{m.focus.length>0 && !m.specialtiesReported && ' · Specialties not reported'}</small>
           <small>Image input: {supportText(m.vision)} · Image generation: {supportText(m.imageGeneration)}</small>
