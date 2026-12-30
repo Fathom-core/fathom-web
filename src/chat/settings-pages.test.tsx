@@ -119,3 +119,33 @@ it('keeps a theme through refresh and retries account sync without saving other 
   render(<ChatApp />)
   expect(theme().value).toBe('system')
 })
+
+it('applies light and dark immediately and saves both without the account-save button', async()=>{
+  const client=fixtureClient('auto-theme')
+  const user={id:'auto-theme',name:'Tester',email:'qa@example.test'}
+  let savedTheme: 'dark'|'light'|'system'='dark'
+  vi.spyOn(account,'useAccount').mockImplementation(()=>({client,user,preferences:{...defaults,appearance:savedTheme}}))
+  const fetcher=vi.fn(async(path:string, options?:RequestInit)=>{
+    if(path==='/api/account/profile/appearance'){
+      savedTheme=JSON.parse(String(options?.body)).appearance
+      return Response.json({appearance:savedTheme})
+    }
+    if(path==='/api/chats')return Response.json({chats:[]})
+    if(path==='/api/projects')return Response.json({projects:[]})
+    return Response.json({connections:[],favoriteModels:[],defaultModel:''})
+  })
+  vi.stubGlobal('fetch',fetcher)
+  history.replaceState(null,'','/app/settings/profile')
+  const first=render(<ChatApp/>)
+  fireEvent.change(screen.getByLabelText('Theme'),{target:{value:'light'}})
+  expect(document.documentElement.dataset.chatTheme).toBe('light')
+  await waitFor(()=>expect(savedTheme).toBe('light'))
+  fireEvent.change(screen.getByLabelText('Theme'),{target:{value:'dark'}})
+  expect(document.documentElement.dataset.chatTheme).toBe('dark')
+  await waitFor(()=>expect(savedTheme).toBe('dark'))
+  await waitFor(()=>expect(JSON.parse(localStorage.getItem('fathom-chat-v1:account:auto-theme')!).pendingAppearance).toBeUndefined())
+  first.unmount()
+  render(<ChatApp/>)
+  expect(screen.getByLabelText<HTMLSelectElement>('Theme').value).toBe('dark')
+  expect(fetcher.mock.calls.some(([path])=>path==='/api/account/settings')).toBe(false)
+})

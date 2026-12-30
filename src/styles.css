@@ -3539,8 +3539,10 @@ h2 > span {
   }
 }
 /* One subtle scrollbar treatment throughout landing, Chat, Cloud and account pages. */
-html,*{scrollbar-width:thin;scrollbar-color:#785d91 #15111b}
+:root{--scrollbar-thumb:#785d91;--scrollbar-track:#15111b;--scrollbar-hover:#ad82d5}
+:root[data-chat-theme=light]{--scrollbar-thumb:#a292b1;--scrollbar-track:#eee8f2;--scrollbar-hover:#826c98}
+html,*{scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) var(--scrollbar-track)}
 ::-webkit-scrollbar{width:7px;height:7px}
-::-webkit-scrollbar-track{background:#15111b}
-::-webkit-scrollbar-thumb{background:#785d91;border-radius:99px;border:1px solid #15111b}
-::-webkit-scrollbar-thumb:hover{background:#ad82d5}
+::-webkit-scrollbar-track{background:var(--scrollbar-track)}
+::-webkit-scrollbar-thumb{background:var(--scrollbar-thumb);border-radius:99px;border:1px solid var(--scrollbar-track)}
+::-webkit-scrollbar-thumb:hover{background:var(--scrollbar-hover)}

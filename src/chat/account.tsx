@@ -3,11 +3,12 @@ import type { ReactNode } from 'react'
 import { createAuthClient } from '@neon/neon-js/auth'
 import type { Preferences } from './domain'
 import FathomLoader from './FathomLoader'
+import { prepareProfilePhoto, profilePhotoAccepted, type PhotoUpdate } from './profile-photo'
 
 const makeClient = (url: string) => createAuthClient(url)
 type Client = ReturnType<typeof makeClient>
 type AccountUser = { id: string; name: string; email: string; emailVerified?: boolean; createdAt?: Date | string }
-type Account = { client: Client | null; user: AccountUser | null; preferences: Preferences | null; profileImage?: string | null; setProfileImage?: (image:string|null)=>void; error?: string }
+type Account = { client: Client | null; user: AccountUser | null; preferences: Preferences | null; profileImage?: string | null; photoUpdate?: PhotoUpdate; updateProfileImage?: (file?:File)=>Promise<void>; error?: string }
 const guest: Account = { client: null, user: null, preferences: null }
 const AccountContext = createContext<Account>(guest)
 export const useAccount = () => useContext(AccountContext)
@@ -97,8 +98,10 @@ export function AccountBoundary({ children, background = false }: { children: Re
     let active = true
     let release = ()=>{}
     let removeSessionListeners = ()=>{}
+    let preview: string | undefined
+    const clearPreview = () => { if(preview) { URL.revokeObjectURL(preview); preview=undefined } }
     const changedAccount=()=>{
-      release();removeSessionListeners()
+      release();removeSessionListeners();clearPreview()
       if(active){setAccount({...guest,error:changed});setStatus('failed')}
     }
     async function load() {
@@ -127,9 +130,43 @@ export function AccountBoundary({ children, background = false }: { children: Re
           profileImage = data.profileImage === null ? null : validProfileImage(data.profileImage) ? data.profileImage : undefined
         }
         if (active) {
-          setAccount({ client, user, preferences, profileImage, setProfileImage:image=>{
-            if(active&&(!image||validProfileImage(image)))setAccount(previous=>previous.client===client&&previous.user?.id===user?.id?{...previous,profileImage:image}:previous)
-          } }); setStatus('ready')
+          let updatingPhoto=false
+          const updatePhotoState=(update:PhotoUpdate, image?:string|null)=>{
+            if(active)setAccount(previous=>previous.client===client&&previous.user?.id===user?.id
+              ? {...previous,photoUpdate:update,...(image!==undefined?{profileImage:image}:{})}:previous)
+          }
+          const updateProfileImage=async(file?:File)=>{
+            if(!active||!user||updatingPhoto)return
+            if(file&&!profilePhotoAccepted(file)){
+              updatePhotoState({busy:false,message:'Choose a PNG, JPEG or WebP up to 4 MiB.',failed:true})
+              return
+            }
+            updatingPhoto=true
+            if(file&&typeof URL.createObjectURL==='function'){
+              try{preview=URL.createObjectURL(file)}catch{/* Upload still works without a preview. */}
+            }
+            updatePhotoState({busy:true,preview,message:file?'Uploading profile picture…':'Removing profile picture…'})
+            try{
+              const [credential,body]=await Promise.all([accountCredential(client),file?prepareProfilePhoto(file):Promise.resolve(undefined)])
+              credential.assertCurrent()
+              const response=await accountFetch(client,'/api/account/profile/image',file?{method:'PUT',body}:{method:'DELETE'},credential)
+              const data=await response.json().catch(()=>null)
+              credential.assertCurrent()
+              if(!response.ok)throw Error(response.status===400?'Choose a valid, still PNG, JPEG or WebP (up to 16 megapixels).'
+                :response.status===413?'Choose a picture up to 4 MiB.'
+                :response.status===429?'Image processing busy. Try again shortly.'
+                :response.status===401?'Sign in again to update your picture.'
+                :'Could not update your picture. Please retry.')
+              if(file?!validProfileImage(data?.image):data?.image!==null)throw Error('Could not confirm the picture update. Please retry.')
+              updatePhotoState({busy:false,message:file?'Profile picture updated.':'Profile picture removed.'},data.image)
+            }catch(error){
+              updatePhotoState({busy:false,message:error instanceof Error?error.message:'Could not update the picture.',failed:true})
+            }finally{
+              clearPreview()
+              updatingPhoto=false
+            }
+          }
+          setAccount({client,user,preferences,profileImage,updateProfileImage}); setStatus('ready')
           if(user){
             let checking=false
             const verify=async()=>{
@@ -155,7 +192,7 @@ export function AccountBoundary({ children, background = false }: { children: Re
       }
     }
     void load()
-    return () => { active = false;release();removeSessionListeners() }
+    return () => { active = false;release();removeSessionListeners();clearPreview() }
   }, [attempt])
   if (!background && status === 'loading') return <FathomLoader />
   if (!background && status === 'failed') return <main className="fc-app fc-auth-main" style={{ padding: '2rem' }}><h1>Could not connect to your account.</h1><p>{account.error || 'Check your connection or try again.'} Your saved data has not been changed.</p><button className="fc-button" onClick={() => { setStatus('loading'); setAttempt(x => x + 1) }}>Retry connection</button><a href="/">Return home</a></main>
