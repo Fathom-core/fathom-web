@@ -419,7 +419,7 @@ it('keeps general preferences separate from release gates and enforces them on d
   const sql=async(s,...values)=>(await db.query(s.reduce((q,v,i)=>q+'$'+i+v),values)).rows
   const before=await api(alice)
   expect(before.generalModels.map(m=>[m.name,m.enabled,m.available])).toEqual([
-    ['Apollo 1.0',true,false],['Apollo Vision',true,false]])
+    ['Apollo 1.0',true,false],['Apollo X',true,false],['Apollo Vision',true,false]])
   const settings={APOLLO_ENABLED:'true', APOLLO_MODAL_KEY:'wk-test.ws-test',
     APOLLO_MODERATION_KEY:'sk-restricted-fixture',APOLLO_VISION_PUBLIC:'true',
     CF_WORKERS_AI_ACCOUNT_ID:'a'.repeat(32), CF_WORKERS_AI_TOKEN:randomUUID(), FATHOM_IMAGE_PILOT_DAILY_LIMIT:'1'}
@@ -451,7 +451,7 @@ it('keeps general preferences separate from release gates and enforces them on d
   expect((await Promise.all([a.claimImage(),b.claimImage()])).sort()).toEqual([false,true])
   await toggle('apollo',true)
   expect((await api(bob)).sharedModels).toEqual([text])
-  expect((await api(alice)).generalModels.map(model=>[model.enabled,model.available])).toEqual([[true,true],[true,false]])
+  expect((await api(alice)).generalModels.map(model=>[model.enabled,model.available])).toEqual([[true,true],[true,false],[true,false]])
   await api(alice,{action:'default',model:text.ref})
   await api(alice,{action:'general-model',id:'unknown',enabled:true},422)
 })

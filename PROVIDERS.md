@@ -133,3 +133,9 @@ Apollo 1.0 sends its text context to Modal and streams the response. Fathom limi
 Public Apollo Vision uses Cloudflare FLUX.1 Schnell and checks the prompt and generated image before storage using the restricted server-side `APOLLO_MODERATION_KEY`. Configure the Workers AI account ID, scoped token, and daily quota as described in [IMAGES.md](IMAGES.md). Verify free plan capacity, image safety, cancellation, and private storage before setting the public Vision switches. The image quota is reserved before inference.
 
 Local evidence uses mocked providers and disposable PGlite. Run `npm test`, `npx tsc -b --force` and `npm run build`. Screenshots in `.github/qa/usage` show synthetic fixture activity and simulated route availability exclusively for visual testing.
+
+### Apollo X
+
+Apollo X is a selectable built-in text model backed by GLM 5.3. It keeps the existing default model and works with Fathom’s search, page reading and chat resources. Its provider requests use a server-side `APOLLO_X_EVOMAP_KEY`. Set it in Render after confirming the key permits this shared use and that its plan or spending configuration cannot bill overage. Apollo X has no application-level provider fallback. Personal EvoMap connections remain separate.
+
+The default upstream model and provider are `evomap-glm-5.3` and `evomap_gateway`. Check the key's model catalog before activation. Set `APOLLO_X_EVOMAP_MODEL` if the catalog uses another accepted GLM 5.3 identifier and `APOLLO_X_EVOMAP_PROVIDER=evomap` for TokenHub. The starter context budget is 8K. Server-side lookup works without native function support. Set `APOLLO_X_NATIVE_TOOLS_VERIFIED=true` only after the exact gateway, credential and model pass a structured tool call and tool result round trip.

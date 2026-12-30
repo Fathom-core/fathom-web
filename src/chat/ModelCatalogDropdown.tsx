@@ -39,11 +39,11 @@ export default function ModelCatalogDropdown({models,query,setQuery,activeModel,
           <small title={m.provider+' · '+m.category}>{m.providerLabel}</small>
           {m.group && <small>Automatic selection · {m.group.members.length} connected {m.group.members.length === 1 ? 'model' : 'models'}</small>}
           {m.providerId === 'fathom_image_pilot' && <small>Shared daily limit · generation only</small>}
-          {m.providerId === 'fathom_apollo' && <small>Text only · Fathom web search & page reading</small>}
+          {['fathom_apollo','fathom_apollo_x'].includes(m.providerId) && <small>Text only · Fathom web search & page reading</small>}
           {m.providerId === 'clod' && <small>{m.billing === 'free_allowance' ? 'Free allowance · limits apply; excess may bill' : m.billing === 'metered' ? 'Metered · charges may apply' : 'Pricing unknown · check CLōD'}</small>}
           <small>{m.focus.length ? m.focus.join(' · ') : 'Use cases not reported'}{m.focus.length>0 && !m.specialtiesReported && ' · Specialties not reported'}</small>
           <small>Image input: {supportText(m.vision)} · Image generation: {supportText(m.imageGeneration)}</small>
-          {m.available && <small>Native tools · {m.providerId==='fathom_apollo' && toolSupport(m,m.providerId)!=='yes' ? 'Unverified' : supportText(toolSupport(m, m.providerId))}</small>}
+          {m.available && <small>Native tools · {['fathom_apollo','fathom_apollo_x'].includes(m.providerId) && toolSupport(m,m.providerId)!=='yes' ? 'Unverified' : supportText(toolSupport(m, m.providerId))}</small>}
           {!m.available && <small>{m.capabilities.includes('No inference access') ? 'Check Venice balance or key limit; refresh models' : m.operations.generate || m.operations.edit ? !allowImages ? 'Image generation requires a saved chat' : !imageEnabled ? 'Disabled in Tools & resources' : hasImages && !m.operations.edit ? 'Does not support image editing' : 'Creates images directly in chat' : m.imageGeneration === 'yes' ? 'Image endpoint unverified' : m.providerId === 'clod' && m.capabilities.some(c => /Output: (video|speech|music|transcription)/.test(c)) ? 'Future media support' : 'Not available in Fathom chat'}</small>}
           {m.available && (m.operations.generate || m.operations.edit) && <small>{imageEnabled ? 'Creates images directly in chat' : 'Image generation disabled in Settings'}</small>}
           {hasImages && m.available && m.vision==='no' && <small>Text only</small>}

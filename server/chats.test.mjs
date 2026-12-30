@@ -1554,3 +1554,41 @@ it('lists every saved generated image independently of chat history, with stable
     await db.query('DELETE FROM fathom_app.conversations WHERE id IN ($1,$2,$3)',[chat,otherChat,privateChat])
   }
 })
+
+it('routes Apollo X for signed-in users through EvoMap and Fathom web without BYOK credentials', async()=>{
+  const names=['APOLLO_X_EVOMAP_KEY','APOLLO_X_NATIVE_TOOLS_VERIFIED','TAVILY_API_KEY']
+  const env=Object.fromEntries(names.map(name=>[name,process.env[name]]))
+  const {apolloXModel}=await import('./apollo-x.mjs')
+  const key='sk-evomap-apollo-x-fixture'
+  vi.stubEnv(names[0],key)
+  vi.stubEnv(names[1],undefined)
+  vi.stubEnv(names[2],'tvly-example-fixture-key')
+  try {
+    mode='ok'
+    const catalog=await (await call(authB,'/providers')).json()
+    expect(catalog.sharedModels.find(model=>model.ref===apolloXModel.ref)).toMatchObject({
+      name:'Apollo X',provider:'fathom_apollo_x',
+    })
+    expect(JSON.stringify(catalog)).not.toContain(key)
+    expect(catalog.defaultModel).not.toBe(apolloXModel.ref)
+    const frames=await events(authB,randomUUID(),{
+      ...input(),model:apolloXModel.ref,webAuto:true,
+      action:{type:'send',text:'Search online for the Aurora language release'},
+    })
+    expect(frames.at(-1).reply.citations).toEqual([{title:'Official release',url:'https://release.example.org/'}])
+    const [url,headers,body]=send.mock.lastCall
+    expect(url.href).toBe('https://api.evomap.ai/v1/chat/completions')
+    expect(headers.Authorization).toBe('Bearer '+key)
+    expect(body.model).toBe('evomap-glm-5.3')
+    expect(body.messages[0].content).toMatch(/^You are Apollo X/)
+    expect(body.tools).toBeUndefined()
+    expect(JSON.stringify(frames)).not.toContain(key)
+    expect((await call(authB,'/providers',{action:'general-model',id:'apollo-x',enabled:false})).status).toBe(200)
+    expect((await call(authB,'/chats/'+randomUUID()+'/turn',{...input(),model:apolloXModel.ref})).status).toBe(422)
+    const aliceCatalog=await (await call(authA,'/providers')).json()
+    expect(aliceCatalog.sharedModels.some(model=>model.ref===apolloXModel.ref)).toBe(true)
+  } finally {
+    await call(authB,'/providers',{action:'general-model',id:'apollo-x',enabled:true})
+    for(const [name,value] of Object.entries(env)) vi.stubEnv(name,value)
+  }
+})

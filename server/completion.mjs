@@ -1,3 +1,4 @@
+import { apolloXConfig, apolloXModel } from './apollo-x.mjs'
 import { apolloEvidence, apolloNativeSearchAllowed, apolloWebInstructions } from './apollo-web.mjs'
 import { apolloModel, apolloCatalogModel, apolloConfig, apolloProtocol, acquireApollo, moderateApollo } from './apollo.mjs'
 import { generalEnabled } from './general-models.mjs'
@@ -18,7 +19,10 @@ const protocol = readFileSync(new URL('./system_protocol.txt', import.meta.url),
 if (!protocol.trim()) throw new Error('Fathom system protocol is empty.')
 
 function instructionLayers(route) {
-  const layers = [route.apollo ? apolloProtocol : protocol]
+  const platformProtocol = route.model.ref === apolloXModel.ref
+    ? apolloProtocol.replace('You are Apollo 1.0', 'You are Apollo X')
+    : apolloProtocol
+  const layers = [route.apollo ? platformProtocol : protocol]
   // Only backend-defined instructions may join the core. User-supplied
   // preferences are serialized as data and always come last.
   if (route.voice) layers.push('Answer conversationally for spoken delivery. Start with a short direct sentence. Keep responses concise unless more detail is requested.')
@@ -57,6 +61,16 @@ export async function routeModel(sql, user, ref, operation, options) {
       instructions:row?.instructions || '', resources:resourcePermissions(row?.tool_preferences),
       webPermissions:{search:row?.web_search!==false,read:row?.web_read!==false}, credential:()=>config.key,
       recordUsage:meter('fathom','modal',apolloModel.name) }
+  }
+  if (ref === apolloXModel.ref) {
+    const config = apolloXConfig()
+    if (!config || !generalEnabled(row?.registry, 'apollo-x')) throw new ChatError('Apollo X is disabled or unavailable.')
+    if (operation) throw new ChatError('Apollo X supports text chat only.')
+    const { key, provider, model } = config
+    return { provider, base:baseFor(provider, ''), model, apollo:true,
+      instructions:row?.instructions || '', resources:resourcePermissions(row?.tool_preferences),
+      webPermissions:{search:row?.web_search!==false,read:row?.web_read!==false},
+      credential:()=>key, recordUsage:meter('fathom',provider,model.name) }
   }
   if (ref === fluxRef) {
     const config = generalEnabled(row?.registry,'vision') && fluxConfig(user)
@@ -269,8 +283,8 @@ export async function* complete(route, context, signal, send = post) {
     if (evidence.includes(token)) throw failure()
     context = { ...context, apolloWebEvidence:evidence }
   }
-  const release = acquireApollo(signal)
-  if (!release) throw new ChatError('Apollo is busy. Try again in a moment.', 429)
+  const release = acquireApollo(signal, route.model.ref)
+  if (!release) throw new ChatError(route.model.name+' is busy. Try again in a moment.', 429)
   try {
     yield* completeInternal(route, context, signal, send)
   } finally {
