@@ -18,7 +18,7 @@ it('compresses a large camera JPEG to a smaller square payload and releases its 
   const decode=vi.fn(async()=>bitmap)
   vi.stubGlobal('createImageBitmap',decode)
   const drawImage=vi.fn()
-  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue({drawImage} as unknown as CanvasRenderingContext2D)
+  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue({drawImage} as unknown as ReturnType<HTMLCanvasElement["getContext"]>)
   const smaller=new Blob(['smaller'])
   // Canvas output is an actual JPEG-typed Blob; server still validates it.
   const jpeg=new Blob([smaller],{type:'image/jpeg'})
