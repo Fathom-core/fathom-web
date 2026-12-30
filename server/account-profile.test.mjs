@@ -52,6 +52,25 @@ it('persists avatars only for the verified account and allows removal',async()=>
   expect((await request(authA,'DELETE')).status).toBe(200)
   expect(await sql`SELECT image FROM fathom_app.account_profiles WHERE user_id=${alice}`).toEqual([])
 })
+it('patches only the verified account theme and preserves other preferences', async () => {
+  const change = (token, body) => fetch('http://127.0.0.1:'+server.address().port+'/profile/appearance', {
+    method:'PATCH', headers:{ Authorization:'Bearer '+token, 'Content-Type':'application/json' }, body:JSON.stringify(body),
+  })
+  await sql`INSERT INTO fathom_app.user_preferences(user_id, preferences)
+    VALUES (${alice}, '{"instructions":"Keep this"}'::jsonb)`
+  try {
+    expect((await change('invalid', { appearance:'light' })).status).toBe(401)
+    expect((await change(authA, { appearance:'light', name:'Invalid extra field' })).status).toBe(400)
+    const changed = await change(authA, { appearance:'light' })
+    expect(changed.status).toBe(200)
+    expect(await changed.json()).toEqual({ appearance:'light' })
+    expect(await sql`SELECT preferences FROM fathom_app.user_preferences WHERE user_id=${alice}`)
+      .toEqual([{ preferences:{ instructions:'Keep this', appearance:'light' } }])
+    expect(await sql`SELECT preferences FROM fathom_app.user_preferences WHERE user_id=${bob}`).toEqual([])
+  } finally {
+    await sql`DELETE FROM fathom_app.user_preferences WHERE user_id=${alice}`
+  }
+})
 it('identity deletion cascades app rows, queues private objects, rejects stale JWT and leaves other users untouched',async()=>{
   await request(authA,'PUT',png);await request(authB,'PUT',png)
   await sql`INSERT INTO fathom_app.user_preferences(user_id) VALUES(${alice}),(${bob})`

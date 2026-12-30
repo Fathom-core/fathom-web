@@ -79,13 +79,15 @@ it('uses one conversation scroll surface and preserves other settings page scrol
   expect(main.querySelectorAll('.fc-chat-scroll')).toHaveLength(1)
 })
 
-it('restores a local theme after refresh and uses the account theme once synced', async () => {
+it('keeps a theme through refresh and retries account sync without saving other settings', async () => {
   const client = fixtureClient('theme-account') as unknown as ReturnType<typeof account.useAccount>['client']
   const user = { id:'theme-account', name:'Tester', email:'qa@example.test' }
   const session = vi.spyOn(account, 'useAccount').mockReturnValue({ client, user, preferences:defaults })
+  const themePath = '/api/account/profile/appearance'
+  let available = false
+  const patch = vi.fn((_value: unknown) => available ? Response.json({ appearance:'light' }) : Response.json({}, { status:503 }))
   const fetcher = vi.fn(async (path:string, options?:RequestInit) => {
-    if (path === '/api/account/settings' && options?.method === 'PUT')
-      return Response.json({ preferences:JSON.parse(String(options.body)) })
+    if (path === themePath && options?.method === 'PATCH') return patch(JSON.parse(String(options.body)))
     if (path === '/api/chats') return Response.json({ chats:[] })
     if (path === '/api/projects') return Response.json({ projects:[] })
     return Response.json({ connections:[], favoriteModels:[], defaultModel:'' })
@@ -96,17 +98,21 @@ it('restores a local theme after refresh and uses the account theme once synced'
   const first = render(<ChatApp />)
   fireEvent.change(theme(), { target:{ value:'light' } })
   expect(document.documentElement.dataset.chatTheme).toBe('light')
+  await screen.findByText('Theme saved on this device. Account sync failed.')
   first.unmount()
 
   const refreshed = render(<ChatApp />)
   expect(theme().value).toBe('light')
   expect(document.documentElement.dataset.chatTheme).toBe('light')
+  await screen.findByText('Theme saved on this device. Account sync failed.')
+  available = true
+  fireEvent.click(screen.getByRole('button', { name:'Retry sync' }))
+  await waitFor(() => {
+    const saved = JSON.parse(localStorage.getItem('fathom-chat-v1:account:theme-account')!)
+    expect(saved.pendingAppearance).toBeUndefined()
+  })
+  expect(patch.mock.calls).toEqual([[{ appearance:'light' }], [{ appearance:'light' }], [{ appearance:'light' }]])
   expect(fetcher.mock.calls.some(([path]) => path === '/api/account/settings')).toBe(false)
-
-  fireEvent.click(screen.getByRole('button', { name:'Save account settings' }))
-  await waitFor(() => expect(screen.getByText('Account settings saved.')).toBeTruthy())
-  const save = fetcher.mock.calls.find(([path]) => path === '/api/account/settings')
-  expect(JSON.parse(String(save?.[1]?.body)).appearance).toBe('light')
   refreshed.unmount()
 
   session.mockReturnValue({ client, user, preferences:{ ...defaults, appearance:'system' } })

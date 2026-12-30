@@ -35,7 +35,7 @@ import MessageCopy, { copyToClipboard } from './MessageCopy'
 import ChatActionsMenu from './ChatActionsMenu'
 import Dialog from './WorkspaceDialog'
 import { ImagesPage, MemoryPage } from './ExplorePages'
-import { saveAccountPreferences, saveWebSettings, saveResourceSettings, useAccount } from './account'
+import { saveAccountAppearance, saveAccountPreferences, saveWebSettings, saveResourceSettings, useAccount } from './account'
 import SettingsLayout, { getSettingsSection } from './SettingsLayout'
 import ProfileSettings, { ProfileAvatar } from './ProfileSettings'
 import ResourceSettings from './ResourceSettings'
@@ -59,6 +59,9 @@ export default function ChatApp() {
   const scope = account.user ? 'fathom-chat-v1:account:' + account.user.id : 'fathom-chat-v1'
   const [accountNotice, setAccountNotice] = useState('')
   const [savingAccount, setSavingAccount] = useState(false)
+  const [themeSyncFailed, setThemeSyncFailed] = useState(false)
+  const [themeRetry, setThemeRetry] = useState(0)
+  const themeWrites = useRef(Promise.resolve())
   const [savingWeb,setSavingWeb] = useState(false)
   const [webNotice,setWebNotice] = useState('')
   const [state, setState] = useState<State>(() => {
@@ -207,6 +210,25 @@ export default function ChatApp() {
   }, [account.user, scope, state.settings, state.pendingAppearance, state.projects, state.artifacts, state.memories, state.generatedImages, account.user ? null : state.conversations])
   useEffect(() => { if (route.startsWith('/app/explore')) setExploreOpen(true) }, [route])
   useEffect(() => { const light = state.settings.appearance === 'light' || (state.settings.appearance === 'system' && matchMedia('(prefers-color-scheme: light)').matches); document.documentElement.dataset.chatTheme = light ? 'light' : 'dark'; return () => { delete document.documentElement.dataset.chatTheme } }, [state.settings.appearance])
+  const pendingAppearance = state.pendingAppearance
+  const themeClient = account.user ? account.client : null
+  useEffect(() => {
+    if (!themeClient || !pendingAppearance) return
+    let active = true
+    setThemeSyncFailed(false)
+    // Send one write at a time so a slower earlier request cannot restore an old theme.
+    themeWrites.current = themeWrites.current.then(async () => {
+      if (!active) return
+      try {
+        await saveAccountAppearance(themeClient, pendingAppearance)
+        if (active) setState(current => current.pendingAppearance === pendingAppearance
+          ? { ...current, pendingAppearance: undefined } : current)
+      } catch {
+        if (active) setThemeSyncFailed(true)
+      }
+    })
+    return () => { active = false }
+  }, [pendingAppearance, themeClient, themeRetry])
   useEffect(() => { const onNetwork = () => setOnline(navigator.onLine); addEventListener('online', onNetwork); addEventListener('offline', onNetwork); return () => { removeEventListener('online', onNetwork); removeEventListener('offline', onNetwork) } }, [])
   useEffect(() => { const onKey = (e: globalThis.KeyboardEvent) => { if (voice) return; if (e.key === 'Escape') { if (document.querySelector('dialog[open]')) return; setModal(null); setSidebar(false); setArtifactId(null) } if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setModal('palette') } if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'o') { e.preventDefault(); newChat() } }; addEventListener('keydown', onKey); return () => removeEventListener('keydown', onKey) }, [voice])
   useLayoutEffect(() => {
@@ -520,13 +542,11 @@ export default function ChatApp() {
   }
   const saveSettings = async () => {
     if (!account.client) return
-    const { settings } = stateRef.current
+    const { appearance: _appearance, ...settings } = stateRef.current.settings
     setSavingAccount(true)
     setAccountNotice('')
     try {
       await saveAccountPreferences(account.client, settings)
-      update(current => current.pendingAppearance === settings.appearance
-        ? { ...current, pendingAppearance: undefined } : current)
       setAccountNotice('Account settings saved.')
     } catch (error) {
       setAccountNotice(error instanceof Error ? error.message : 'Unable to save settings.')
@@ -662,7 +682,7 @@ export default function ChatApp() {
         {route === '/app/explore/memory' && <MemoryPage key={scope} state={state} confirmClear={action => confirm('Clear all memories saved to your account?', action)} save={(content, editingId) => update(s => ({ ...s, memories: editingId ? s.memories.map(m => m.id === editingId ? { ...m, content } : m) : [{ id: id(), content, created: Date.now() }, ...s.memories] }))} remove={memoryId => update(s => ({ ...s, memories: s.memories.filter(m => m.id !== memoryId) }))} clear={() => confirm('Clear all saved memories on this device?', () => update(s => ({ ...s, memories: [] })))} settings={() => go('/app/settings/personalization')} />}
         {route === '/app/library' && <section className="fc-library"><header className="fc-library-header"><div><span className="fc-overline">YOUR WORKSPACE</span><h1>Library</h1><p>Everything you save, create and upload, in one place.</p></div><div className="fc-library-mark"><BookOpen size={30} strokeWidth={1.3}/></div></header><div className="fc-library-summary"><div><Sparkles size={19}/><span>Saved artifacts<strong>{state.artifacts.filter(a=>a.saved).length+canvas.items.length}</strong></span></div><div><FileText size={19}/><span>Uploaded files<strong>{allFiles.length}</strong></span></div></div><div className="fc-library-toolbar"><div className="fc-library-tabs">{[['all','All items'],['artifact','Artifacts'],['file','Files']].map(([value,label])=><button key={value} aria-pressed={libraryFilter===value} onClick={()=>setLibraryFilter(value)}>{label}</button>)}</div><div className="fc-library-controls">{libraryFilter==='artifact'&&account.user&&<select className="fc-canvas-project" aria-label="Filter artifacts by project" value={artifactProject} onChange={e=>setArtifactProject(e.target.value)}><option value="">All projects</option><option value="personal">Personal</option>{state.projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>}<label><Search size={16}/><input aria-label="Search library" placeholder="Search library" value={libraryQuery} onChange={e=>setLibraryQuery(e.target.value)}/></label><div className="fc-library-view"><button aria-label="Grid view" aria-pressed={libraryView==='grid'} onClick={()=>setLibraryView('grid')}>▦</button><button aria-label="List view" aria-pressed={libraryView==='list'} onClick={()=>setLibraryView('list')}>☰</button></div></div></div><div className={'fc-library-items '+libraryView}>{libraryItems.map(item=>canvas.card(item,true,state.projects.find(p=>p.id===item.projectId)?.name))}{state.artifacts.filter(a=>a.saved && (libraryFilter!=='artifact'||!artifactProject||artifactProject==='personal') && libraryFilter!=='file' && a.title.toLowerCase().includes(libraryQuery.toLowerCase())).map(a=><article className="fc-library-card" key={a.id}><button className={'fc-library-cover kind-'+a.kind} onClick={()=>openArtifact(a)} aria-label={'Open '+a.title}><span>{a.kind}</span><div>{a.kind==='code'||a.kind==='html'?<FileText size={34} strokeWidth={1.2}/>:a.kind==='chart'||a.kind==='data'||a.kind==='table'?<Brain size={34} strokeWidth={1.2}/>:<BookOpen size={34} strokeWidth={1.2}/>}</div><small>{a.content.slice(0,110)}</small></button><div className="fc-library-info"><button onClick={()=>openArtifact(a)}><strong>{a.title}</strong><small>{a.kind} · Version {a.version}</small></button><button className="fc-library-remove" title="Remove from library" aria-label={'Remove '+a.title} onClick={()=>confirm('Remove this artifact from your library?',()=>update(s=>({...s,artifacts:s.artifacts.map(x=>x.id===a.id?{...x,saved:false}:x)})))}><Trash2 size={16}/></button></div></article>)}{allFiles.filter(f=>libraryFilter!=='artifact' && f.name.toLowerCase().includes(libraryQuery.toLowerCase())).map(f=><article className="fc-library-card" key={f.key}><button className="fc-library-cover kind-file" onClick={()=>openLibraryFile(f)}>{f.type.startsWith('image/')&&f.url?<img src={f.url} alt=""/>:<File size={36} strokeWidth={1.2}/>}<span>{f.name.split('.').pop()?.toUpperCase()||'FILE'}</span></button><div className="fc-library-info"><button onClick={()=>openLibraryFile(f)}><strong>{f.name}</strong><small>{human(f.size)} · {f.kind==='project'?'Project file':f.kind==='document'?'Chat document':f.status==='missing'?'Reattach to open':account.user?'Chat attachment':'On this device'}<br/>{f.ownerName}{f.archived?' · Restore to delete':''}</small></button><button className="fc-library-remove" aria-label={'Delete '+f.name+' from '+f.ownerName} title={f.archived?'Restore the project before deleting its files':'Delete file'} disabled={!!f.archived||libraryBusy||projects.busy||working||historyApi.loading} onClick={()=>removeLibraryFile(f)}><Trash2 size={16}/></button></div></article>)}</div>{!libraryItems.length&&!state.artifacts.some(a=>a.saved&&(libraryFilter!=='artifact'||!artifactProject||artifactProject==='personal')&&libraryFilter!=='file'&&a.title.toLowerCase().includes(libraryQuery.toLowerCase()))&&!allFiles.some(f=>libraryFilter!=='artifact'&&f.name.toLowerCase().includes(libraryQuery.toLowerCase()))&&<Empty title={libraryQuery?'No matching items':'Nothing here yet'} text={libraryQuery?'Try a different search.':'Files and saved artifacts from your chats will appear here.'}/>}<p className="fc-library-local">{account.user ? 'Chat and project files sync to your account. Local notes stay on this device.' : 'Stored on this device.'}</p></section>}
         {isSettings && <SettingsLayout route={route} go={go} save={account.user && account.client && settingsSection && ['profile','personalization','voice'].includes(settingsSection.id) ? <><button className="fc-button" disabled={savingAccount || savingWeb} onClick={saveSettings}>{savingAccount ? 'Saving…' : 'Save account settings'}</button>{accountNotice && <p role="status">{accountNotice}</p>}<small>Save to sync these preferences across your devices.</small></> : undefined}>
-          {settingsSection?.id === 'profile' && <ProfileSettings name={state.settings.name} theme={state.settings.appearance} onName={v=>setSetting('name',v)} onTheme={setAppearance} saving={savingAccount||savingWeb} clearDrafts={clearDrafts}/>}
+          {settingsSection?.id === 'profile' && <ProfileSettings name={state.settings.name} theme={state.settings.appearance} onName={v=>setSetting('name',v)} onTheme={setAppearance} retryTheme={themeSyncFailed && state.pendingAppearance ? () => setThemeRetry(count => count + 1) : undefined} saving={savingAccount||savingWeb} clearDrafts={clearDrafts}/>}
           {settingsSection?.id === 'providers' && <ApiKeysUsageSettings engine={engine} />}
           {settingsSection?.id === 'personalization' && <div className="fc-settings-group"><h2>Personalization</h2><p>Save account settings to synchronize custom instructions across devices. Saved instructions are included in new requests.</p><textarea aria-label="Custom instructions" value={state.settings.instructions} onChange={e => setSetting('instructions', e.target.value)} placeholder="What should Fathom know about your preferences?" /><div className="fc-inline-actions"><button className="fc-button" onClick={() => go('/app/explore/memory')}>Manage memory</button></div></div>}
           {settingsSection?.id === 'web' && <ResourceSettings settings={state.settings} busy={savingWeb || savingAccount} notice={webNotice} changeWeb={(key,enabled)=>void changeWebSetting(key,enabled)} changeResource={(key,enabled)=>void changeResourceSetting(key,enabled)}/>}

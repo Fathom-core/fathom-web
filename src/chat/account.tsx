@@ -73,8 +73,12 @@ export async function accountRequest(client: Client, path: string, options?: Req
   return response.json()
 }
 
-export async function saveAccountPreferences(client: Client, preferences: Preferences) {
+export async function saveAccountPreferences(client: Client, preferences: Omit<Preferences, 'appearance'>) {
   return accountRequest(client, '/api/account/settings', { method: 'PUT', body: JSON.stringify(preferences) })
+}
+
+export async function saveAccountAppearance(client: Client, appearance: Preferences['appearance']) {
+  return accountRequest(client, '/api/account/profile/appearance', { method: 'PATCH', body: JSON.stringify({ appearance }) })
 }
 
 export async function saveResourceSettings(client: Client, key: import('../../shared/tool-permissions.mjs').ResourceKey, enabled: boolean) {

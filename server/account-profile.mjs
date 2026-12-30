@@ -1,5 +1,6 @@
 import express from 'express'
 import sharp from 'sharp'
+import { z } from 'zod'
 import { imageStore, objectKey } from './images.mjs'
 
 // Don't process multiple untrusted images simultaneously on small instances.
@@ -27,6 +28,15 @@ export async function normalizedProfileImage(bytes) {
 export function profileRouter(sql) {
   const router=express.Router()
   router.use((req,res,next)=>req.accountId?next():res.sendStatus(401))
+  router.patch('/appearance', express.json({ limit:'1kb' }), async (req, res) => {
+    const validation = z.strictObject({ appearance:z.enum(['dark', 'light', 'system']) }).safeParse(req.body)
+    if (!validation.success) return res.status(400).json({ error:'Invalid theme.' })
+    const [row] = await sql`INSERT INTO fathom_app.user_preferences AS prefs(user_id, preferences)
+      VALUES (${req.accountId}, ${JSON.stringify(validation.data)}::jsonb)
+      ON CONFLICT (user_id) DO UPDATE SET preferences = prefs.preferences || excluded.preferences, updated_at = now()
+      RETURNING preferences->>'appearance' AS appearance`
+    res.json(row)
+  })
   router.put('/image',express.raw({type:'application/octet-stream',limit:'4mb',inflate:false}),async(req,res)=>{
     if(processing)return res.status(429).json({error:'Image processing busy. Try again shortly.'})
     processing=true

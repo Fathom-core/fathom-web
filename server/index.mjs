@@ -35,7 +35,7 @@ app.use('/api', apiNoStore);
 
 
 const preferences = z.strictObject({
-  appearance: z.enum(['dark', 'light', 'system']),
+  appearance: z.enum(['dark', 'light', 'system']).optional(),
   reducedMotion: z.boolean(),
   sendKey: z.enum(['enter', 'ctrl']),
   defaultModel: z.string().max(160),
